@@ -561,6 +561,22 @@ impl Op<'_> {
         u32::try_from(i64::from(self.at) + 5 + i64::from(relative)).ok()
     }
 
+    /// Whether the instruction covers the address `rva`.
+    fn holds(&self, rva: u32) -> bool {
+        (self.at..self.at + self.bytes.len() as u32).contains(&rva)
+    }
+
+    /// The target of a direct jump: `jmp rel32`, `jmp rel8` or a conditional jump.
+    fn jump(&self) -> Option<u32> {
+        if self.bytes.first() == Some(&0xE9) {
+            return self.branch(true);
+        }
+        if let [0xEB, relative] = *self.bytes {
+            return u32::try_from(i64::from(self.at) + 2 + i64::from(relative as i8)).ok();
+        }
+        self.conditional()
+    }
+
     /// The target of a conditional jump, `jcc rel8` or `jcc rel32`.
     fn conditional(&self) -> Option<u32> {
         let mut at = 0;
@@ -1411,10 +1427,23 @@ impl Finder<'_, '_, '_> {
             .any(|each| !each.word)
     }
 
+    /// The bytes of a listed function: its first part and every moved part its code jumps to.
     fn size(&self, function: u32) -> u32 {
-        self.ranges
-            .get(&function)
-            .map_or(0, |end| end.saturating_sub(function))
+        if !self.ranges.contains_key(&function) {
+            return 0;
+        }
+        let mut size = 0u32;
+        // Reading every part to its end finds the same parts a walk does.
+        let parts = self.walk_parts(function, u32::MAX, &mut |_| true);
+        for part in parts.unwrap_or_else(|_| vec![function]) {
+            size = size.saturating_add(self.ranges[&part].saturating_sub(part));
+        }
+        size
+    }
+
+    /// Whether `target` lies in a part of `function`, so a jump there stays in the function.
+    fn within(&self, function: u32, target: u32) -> bool {
+        self.function_at(target) == Some(function)
     }
 
     fn step(&mut self, function: u32, step: &Step) -> Result<u32, String> {
@@ -1568,10 +1597,11 @@ impl Finder<'_, '_, '_> {
     }
 
     /// Reads the instructions of a function in order and gives each to `visit` until it returns
-    /// false. A listed function is read to its end or `most` bytes, and an instruction that cannot
-    /// be read stops it with the reason. With `leaf`, a function the exception table does not list
-    /// is read too, up to the padding after its last return or jump, or to the first instruction
-    /// that cannot be read.
+    /// false. A listed function is read part by part, `most` bytes in all: its first part, then
+    /// every part the linker moved out of it that its code jumps to, in the order its code first
+    /// jumps there. An instruction that cannot be read stops it with the reason. With `leaf`, a
+    /// function the exception table does not list is read too, up to the padding after its last
+    /// return or jump, or to the first instruction that cannot be read.
     fn walk(
         &self,
         function: u32,
@@ -1579,15 +1609,64 @@ impl Finder<'_, '_, '_> {
         leaf: bool,
         mut visit: impl FnMut(&Op) -> bool,
     ) -> Result<(), String> {
-        let (length, listed) = match self.ranges.get(&function) {
-            Some(end) => (end.saturating_sub(function).min(most), true),
-            None if leaf && self.pe.is_code(function) => (LEAF_MOST.min(most), false),
-            None => return Err(format!("{function:#x} is not a listed function start")),
-        };
+        if self.ranges.contains_key(&function) {
+            return self.walk_parts(function, most, &mut visit).map(|_| ());
+        }
+        if !(leaf && self.pe.is_code(function)) {
+            return Err(format!("{function:#x} is not a listed function start"));
+        }
+        self.walk_part(function, LEAF_MOST.min(most), false, &mut visit).map(|_| ())
+    }
+
+    /// Reads the parts of a listed function as `walk` describes, and gives the parts it read.
+    /// A moved part has unwind data that chains to the function's first part.
+    fn walk_parts(
+        &self,
+        function: u32,
+        most: u32,
+        visit: &mut dyn FnMut(&Op) -> bool,
+    ) -> Result<Vec<u32>, String> {
+        let mut parts = vec![function];
+        let mut left = most;
+        let mut next = 0;
+        while next < parts.len() && left > 0 {
+            let part = parts[next];
+            next += 1;
+            let length = self.ranges[&part].saturating_sub(part).min(left);
+            left -= length;
+            let mut jumps = Vec::new();
+            let go_on = self.walk_part(part, length, true, &mut |op| {
+                jumps.extend(op.jump());
+                visit(op)
+            })?;
+            for target in jumps {
+                let Some(moved) = row_class::enclosing(&self.ranges, target) else {
+                    continue;
+                };
+                if !parts.contains(&moved) && self.pe.primary_part(moved) == function {
+                    parts.push(moved);
+                }
+            }
+            if !go_on {
+                break;
+            }
+        }
+        Ok(parts)
+    }
+
+    /// Reads `length` bytes of code at `start`. A listed part is read to its end, and an
+    /// instruction that cannot be read stops it with the reason. Gives false once `visit` did.
+    fn walk_part(
+        &self,
+        start: u32,
+        length: u32,
+        listed: bool,
+        visit: &mut dyn FnMut(&Op) -> bool,
+    ) -> Result<bool, String> {
         let bytes = self
             .pe
-            .read(function, length as usize)
-            .ok_or_else(|| format!("{function:#x} cannot be read"))?;
+            .read(start, length as usize)
+            .ok_or_else(|| format!("{start:#x} cannot be read"))?;
         let mut at = 0;
         while at < bytes.len() {
             if !listed && bytes[at] == 0xCC {
@@ -1601,7 +1680,7 @@ impl Finder<'_, '_, '_> {
                 }
                 return Err(format!(
                     "an instruction at {:#x} cannot be read",
-                    function + at as u32
+                    start + at as u32
                 ));
             };
             let end = at + instruction.length;
@@ -1609,12 +1688,12 @@ impl Finder<'_, '_, '_> {
                 break;
             }
             let op = Op {
-                at: function + at as u32,
+                at: start + at as u32,
                 bytes: &bytes[at..end],
                 instruction,
             };
             if !visit(&op) {
-                break;
+                return Ok(false);
             }
             let leaves = matches!(op.one_byte(), Some((_, 0xC3 | 0xE9 | 0xEB, _)));
             at = end;
@@ -1622,7 +1701,7 @@ impl Finder<'_, '_, '_> {
                 break;
             }
         }
-        Ok(())
+        Ok(true)
     }
 
     /// The functions `function` calls directly, in the order of its code.
@@ -1635,11 +1714,15 @@ impl Finder<'_, '_, '_> {
         Ok(calls)
     }
 
-    /// The code `function` calls or jumps to directly, in the order of its code.
+    /// The code `function` calls or jumps to directly, in the order of its code. A jump into one
+    /// of its own parts stays in the function and is left out.
     fn branches_in(&self, function: u32) -> Result<Vec<u32>, String> {
         let mut branches = Vec::new();
         self.walk(function, WALK_MOST, true, |op| {
-            branches.extend(op.branch(true).filter(|target| self.pe.is_code(*target)));
+            branches.extend(
+                op.branch(true)
+                    .filter(|target| self.pe.is_code(*target) && !self.within(function, *target)),
+            );
             true
         })?;
         Ok(branches)
@@ -1755,8 +1838,12 @@ impl Finder<'_, '_, '_> {
     /// away, if any.
     fn next_call_after(&self, function: u32, site: u32) -> Result<Option<u32>, String> {
         let mut next = None;
+        // A moved part may lie before the first part, so the code after the site is the code read
+        // after the instruction at the site, not the code at higher addresses.
+        let mut passed = false;
         self.walk(function, WALK_MOST, false, |op| {
-            if op.at <= site {
+            if !passed {
+                passed = op.holds(site);
                 return true;
             }
             if let Some(target) = op.branch(false) {
@@ -1935,7 +2022,7 @@ impl Finder<'_, '_, '_> {
                 .position(|(at, _)| *at == each.at)
                 .ok_or_else(|| {
                     format!(
-                        "the use at {:#x} lies outside the first part of {holder:#x}",
+                        "the use at {:#x} lies outside the code read for {holder:#x}",
                         each.at
                     )
                 })?;
@@ -2006,20 +2093,25 @@ impl Finder<'_, '_, '_> {
         for text in texts {
             places.extend(row_class::texts(self.pe, text));
         }
-        let first = row_class::rip_uses(self.pe, &places)
+        let uses: Vec<u32> = row_class::rip_uses(self.pe, &places)
             .into_iter()
             .filter(|each| !each.word && self.function_at(each.at) == Some(holder))
             .map(|each| each.at)
-            .min()
-            .ok_or_else(|| format!("{holder:#x} uses none of the texts in its first part"))?;
-        let mut table = None;
+            .collect();
+        // The first use in the order the code is read, which is not the lowest address once a
+        // part of the function was moved before its first part.
+        let (mut used, mut table) = (false, None);
         self.walk(holder, WALK_MOST, false, |op| {
-            if op.at <= first {
+            if !used {
+                used = uses.iter().any(|at| op.holds(*at));
                 return true;
             }
             table = op.loads_table(self.pe);
             table.is_none()
         })?;
+        if !used {
+            return Err(format!("{holder:#x} uses none of the texts in its code"));
+        }
         table.ok_or_else(|| format!("{holder:#x} loads no class table after the text"))
     }
 
@@ -2447,6 +2539,74 @@ mod tests {
             )],
         );
         assert_eq!(found.values["side_panel.generate_colors_css"], 0x101000);
+    }
+
+    #[test]
+    fn nfr6_a_function_is_read_with_the_parts_moved_out_of_it() {
+        // The first part at 0x101800 only jumps to the part at 0x101000, whose unwind data at
+        // 0x202000 chains to it, and returns at 0x101805. The moved part lies before it, uses the
+        // text, calls three functions and jumps back to the return.
+        let mut unwind = vec![0x04 << 3, 0, 0, 0];
+        unwind.extend(0x101800u32.to_le_bytes());
+        unwind.extend(0x101810u32.to_le_bytes());
+        unwind.extend(0x202100u32.to_le_bytes());
+        let mut first = vec![0xE9];
+        first.extend(((0x101000i64 - 0x101805) as i32).to_le_bytes());
+        first.push(0xC3);
+        let mut moved = lea(0x101000, 1, 0x201000);
+        for (index, to) in [0x101100u32, 0x101200, 0x101300].into_iter().enumerate() {
+            moved.extend(call(0x101007 + 5 * index as u32, to));
+        }
+        let back = 0x101000 + moved.len() as u32;
+        moved.push(0xE9);
+        moved.extend(((0x101805i64 - i64::from(back) - 5) as i32).to_le_bytes());
+        let moved_end = 0x101000 + moved.len() as u32;
+        let bytes = module_with_unwind(
+            &[
+                (0x101000, moved),
+                (0x101100, vec![0xC3]),
+                (0x101200, vec![0xC3]),
+                (0x101300, vec![0xC3]),
+                (0x101800, first),
+                (0x201000, text("MovedText")),
+                (0x202000, unwind),
+            ],
+            &[
+                (0x101000, moved_end, 0x202000),
+                (0x101100, 0x101101, 0x202100),
+                (0x101200, 0x101201, 0x202100),
+                (0x101300, 0x101301, 0x202100),
+                (0x101800, 0x101810, 0x202100),
+            ],
+        );
+        let pe = PeFile::parse(&bytes).unwrap();
+        let steps = |steps: &[Step]| {
+            let found = find(&pe, &[describe("_moved", trace(&["MovedText"], steps))]);
+            found.values.get("_moved").copied()
+        };
+        // The text is used in the moved part, so the function is its first part.
+        assert_eq!(steps(&[]), Some(0x101800));
+        // Its calls are read in the moved part, in order.
+        assert_eq!(steps(&[Step::FirstCallee(true)]), Some(0x101100));
+        assert_eq!(steps(&[Step::CalleeNth(1)]), Some(0x101200));
+        assert_eq!(steps(&[Step::LastCallee(true)]), Some(0x101300));
+        // The jumps into its own parts are no branch to another function.
+        assert_eq!(steps(&[Step::FirstBranch(true)]), Some(0x101100));
+        // Its size is the bytes of both parts.
+        let finder = bare_finder(&pe);
+        assert_eq!(finder.size(0x101800), 0x10 + (moved_end - 0x101000));
+        // A part its code does not jump to is not read.
+        let mut later = Vec::new();
+        finder
+            .walk(0x101100, WALK_MOST, false, |op| {
+                later.push(op.at);
+                true
+            })
+            .unwrap();
+        assert_eq!(later, vec![0x101100]);
+        // The code after a call in the moved part is the call read after it, not the code at the
+        // higher addresses of the first part.
+        assert_eq!(finder.next_call_after(0x101800, 0x101007), Ok(Some(0x101200)));
     }
 
     #[test]
