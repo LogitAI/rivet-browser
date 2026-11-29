@@ -111,9 +111,10 @@ fn find(module: &Path, version: &str, report: &Path) -> Result<(), String> {
     println!("{version}:");
     for (group, each) in &groups {
         println!(
-            "  {group}: {} found, {} not found",
+            "  {group}: {} found, {} not found, {} left out",
             each.found.len(),
-            each.not_found.len()
+            each.not_found.len(),
+            each.left_out.len()
         );
         for line in &each.not_found {
             println!("    not found: {line}");
