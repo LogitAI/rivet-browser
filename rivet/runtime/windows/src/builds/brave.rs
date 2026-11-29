@@ -213,7 +213,7 @@ pub static BRAVE: Build = Build {
         caption_paint_slot: 114,
         caption_paint: 0x02EBEF10, // ?PaintButtonContents@WindowsCaptionButton@@UEAAXPEAVCanvas@gfx@@@Z
         caption_paint_prologue: &[0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54],
-        view_bounds_offset: 0x1C8,
+        view_bounds_offset: Some(0x1C8),
         frame_vtable: ABSENT,
         frame_browser_window_offset: Some(0x340),
         browser_window_in_view: 0x1F0,
@@ -500,7 +500,7 @@ pub static BRAVE_63: Build = Build {
         caption_paint_slot: 114,
         caption_paint: 0x020F21D0, // ?PaintButtonContents@WindowsCaptionButton@@UEAAXPEAVCanvas@gfx@@@Z
         caption_paint_prologue: &[0xE9, 0x0B, 0x00, 0x00, 0x00, 0xCC, 0xCC, 0xCC],
-        view_bounds_offset: 0x1C8,
+        view_bounds_offset: Some(0x1C8),
         frame_vtable: 0x110ED840, // ??_7BrowserFrameViewWin@@6BLayerDelegate@ui@@@, found statically and unverified
         frame_browser_window_offset: Some(0x340),
         browser_window_in_view: 0x1F0,
@@ -820,7 +820,7 @@ pub static BRAVE_157_55: Build = Build {
         caption_paint_slot: 113,
         caption_paint: 0x01D8BBD0, // ?PaintButtonContents@WindowsCaptionButton@@UEAAXPEAVCanvas@gfx@@@Z
         caption_paint_prologue: &[0xE9, 0x0B, 0x00, 0x00, 0x00, 0xCC, 0xCC, 0xCC],
-        view_bounds_offset: 0x1C8,
+        view_bounds_offset: Some(0x1C8),
         frame_vtable: 0x1159C030, // ??_7BrowserFrameViewWin@@6BLayerDelegate@ui@@@, found statically and unverified
         frame_browser_window_offset: Some(0x338),
         browser_window_in_view: 0x1F0,

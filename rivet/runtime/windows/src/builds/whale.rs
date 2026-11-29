@@ -364,7 +364,7 @@ pub static WHALE: Build = Build {
         caption_vtable: 0xfb15d60,
         frame_browser_window_offset: Some(0x338),
         browser_window_in_view: 0x210,
-        view_bounds_offset: 0x1C0,
+        view_bounds_offset: Some(0x1C0),
         ..UNCHECKED_LAYOUT
     },
 };

@@ -207,11 +207,13 @@ pub const ROW_FEATURES: &[RowFeature] = &[
 /// the view tree, so a row needs none of them. Where a row has one, the runtime only compares it
 /// with what it found. A value no instruction of the new build gave is left out of the row rather
 /// than carried from the prior build, and does not stop the row: the frame view's field is the one
-/// that holds a view named `BrowserView`, and a view's widget is the one the root of its view tree
-/// names. A runtime from before this cannot read a row without them, so it refuses the row and opens
-/// its held build instead of guessing.
+/// that holds a view named `BrowserView`, a view's widget is the one the root of its view tree
+/// names, and a view's bounds lie 0x30 after the parent field the view walk finds. A runtime from
+/// before this cannot read a row without them, so it refuses the row and opens its held build
+/// instead of guessing.
 pub const REFLECTED: &[&str] = &[
     "layout.frame_browser_window_offset",
+    "layout.view_bounds_offset",
     "toolbar.get_widget_slot",
 ];
 
@@ -440,7 +442,7 @@ mod tests {
             "address suggestions"
         );
         // The frame has no switch: the window cannot do without it.
-        for core in ["layout.view_bounds_offset", "layout.frame_vtable"] {
+        for core in ["layout.frame_vtable", "tabs.tab_count"] {
             assert!(feature_of(core).is_none(), "{core}");
             assert!(!is_reflected(core), "{core}");
         }
@@ -508,6 +510,8 @@ mod tests {
             build,
             json!({"layout": {"view_bounds_offset": "0x1c8"}, "toolbar": {}})
         );
+        leave_out(&mut build, "layout.view_bounds_offset");
+        assert_eq!(build, json!({"layout": {}, "toolbar": {}}));
     }
 
     #[test]

@@ -451,8 +451,9 @@ pub struct Layout {
     pub caption_vtable: usize,
     pub caption_paint_slot: usize,
     pub caption_paint: usize,
-    /// Where a view keeps its bounds.
-    pub view_bounds_offset: usize,
+    /// Where a view keeps its bounds. The runtime also finds it in the window's own views: it lies
+    /// 0x30 after the parent field the view walk finds. `None` when the row leaves it out.
+    pub view_bounds_offset: Option<usize>,
     /// The `views::View` vtable of the frame view the browser window uses.
     pub frame_vtable: usize,
     pub on_paint_prologue: &'static [u8],
@@ -638,7 +639,7 @@ const UNCHECKED_LAYOUT: Layout = Layout {
     caption_vtable: ABSENT,
     caption_paint_slot: 0,
     caption_paint: ABSENT,
-    view_bounds_offset: 0,
+    view_bounds_offset: None,
     frame_vtable: ABSENT,
     on_paint_prologue: &[0],
     draw_color_prologue: &[0],
