@@ -93,8 +93,11 @@ pub static SAMSUNG: Build = Build {
         gurl_wide: true,
         gurl_empty: 0x0519_4F80,
         gurl_drop: 0x03BE_67D0,
-        open_url_params: 0x05C4_F410,
-        open_url_params_drop: 0x05C4_F9C0,
+        open_url_params: Some(0x05C4_F410),
+        open_url_params_drop: Some(0x05C4_F9C0),
+        get_controller: None,
+        load_url: None,
+        add_tab_at: None,
         open_url: 0x076F_51A0,
         signatures: &[
             (0x00B5_A010, &[0x48, 0x83, 0xEC, 0x28, 0xE8]),

@@ -302,6 +302,75 @@ impl Found {
             .iter()
             .filter(|(path, _)| !path.starts_with('_'))
     }
+
+    /// The build part of the row the values found would make, so a rule that reads other values
+    /// of a row can read them.
+    pub fn as_row(&self) -> Value {
+        let mut row = Value::Object(serde_json::Map::new());
+        for (path, value) in self.row_values() {
+            if path.starts_with("frame.") || path.contains('[') {
+                continue;
+            }
+            let keys: Vec<&str> = path.split('.').collect();
+            put(&mut row, &keys, Value::String(format!("{value:#x}")));
+        }
+        row
+    }
+}
+
+/// Puts `value` at the path `keys` of a row object, making the objects on the way.
+fn put(row: &mut Value, keys: &[&str], value: Value) {
+    let Some(object) = row.as_object_mut() else {
+        return;
+    };
+    match keys {
+        [] => {}
+        [last] => {
+            object.insert((*last).to_owned(), value);
+        }
+        [first, rest @ ..] => {
+            let next = object
+                .entry(*first)
+                .or_insert_with(|| Value::Object(serde_json::Map::new()));
+            put(next, rest, value);
+        }
+    }
+}
+
+/// The rows of the table checked in with the runtime. Each is a verified row.
+pub fn checked_in_rows() -> Vec<Value> {
+    serde_json::from_str::<Value>(crate::hold::CHECKED_IN_TABLE)
+        .ok()
+        .and_then(|table| table["rows"].as_array().cloned())
+        .unwrap_or_default()
+}
+
+/// Adds every value the verified `rows` record that the finder neither found nor has a
+/// description for, as not found for want of one, so a report names every value a new row still
+/// needs. A value that is no fact of the binary, that a row records as nothing, or that the found
+/// values make unused is not needed. An item of a list is named by its list.
+pub fn with_undescribed(mut found: Found, rows: &[Value]) -> Found {
+    let row = found.as_row();
+    for verified in rows {
+        for (path, value) in verified_values(verified) {
+            if value == 0 || value == ABSENT || crate::row_features::unused(&row, &path).is_some() {
+                continue;
+            }
+            let field = crate::row_features::field_of(&path);
+            if !names(&found.values, field) && !names(&found.not_found, field) {
+                found
+                    .not_found
+                    .insert(field.to_owned(), "no description".to_owned());
+            }
+        }
+    }
+    found
+}
+
+/// Whether `map` holds the field, or an item of it when it is a list.
+fn names<T>(map: &BTreeMap<String, T>, field: &str) -> bool {
+    let item = format!("{field}[");
+    map.contains_key(field) || map.keys().any(|key| key.starts_with(&item))
 }
 
 /// Applies every description to one build.
@@ -1109,8 +1178,10 @@ pub struct GroupReport {
     pub left_out: Vec<String>,
 }
 
-/// The finder's report on one build, by group.
+/// The finder's report on one build, by group. A value not found goes with the left out ones when
+/// the runtime finds it itself, or does without it given the values that were found.
 pub fn report(found: &Found) -> BTreeMap<String, GroupReport> {
+    let row = found.as_row();
     let mut groups: BTreeMap<String, GroupReport> = BTreeMap::new();
     for (path, value) in found.row_values() {
         groups
@@ -1125,7 +1196,7 @@ pub fn report(found: &Found) -> BTreeMap<String, GroupReport> {
         .filter(|(path, _)| !path.starts_with('_'))
     {
         let group = groups.entry(group_of(path).to_owned()).or_default();
-        if crate::row_features::is_reflected(path) {
+        if crate::row_features::is_reflected_in(&row, path) {
             group.left_out.push(format!("{path}: {reason}"));
         } else {
             group.not_found.push(format!("{path}: {reason}"));
@@ -1176,6 +1247,22 @@ fn not_of_the_binary(path: &str) -> bool {
         || crate::command_ids::ROW_PATHS.contains(&path)
 }
 
+/// Every value of a verified row, `{frame, build}`, by path, but the ones that are no fact of the
+/// binary.
+fn verified_values(verified: &Value) -> BTreeMap<String, u64> {
+    let mut want = BTreeMap::new();
+    let mut frame = BTreeMap::new();
+    numbers("", &verified["frame"], &mut frame);
+    want.extend(
+        frame
+            .into_iter()
+            .map(|(path, value)| (format!("frame.{path}"), value)),
+    );
+    numbers("", &verified["build"], &mut want);
+    want.retain(|path, _| !not_of_the_binary(path));
+    want
+}
+
 /// Every number of a row part, by path, as `row_recipe::number` reads it.
 fn numbers(path: &str, value: &Value, out: &mut BTreeMap<String, u64>) {
     match value {
@@ -1206,31 +1293,24 @@ fn numbers(path: &str, value: &Value, out: &mut BTreeMap<String, u64>) {
 /// verified value the row records as nothing (zero or the absent address) counts only when the
 /// finder found something there, which is then wrong.
 pub fn score(found: &Found, verified: &Value) -> Score {
-    let mut want = BTreeMap::new();
-    let mut frame = BTreeMap::new();
-    numbers("", &verified["frame"], &mut frame);
-    want.extend(
-        frame
-            .into_iter()
-            .map(|(path, value)| (format!("frame.{path}"), value)),
-    );
-    numbers("", &verified["build"], &mut want);
-    want.retain(|path, _| !not_of_the_binary(path));
+    let want = verified_values(verified);
+    let found_row = found.as_row();
     let mut score = Score::default();
     for (path, value) in &want {
         let group = score.groups.entry(group_of(path).to_owned()).or_default();
         let nothing = *value == 0 || *value == ABSENT;
+        // The verified row may let the runtime do without a value, and so may the values found.
+        let why = crate::row_features::left_out_why(&verified["build"], path)
+            .or_else(|| crate::row_features::left_out_why(&found_row, path));
         match found.values.get(path) {
             Some(made) if made == value => group.hit += 1,
             Some(made) => group
                 .wrong
                 .push(format!("{path}: found {made:#x}, verified {value:#x}")),
             None if nothing => {}
-            None if crate::row_features::is_reflected_in(&verified["build"], path) => {
-                group.left_out.push(format!(
-                    "{path}: the runtime finds it in the browser's memory"
-                ))
-            }
+            None if why.is_some() => group
+                .left_out
+                .push(format!("{path}: {}", why.unwrap_or_default())),
             None if crate::row_features::unused(&verified["build"], path).is_some() => {
                 let why = crate::row_features::unused(&verified["build"], path).unwrap_or_default();
                 group.left_out.push(format!("{path}: unused, {why}"));
@@ -1842,12 +1922,18 @@ mod tests {
             values: BTreeMap::new(),
             not_found: BTreeMap::from([
                 ("tabs.get_tab_model".to_owned(), "no description".to_owned()),
-                ("navigation.open_url_params".to_owned(), "no description".to_owned()),
+                (
+                    "navigation.open_url_params".to_owned(),
+                    "no description".to_owned(),
+                ),
             ]),
         };
         let window = &report(&found)["window"];
         assert_eq!(window.left_out, ["tabs.get_tab_model: no description"]);
-        assert_eq!(window.not_found, ["navigation.open_url_params: no description"]);
+        assert_eq!(
+            window.not_found,
+            ["navigation.open_url_params: no description"]
+        );
     }
 
     #[test]
@@ -1888,9 +1974,134 @@ mod tests {
             [
                 "layout.frame_browser_window_offset: the runtime finds it in the browser's memory",
                 "tabs.tab_collection: unused, the build has its own GetWebContentsAt",
-                "tabs.tab_count: the runtime finds it in the browser's memory"
+                "tabs.tab_count: the runtime counts the tabs where GetWebContentsAt first answers null"
             ]
         );
+    }
+
+    /// The values of a verified Chrome 156 row that open addresses, with an undescribed one.
+    fn opening_row() -> Value {
+        json!({
+            "frame": {"client_view_slot": "0x9e", "version": "156.0.8078.80"},
+            "build": {
+                "version": [156, 0, 8078, 80],
+                "layout": {"frame_ids": [7, 8], "frame_browser_window_offset": "0x340"},
+                "navigation": {
+                    "open_url": "0x81c7b80",
+                    "open_url_params": "0x6ff88b0",
+                    "open_url_params_drop": "0x2144a80",
+                    "signatures": [["0x6ff88b0", "4156"]],
+                },
+                "side_panel": {"toggle": "0x970e610"},
+                "tabs": {
+                    "tab_at": "0x458950",
+                    "tab_collection": "0x30",
+                    "tab_count": "0x3481560",
+                    "tab_object": "0x7fff0000",
+                    "new_tab_delay_ms": 0,
+                },
+            }
+        })
+    }
+
+    #[test]
+    fn nfr6_a_report_names_every_row_value_that_has_no_description() {
+        let found = Found {
+            values: BTreeMap::from([
+                ("tabs.tab_at".to_owned(), 0x458950),
+                ("navigation.open_url".to_owned(), 0x81c7b80),
+            ]),
+            not_found: BTreeMap::from([(
+                "side_panel.toggle".to_owned(),
+                "2 functions that use the text".to_owned(),
+            )]),
+        };
+        let found = with_undescribed(found, &[opening_row()]);
+        let groups = report(&found);
+        let window = &groups[WINDOW];
+        assert_eq!(
+            window.not_found,
+            [
+                "frame.client_view_slot: no description",
+                "navigation.open_url_params: no description",
+                "navigation.open_url_params_drop: no description"
+            ]
+        );
+        // Values the runtime finds itself are listed apart, and an unused one not at all.
+        assert_eq!(
+            window.left_out,
+            [
+                "layout.frame_browser_window_offset: no description",
+                "tabs.tab_count: no description"
+            ]
+        );
+        assert!(!found.not_found.contains_key("tabs.tab_collection"));
+        // A list is named once, in its feature, and a reason the finder gave is kept.
+        assert_eq!(
+            groups["frame colour"].not_found,
+            ["layout.frame_ids: no description"]
+        );
+        assert_eq!(
+            groups["sidebar"].not_found,
+            ["side_panel.toggle: 2 functions that use the text"]
+        );
+        // Found values, versions, signatures and the absent address are not listed.
+        assert_eq!(found.values.len(), 2);
+        assert!(found
+            .not_found
+            .keys()
+            .all(|path| !path.starts_with("version")
+                && !path.contains("signatures")
+                && path != "tabs.tab_object"
+                && path != "tabs.new_tab_delay_ms"));
+    }
+
+    #[test]
+    fn nfr6_open_url_params_stop_no_row_once_its_own_ways_to_open_are_found() {
+        let own = [
+            ("navigation.get_controller", 0x81ba2e0),
+            ("navigation.load_url", 0xcd5330),
+            ("navigation.add_tab_at", 0xbaab620),
+        ];
+        let found = Found {
+            values: own
+                .iter()
+                .map(|(path, value)| ((*path).to_owned(), *value))
+                .collect(),
+            not_found: BTreeMap::new(),
+        };
+        let found = with_undescribed(found, &[opening_row()]);
+        let window = &report(&found)[WINDOW];
+        assert!(window
+            .not_found
+            .iter()
+            .all(|line| !line.starts_with("navigation.open_url_")));
+        assert!(window
+            .left_out
+            .contains(&"navigation.open_url_params: no description".to_owned()));
+        let score = score(&found, &opening_row());
+        assert!(score.groups[WINDOW]
+            .left_out
+            .contains(&"navigation.open_url_params: the runtime opens addresses through GetController, LoadURL and AddAndReturnTabAt".to_owned()));
+        // The three are new values that no verified row holds yet.
+        assert_eq!(score.groups[WINDOW].unchecked.len(), 3);
+    }
+
+    #[test]
+    fn nfr6_the_ways_to_open_an_address_are_described_and_the_checked_in_rows_are_read() {
+        let all = descriptions().unwrap();
+        for path in [
+            "navigation.get_controller",
+            "navigation.load_url",
+            "navigation.add_tab_at",
+        ] {
+            assert!(all.iter().any(|each| each.path == path), "{path}");
+        }
+        let rows = checked_in_rows();
+        assert!(!rows.is_empty());
+        assert!(rows
+            .iter()
+            .all(|row| row["frame"].is_object() && row["build"].is_object()));
     }
 
     #[test]

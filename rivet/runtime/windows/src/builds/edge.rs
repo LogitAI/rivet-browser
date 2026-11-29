@@ -61,10 +61,13 @@ pub static EDGE: Build = Build {
         active_web_contents: Some(0x0CAE5550), // ?GetActiveWebContents@BrowserView@@QEAAPEAVWebContents@content@@XZ
         gurl_from_text: 0x01016852, // ??0GURL@@QEAA@V?$basic_string_view@DU?$char_traits@D@__Cr@std@@@__Cr@std@@@Z
         gurl_wide: false,
-        gurl_empty: 0x010FF97C,           // ??0GURL@@QEAA@XZ
-        gurl_drop: 0x00FDECAA,            // ??1GURL@@QEAA@XZ
-        open_url_params: 0x066E261C, // ??0OpenURLParams@content@@QEAA@AEBVGURL@@AEBUReferrer@1@W4WindowOpenDisposition@@W4PageTra
-        open_url_params_drop: 0x066E2C84, // ??1OpenURLParams@content@@QEAA@XZ
+        gurl_empty: 0x010FF97C,                 // ??0GURL@@QEAA@XZ
+        gurl_drop: 0x00FDECAA,                  // ??1GURL@@QEAA@XZ
+        open_url_params: Some(0x066E261C), // ??0OpenURLParams@content@@QEAA@AEBVGURL@@AEBUReferrer@1@W4WindowOpenDisposition@@W4PageTra
+        open_url_params_drop: Some(0x066E2C84), // ??1OpenURLParams@content@@QEAA@XZ
+        get_controller: None,
+        load_url: None,
+        add_tab_at: None,
         open_url: 0x07A598E0, // ?OpenURL@WebContentsImpl@content@@UEAAPEAVWebContents@2@AEBUOpenURLParams@2@V?$OnceCallbac
         signatures: &[
             (0x026A4DC6, &[0x56, 0x48, 0x83, 0xEC, 0x20, 0xE8]),

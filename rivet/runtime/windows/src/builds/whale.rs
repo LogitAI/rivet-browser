@@ -98,8 +98,11 @@ pub static WHALE: Build = Build {
         gurl_wide: false,
         gurl_empty: 0x037537F0,
         gurl_drop: 0x02C212F0,
-        open_url_params: 0x05357FB0,
-        open_url_params_drop: 0x053585F0,
+        open_url_params: Some(0x05357FB0),
+        open_url_params_drop: Some(0x053585F0),
+        get_controller: None,
+        load_url: None,
+        add_tab_at: None,
         open_url: 0x06775BE0,
         signatures: &[
             (0x08F36620, &[0x56, 0x48, 0x83, 0xEC, 0x20, 0xE8]),

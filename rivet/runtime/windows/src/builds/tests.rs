@@ -51,8 +51,8 @@ fn fr3_whale_new_tab_hook_is_recorded_with_its_address_argument() {
         nav.gurl_from_text,
         nav.gurl_empty,
         nav.gurl_drop,
-        nav.open_url_params,
-        nav.open_url_params_drop,
+        nav.open_url_params.unwrap_or(ABSENT),
+        nav.open_url_params_drop.unwrap_or(ABSENT),
         nav.open_url,
     ] {
         assert!(nav.signatures.iter().any(|(at, _)| *at == rva), "{rva:#x}");
