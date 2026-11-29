@@ -12,6 +12,7 @@ use std::sync::OnceLock;
 use windows_sys::Win32::Foundation::HWND;
 
 use crate::builds::Omnibox as Functions;
+use crate::builds::PageInfo;
 
 /// The loaded build's address bar functions and module base, when its row records them and every
 /// first byte matches the loaded module.
@@ -27,6 +28,32 @@ fn loaded() -> Option<(&'static Functions, usize)> {
         crate::trace::trace(&format!("omnibox: recorded functions match: {ok}"));
         ok.then_some((functions, image.base))
     })
+}
+
+/// The loaded build's security chip functions and module base, when its row carries them in a part
+/// of their own and the first bytes of both match the loaded module.
+fn chip() -> Option<(&'static PageInfo, usize)> {
+    static CHIP: OnceLock<Option<(&'static PageInfo, usize)>> = OnceLock::new();
+    *CHIP.get_or_init(|| unsafe {
+        let part = crate::builds::current()?.page_info.as_ref()?;
+        let image = crate::chromium::image::recorded()?;
+        let ok = first_bytes_match(&[part.security_level, part.show_dialog], |rva, length| {
+            image.bytes(rva, length)
+        });
+        crate::trace::trace(&format!("security chip: recorded functions match: {ok}"));
+        ok.then_some((part, image.base))
+    })
+}
+
+/// Whether every function starts with its recorded bytes. A function recorded without bytes is
+/// never taken as checked.
+fn first_bytes_match<'a>(
+    functions: &[(usize, &[u8])],
+    read: impl Fn(usize, usize) -> Option<&'a [u8]>,
+) -> bool {
+    functions
+        .iter()
+        .all(|(rva, bytes)| !bytes.is_empty() && read(*rva, bytes.len()) == Some(*bytes))
 }
 
 unsafe fn at<T: Copy>(base: usize, rva: usize) -> T {
@@ -51,6 +78,8 @@ type Classify = unsafe extern "system" fn(
 type Construct = unsafe extern "system" fn(*mut c_void) -> *mut c_void;
 type ReturnsInto = unsafe extern "system" fn(*mut *mut c_void, *mut c_void) -> *mut *mut c_void;
 type Level = unsafe extern "system" fn(*const c_void) -> i32;
+/// `chrome_security_state::GetSecurityLevel(WebContents*)`.
+type PageLevel = unsafe extern "system" fn(*mut c_void) -> i32;
 type Free = unsafe extern "system" fn(*mut c_void);
 type ShowPageInfo = unsafe extern "system" fn(*mut c_void, *mut usize, i32, u64) -> bool;
 
@@ -151,6 +180,10 @@ pub(crate) unsafe fn open_typed_in(
 
 /// The page's `security_state::SecurityLevel` as Chromium computes it for its own address bar.
 pub(crate) unsafe fn security_level(window: HWND) -> Option<i32> {
+    if let Some((part, base)) = chip() {
+        let contents = active_contents(window)?;
+        return Some(at::<PageLevel>(base, part.security_level.0)(contents));
+    }
     let (f, base) = loaded()?;
     let contents = active_contents(window)?;
     let mut state: *mut c_void = std::ptr::null_mut();
@@ -167,8 +200,10 @@ pub(crate) unsafe fn security_level(window: HWND) -> Option<i32> {
 /// Opens the browser's page info bubble for the active page. The anchor is the location bar's, which
 /// an app window resolves to its own frame.
 pub(crate) unsafe fn page_info(window: HWND) -> bool {
-    let Some((f, base)) = loaded() else {
-        return false;
+    let (base, show) = match (chip(), loaded()) {
+        (Some((part, base)), _) => (base, part.show_dialog.0),
+        (None, Some((f, base))) => (base, f.show_page_info),
+        (None, None) => return false,
     };
     let Some(contents) = active_contents(window) else {
         return false;
@@ -178,7 +213,7 @@ pub(crate) unsafe fn page_info(window: HWND) -> bool {
     let mut callback: usize = 0;
     const ANCHOR_LOCATION_BAR: i32 = 0;
     crate::features::bubble_anchor::with_page_info(window, || {
-        at::<ShowPageInfo>(base, f.show_page_info)(contents, &mut callback, ANCHOR_LOCATION_BAR, 0)
+        at::<ShowPageInfo>(base, show)(contents, &mut callback, ANCHOR_LOCATION_BAR, 0)
     })
 }
 
@@ -497,6 +532,17 @@ mod tests {
         assert_eq!(string[0], text.as_ptr() as usize);
         assert_eq!(string[1], text.len());
         assert_eq!(string[2].to_le_bytes()[7] & 0x80, 0x80);
+    }
+
+    #[test]
+    fn fr12_a_security_chip_function_is_called_only_after_its_first_bytes_match() {
+        let code = [0x56u8, 0x57, 0x53, 0x48];
+        let read = |rva: usize, length: usize| code.get(rva..rva + length);
+        assert!(first_bytes_match(&[(0, &code[..2]), (1, &code[1..3])], read));
+        // A part that was cleared keeps no bytes, and nothing is checked against no bytes.
+        assert!(!first_bytes_match(&[(0, &code[..2]), (2, &[][..])], read));
+        assert!(!first_bytes_match(&[(0, &[0x41u8][..])], read));
+        assert!(!first_bytes_match(&[(3, &code[..2])], read));
     }
 
     #[test]

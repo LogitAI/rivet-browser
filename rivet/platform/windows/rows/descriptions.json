@@ -814,6 +814,52 @@
       "source": ["ui/views/bubble/bubble_dialog_delegate_view.cc", "ui/views/bubble/bubble_dialog_delegate_view.h", "ui/views/view_class_properties.cc", "ui/base/class_property.h"],
       "tag": "156.0.8078.80",
       "note": "DEFINE_OWNED_UI_CLASS_PROPERTY_KEY keeps the key's default value, then a pointer to its name. BubbleDialogDelegate::GetAnchorRect reads the anchor view's kInternalPaddingKey. It is a virtual of the bubble base that most bubbles keep, so the class tables of most bubble classes hold it, while the other users of the key are the views that set it."
+    },
+    {
+      "path": "page_info.security_level",
+      "kind": "most_called_above",
+      "texts": ["profile.mixed_forms_warnings"],
+      "up": 1,
+      "lead": 4,
+      "source": ["chrome/browser/ssl/chrome_security_state_util.cc", "components/security_interstitials/core/pref_names.cc", "components/security_interstitials/content/insecure_form_blocking_page.cc"],
+      "tag": "156.0.8078.80",
+      "note": "chrome_security_state::GetVisibleSecurityState reads the pref profile.mixed_forms_warnings, and chrome_security_state::GetSecurityLevel(WebContents*) is GetSecurityLevel(*GetVisibleSecurityState(web_contents)). The location bar, page info, downloads, DevTools and others call GetSecurityLevel, while the pref's other users, which register it and check it for insecure forms, are called from few places."
+    },
+    {
+      "path": "_page_info_bubble_new",
+      "kind": "class_constructor",
+      "names": ["PageInfoBubbleView"],
+      "source": ["chrome/browser/ui/views/page_info/page_info_bubble_view.h", "chrome/browser/ui/views/page_info/page_info_bubble_view.cc"],
+      "tag": "156.0.8078.80",
+      "note": "METADATA_HEADER(PageInfoBubbleView, PageInfoBubbleViewBase) names the class, and PageInfoBubbleView::CreatePageInfoBubble constructs it."
+    },
+    {
+      "path": "page_info.show_dialog",
+      "kind": "most_called_above",
+      "function": "_page_info_bubble_new",
+      "up": 3,
+      "lead": 3,
+      "source": ["chrome/browser/ui/page_info/page_info_dialog.cc", "chrome/browser/ui/views/page_info/page_info_bubble_view.cc", "chrome/browser/ui/browser_command_controller.cc", "chrome/browser/ui/views/location_bar/custom_tab_bar_view.cc"],
+      "tag": "156.0.8078.80",
+      "note": "ShowPageInfoDialog calls ShowPageInfoDialogImpl, which calls PageInfoBubbleView::CreatePageInfoBubble, which constructs the bubble. The app menu's page info command, the custom tab bar and other views call ShowPageInfoDialog, while the other functions two levels above CreatePageInfoBubble belong to one view each."
+    },
+    {
+      "path": "omnibox.show_page_info",
+      "kind": "from",
+      "function": "page_info.show_dialog",
+      "steps": [],
+      "source": ["chrome/browser/ui/page_info/page_info_dialog.cc"],
+      "tag": "156.0.8078.80",
+      "note": "The address bar functions keep the same ShowPageInfoDialog the security chip's part does."
+    },
+    {
+      "path": "omnibox.visible_security_state",
+      "kind": "from",
+      "function": "page_info.security_level",
+      "steps": [{"first_callee": true}],
+      "source": ["chrome/browser/ssl/chrome_security_state_util.cc"],
+      "tag": "156.0.8078.80",
+      "note": "chrome_security_state::GetSecurityLevel(WebContents*) first calls GetVisibleSecurityState(web_contents) for the state it reads the level from."
     }
   ]
 }

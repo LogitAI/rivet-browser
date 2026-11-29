@@ -35,6 +35,9 @@ const PATH_DEPTH: usize = 32;
 const WALK_MOST: u32 = 0x6000;
 /// How far a function the exception table does not list is read, up to its padding.
 const LEAF_MOST: u32 = 0x400;
+/// How many functions one level of callers may hold. A wider level has spread into code that has
+/// nothing to do with where it started.
+const LEVEL_MOST: usize = 64;
 
 /// The description file.
 #[derive(Debug, Clone, Deserialize)]
@@ -207,6 +210,20 @@ pub enum How {
         named_static: Option<u32>,
         lead: u32,
     },
+    /// Of the functions `up` levels of callers above a start, the one called from the most places,
+    /// when it has at least `lead` times as many call sites as the next. The start is the functions
+    /// that use one of the texts, or the one function another value found. Each level is every
+    /// function that calls one of the level below. A function that many parts of the browser call
+    /// sits above helpers that only it calls, so of the functions over them it is the one most code
+    /// calls.
+    MostCalledAbove {
+        #[serde(default)]
+        texts: Vec<String>,
+        #[serde(default)]
+        function: Option<String>,
+        up: u32,
+        lead: u32,
+    },
 }
 
 /// Which table of a views object a class description means.
@@ -303,6 +320,7 @@ impl How {
             How::Linked {
                 calls, called_by, ..
             } => calls.iter().chain(called_by).map(String::as_str).collect(),
+            How::MostCalledAbove { function, .. } => function.iter().map(String::as_str).collect(),
         }
     }
 }
@@ -338,6 +356,12 @@ pub fn parse(text: &str) -> Result<Vec<Description>, String> {
             | How::TestedBeforeText { texts }
             | How::TableAfterText { texts, .. } => texts.is_empty(),
             How::MostHeld { texts, lead, .. } => texts.is_empty() || *lead == 0,
+            How::MostCalledAbove {
+                texts,
+                function,
+                lead,
+                ..
+            } => (texts.is_empty() && function.is_none()) || *lead == 0,
             How::CalledNextAfter {
                 called_by_texts, ..
             } => called_by_texts.is_empty(),
@@ -354,6 +378,19 @@ pub fn parse(text: &str) -> Result<Vec<Description>, String> {
         };
         if empty {
             return Err(format!("{} has nothing to look for", description.path));
+        }
+        if let How::MostCalledAbove {
+            texts,
+            function: Some(_),
+            ..
+        } = &description.how
+        {
+            if !texts.is_empty() {
+                return Err(format!(
+                    "{} starts from both texts and a function",
+                    description.path
+                ));
+            }
         }
         let steps: &[Step] = match &description.how {
             How::Trace { steps, .. } | How::From { steps, .. } => steps.as_slice(),
@@ -1202,7 +1239,52 @@ impl Finder<'_, '_, '_> {
                 named_static,
                 lead,
             } => self.most_held(texts, *named_static, *lead).map(u64::from),
+            How::MostCalledAbove {
+                texts,
+                function,
+                up,
+                lead,
+            } => {
+                let start = match function {
+                    Some(function) => BTreeSet::from([self.need(function)?]),
+                    None => self.users_of(texts, None)?,
+                };
+                self.most_called_above(start, *up, *lead).map(u64::from)
+            }
         }
+    }
+
+    /// Of the functions `up` levels of callers above `start`, the one called from the most places,
+    /// as `How::MostCalledAbove` says.
+    fn most_called_above(&self, start: BTreeSet<u32>, up: u32, lead: u32) -> Result<u32, String> {
+        let mut level = start;
+        for depth in 1..=up {
+            let callers: BTreeSet<u32> = level
+                .iter()
+                .flat_map(|function| self.callers(*function))
+                .collect();
+            if callers.is_empty() {
+                return Err(format!("no function calls level {}", depth - 1));
+            }
+            if callers.len() > LEVEL_MOST {
+                return Err(format!(
+                    "level {depth} holds {} functions, more than {LEVEL_MOST}",
+                    callers.len()
+                ));
+            }
+            level = callers;
+        }
+        let counted = level
+            .iter()
+            .map(|function| (self.call_sites(*function).len(), *function))
+            .collect();
+        leader(counted, lead).map_err(|counts| match counts {
+            None => "no function is left".to_owned(),
+            Some((first, second)) => format!(
+                "no function {up} levels up is called {lead} times as often as the next: \
+                 {first} call sites against {second}"
+            ),
+        })
     }
 
     /// Of the listed functions that use the texts, the one the most words outside the code hold,
@@ -2319,8 +2401,19 @@ fn verified_values(verified: &Value) -> BTreeMap<String, u64> {
     );
     numbers("", &verified["build"], &mut want);
     want.retain(|path, _| !not_of_the_binary(path));
+    for (path, older) in SAME_AS {
+        let has_it = want.keys().any(|known| known.starts_with(*path));
+        if let (false, Some(value)) = (has_it, want.get(*older).copied()) {
+            want.insert((*path).to_owned(), value);
+        }
+    }
     want
 }
+
+/// Values a verified row may keep only under another path, as the same function in a part made
+/// before the value had its own. A row from before the security chip had a part of its own keeps
+/// the page info function with the address bar's.
+const SAME_AS: &[(&str, &str)] = &[("page_info.show_dialog", "omnibox.show_page_info")];
 
 /// Every number of a row part, by path, as `row_recipe::number` reads it.
 fn numbers(path: &str, value: &Value, out: &mut BTreeMap<String, u64>) {
@@ -2767,6 +2860,87 @@ mod tests {
         };
         assert_eq!(lead(10).values["omnibox.classifier_for_profile"], 0x101100);
         assert!(lead(11).not_found["omnibox.classifier_for_profile"].starts_with("no caller leads"));
+    }
+
+    #[test]
+    fn nfr6_the_function_most_code_calls_above_a_start_is_taken_by_its_lead() {
+        // 0x101000 uses the text, and 0x101100 and 0x101200 each call it from one place. Above
+        // them, 0x101300 calls 0x101100 and six helpers call 0x101300, while 0x101400 calls
+        // 0x101200 and one helper calls 0x101400.
+        let mut parts = vec![
+            (0x101000, user(0x101000, 0x201000)),
+            (0x101100, caller(0x101100, 0x101000)),
+            (0x101200, caller(0x101200, 0x101000)),
+            (0x101300, caller(0x101300, 0x101100)),
+            (0x101400, caller(0x101400, 0x101200)),
+            (0x201000, text("profile.example_pref")),
+        ];
+        let mut ranges = vec![
+            (0x101000, 0x101008),
+            (0x101100, 0x10110e),
+            (0x101200, 0x10120e),
+            (0x101300, 0x10130e),
+            (0x101400, 0x10140e),
+        ];
+        for index in 0..7u32 {
+            let at = 0x102000 + index * 0x20;
+            let to = if index == 0 { 0x101400 } else { 0x101300 };
+            parts.push((at, caller(at, to)));
+            ranges.push((at, at + 14));
+        }
+        let bytes = module(&parts, &ranges);
+        let pe = PeFile::parse(&bytes).unwrap();
+        let above = |up: u32, lead: u32| How::MostCalledAbove {
+            texts: vec!["profile.example_pref".into()],
+            function: None,
+            up,
+            lead,
+        };
+        let value = |how: How| find(&pe, &[describe("x", how)]);
+        // Two levels up, 0x101300 has six call sites against one.
+        assert_eq!(value(above(2, 6)).values["x"], 0x101300);
+        assert!(value(above(2, 7)).not_found["x"].starts_with("no function 2 levels up"));
+        // One level up, both callers are called from one place, so neither leads.
+        assert!(value(above(1, 2)).not_found["x"].starts_with("no function 1 levels up"));
+        // The helpers at the top are called from nowhere, and nothing calls them.
+        assert!(value(above(3, 2)).not_found["x"].starts_with("no function 3 levels up"));
+        assert!(value(above(4, 2)).not_found["x"].starts_with("no function calls level 3"));
+        // The start can be a function another value found.
+        let found = find(
+            &pe,
+            &[
+                describe("_start", trace(&["profile.example_pref"], &[])),
+                describe(
+                    "x",
+                    How::MostCalledAbove {
+                        texts: Vec::new(),
+                        function: Some("_start".into()),
+                        up: 2,
+                        lead: 6,
+                    },
+                ),
+            ],
+        );
+        assert_eq!(found.values["x"], 0x101300);
+        // It starts from texts or from a function, not both and not neither.
+        for (texts, function) in [
+            (json!(["profile.example_pref"]), json!("_start")),
+            (json!([]), json!(null)),
+        ] {
+            let text = json!({"schema": 1, "values": [
+                {"path": "x", "source": ["x.cc"], "tag": "1.2.3.4", "kind": "most_called_above",
+                 "texts": texts, "function": function, "up": 1, "lead": 2}
+            ]})
+            .to_string();
+            assert!(parse(&text).is_err(), "{texts} {function}");
+        }
+        let text = json!({"schema": 1, "values": [
+            {"path": "x", "source": ["x.cc"], "tag": "1.2.3.4", "kind": "most_called_above",
+             "function": "_start", "up": 3, "lead": 3}
+        ]})
+        .to_string();
+        let read = parse(&text).unwrap();
+        assert_eq!(read[0].how.needs(), ["_start"]);
     }
 
     /// A finder over `pe` with no descriptions, to read class tables with.
@@ -3630,6 +3804,26 @@ mod tests {
         assert!(groups
             .values()
             .all(|group| group.found.iter().all(|line| !line.starts_with('_'))));
+    }
+
+    #[test]
+    fn nfr6_page_info_is_scored_against_the_function_an_older_row_keeps_with_the_address_bar() {
+        let verified = json!({"frame": {}, "build": {"omnibox": {"show_page_info": "0x9d662f0"}}});
+        let found = |at: u64| Found {
+            values: BTreeMap::from([("page_info.show_dialog".to_owned(), at)]),
+            not_found: BTreeMap::new(),
+        };
+        let right = score(&found(0x9d662f0), &verified);
+        assert_eq!(right.groups["security chip"].hit, 1);
+        assert_eq!(right.wrong(), 0);
+        let wrong = score(&found(0x9d662f1), &verified);
+        assert_eq!(wrong.groups["security chip"].wrong.len(), 1);
+        // A row with a page info part of its own is scored by that part alone.
+        let own = json!({"frame": {}, "build": {
+            "omnibox": {"show_page_info": "0x9d662f1"},
+            "page_info": {"show_dialog": ["0x9d662f0", "4157"]},
+        }});
+        assert!(!verified_values(&own).contains_key("page_info.show_dialog"));
     }
 
     /// A piece of code, placed where the pieces before it end.
