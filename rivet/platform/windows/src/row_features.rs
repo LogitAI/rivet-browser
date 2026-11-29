@@ -3,8 +3,9 @@
 //! A row value that could not be read from its own build must never reach a browser. When it
 //! belongs to a feature the runtime can do without, the row turns that feature off and clears the
 //! value, and the rest of the row can still ship once its checks pass. A value of a part the
-//! window cannot do without (the frame) has no switch here, so it still
-//! stops the row and the browser opens with Rivet's held build.
+//! window cannot do without (the frame, tab control, and the app window's second page view, which
+//! places every page) has no switch here, so it still stops the row and the browser opens with
+//! Rivet's held build.
 //!
 //! The switches are the ones the runtime already obeys: a section's `supported` flag, an optional
 //! part left `null`, an empty list of colour ids, and the frame colour's `provider_verified`. Each
@@ -23,6 +24,9 @@ pub enum Off {
     Flag(&'static str),
     /// An optional part set to `null`.
     Part(&'static str),
+    /// An optional field of a part set to `null`, as `app_window.detach`. A row without the part
+    /// is left as it is.
+    Field(&'static str),
 }
 
 /// What a value of a feature that is off becomes, so the row holds nothing of another build.
@@ -34,6 +38,10 @@ pub enum Clear {
     Absent,
     /// An empty list.
     Empty,
+    /// Nothing: an optional value set to `null`.
+    Null,
+    /// No instruction bytes: an empty prologue, which no check accepts.
+    NoBytes,
 }
 
 /// A feature of a row and the values only it reads.
@@ -129,12 +137,77 @@ pub const ROW_FEATURES: &[RowFeature] = &[
         clear: Clear::Absent,
         checks: &[],
     },
+    // The app window's second page view is how Rivet places every page, so its values have no
+    // switch: without them a Rivet window cannot open. The three parts below turn off alone.
     RowFeature {
-        name: "app window",
-        paths: &["app_window."],
-        off: &[Off::Part("app_window")],
+        // The window feature answer that keeps a new tab in the app window's own tab strip. Without
+        // it Chromium opens such a tab in a normal window, which tab moves then take back.
+        name: "window feature",
+        paths: &["app_window.feature_impl", "app_window.window_features"],
+        off: &[
+            Off::Field("app_window.feature_impl"),
+            Off::Field("app_window.window_features"),
+        ],
+        clear: Clear::Null,
+        checks: &[],
+    },
+    RowFeature {
+        name: "window feature",
+        paths: &["app_window.feature_impl_prologue"],
+        off: &[Off::Field("app_window.feature_impl")],
+        clear: Clear::NoBytes,
+        checks: &[],
+    },
+    RowFeature {
+        // Only the window feature answer reads where the controller keeps the browser type.
+        name: "window feature",
+        paths: &["app_window.browser_type"],
+        off: &[Off::Field("app_window.feature_impl")],
         clear: Clear::Zero,
-        checks: &["mini-", "tab-moves"],
+        checks: &[],
+    },
+    RowFeature {
+        // `DetachTabAtForInsertion` and `InsertDetachedTabAt`: link tabs, the Mini Window and a tab
+        // moved between Rivet windows.
+        name: "tab moves",
+        paths: &["app_window.detach", "app_window.insert"],
+        off: &[
+            Off::Field("app_window.detach"),
+            Off::Field("app_window.insert"),
+        ],
+        clear: Clear::Null,
+        checks: &["mini-", "tab-moves", "link-new-tab"],
+    },
+    RowFeature {
+        name: "tab moves",
+        paths: &["app_window.detach_prologue", "app_window.insert_prologue"],
+        off: &[
+            Off::Field("app_window.detach"),
+            Off::Field("app_window.insert"),
+        ],
+        clear: Clear::NoBytes,
+        checks: &["mini-", "tab-moves", "link-new-tab"],
+    },
+    RowFeature {
+        // `View::RequestFocus`, which gives a page of a split the keyboard when its row is pressed.
+        name: "page focus",
+        paths: &["app_window.request_focus", "app_window.request_focus_slot"],
+        off: &[
+            Off::Field("app_window.request_focus"),
+            Off::Field("app_window.request_focus_slot"),
+        ],
+        clear: Clear::Null,
+        checks: &[],
+    },
+    RowFeature {
+        name: "page focus",
+        paths: &["app_window.request_focus_prologue"],
+        off: &[
+            Off::Field("app_window.request_focus"),
+            Off::Field("app_window.request_focus_slot"),
+        ],
+        clear: Clear::NoBytes,
+        checks: &[],
     },
     RowFeature {
         name: "address suggestions",
@@ -432,6 +505,8 @@ pub fn clear(build: &mut Value, path: &str, how: Clear) {
         Clear::Zero => zero(value),
         Clear::Absent => *value = json!(ABSENT),
         Clear::Empty => *value = json!([]),
+        Clear::Null => *value = Value::Null,
+        Clear::NoBytes => *value = json!(""),
     }
 }
 
@@ -445,6 +520,11 @@ pub fn switch_off(build: &mut Value, feature: &RowFeature) {
                 }
             }
             Off::Part(name) => build[name] = Value::Null,
+            Off::Field(path) => {
+                if let Some(field) = at_mut(build, path) {
+                    *field = Value::Null;
+                }
+            }
         }
     }
 }
@@ -698,11 +778,90 @@ mod tests {
         );
         assert!(!is_reflected_in(&without, path));
         assert!(!is_reflected_in(&json!({}), path));
-        // It is left out, not zeroed, and still belongs to the app window.
+        // It is left out, not zeroed, and belongs to the second page view, which has no switch.
         assert!(unused(&with, path).is_none());
-        assert_eq!(feature_of(path).unwrap().name, "app window");
+        assert!(feature_of(path).is_none());
         // The function that gives the page stays a value of the row.
         assert!(!is_reflected_in(&with, "app_window.set_contents"));
+    }
+
+    #[test]
+    fn nfr6_the_app_window_parts_beside_the_page_view_turn_off_alone() {
+        for (path, name) in [
+            ("app_window.feature_impl", "window feature"),
+            ("app_window.feature_impl_prologue", "window feature"),
+            ("app_window.browser_type", "window feature"),
+            ("app_window.window_features", "window feature"),
+            ("app_window.detach", "tab moves"),
+            ("app_window.insert_prologue", "tab moves"),
+            ("app_window.request_focus", "page focus"),
+            ("app_window.request_focus_slot", "page focus"),
+            ("app_window.request_focus_prologue", "page focus"),
+        ] {
+            assert_eq!(
+                feature_of(path).map(|feature| feature.name),
+                Some(name),
+                "{path}"
+            );
+        }
+        // What the second page view needs has no switch: a Rivet window places its pages with it.
+        for core in [
+            "app_window.operator_new",
+            "app_window.web_view_ctor",
+            "app_window.web_view_size",
+            "app_window.add_child",
+            "app_window.set_contents",
+            "app_window.browser_context",
+            "app_window.set_bounds",
+            "app_window.destructor_slot",
+            "app_window.bounds_changed_slot",
+        ] {
+            assert!(feature_of(core).is_none(), "{core}");
+            assert_eq!(crate::row_find::group_of(core), crate::row_find::WINDOW);
+        }
+        let mut build = json!({"app_window": {
+            "add_child": "0x1105eae",
+            "feature_impl": "0x1012888",
+            "feature_impl_prologue": "5657534883ec204489c389d64889cf",
+            "browser_type": "0x10",
+            "window_features": [1, 5, 6],
+            "detach": "0xa408856",
+            "detach_prologue": "5657534883ec4048",
+            "insert": "0xa408332",
+            "insert_prologue": "4157415641554154",
+            "request_focus": "0x2dd71a0",
+            "request_focus_prologue": "564883ec204889ce",
+            "request_focus_slot": null,
+        }});
+        turn_off(&mut build, "window feature");
+        let part = &build["app_window"];
+        assert!(part["feature_impl"].is_null());
+        assert!(part["window_features"].is_null());
+        assert_eq!(part["feature_impl_prologue"], "");
+        assert_eq!(part["browser_type"], "0x0");
+        assert_eq!(part["detach"], "0xa408856");
+        turn_off(&mut build, "tab moves");
+        let part = &build["app_window"];
+        assert!(part["detach"].is_null() && part["insert"].is_null());
+        assert_eq!(part["detach_prologue"], "");
+        assert_eq!(part["insert_prologue"], "");
+        assert_eq!(part["request_focus"], "0x2dd71a0");
+        turn_off(&mut build, "page focus");
+        let part = &build["app_window"];
+        assert!(part["request_focus"].is_null() && part["request_focus_slot"].is_null());
+        assert_eq!(part["request_focus_prologue"], "");
+        // The part itself stays: the second page view still has its values.
+        assert_eq!(part["add_child"], "0x1105eae");
+        // Only tab moves excuse checks: link tabs and the Mini Window need them.
+        let row = json!({"switched_off": [
+            {"feature": "window feature"}, {"feature": "tab moves"}, {"feature": "page focus"}
+        ]});
+        let excused = excused_checks(&row);
+        assert_eq!(excuses(&excused, "mini-pop-out"), Some("tab moves"));
+        assert_eq!(excuses(&excused, "tab-moves"), Some("tab moves"));
+        assert_eq!(excuses(&excused, "link-new-tab"), Some("tab moves"));
+        assert_eq!(excuses(&excused, "split"), None);
+        assert_eq!(excuses(&excused, "view-keys"), None);
     }
 
     #[test]
