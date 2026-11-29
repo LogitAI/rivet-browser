@@ -579,6 +579,14 @@
       "note": "View::SetBoundsRect holds TRACE_EVENT1(\"views\", \"View::Layout(set_bounds)\", ...) and no other function names it. A build that moves the traced block into a helper calls the helper from SetBoundsRect alone."
     },
     {
+      "path": "layout.view_bounds_offset",
+      "kind": "rect_member",
+      "function": "app_window.set_bounds",
+      "source": ["ui/views/view.cc", "ui/views/view.h", "ui/gfx/geometry/rect.h"],
+      "tag": "156.0.8078.80",
+      "note": "View::SetBoundsRect(const gfx::Rect& bounds) starts with `if (bounds == bounds_)`, before it reads any other member. view.h declares bounds_ as a gfx::Rect, which is an origin and a size of two ints each with a defaulted operator==, so the first load from this is bounds_, and the loads from this and from bounds cover both rects whole."
+    },
+    {
       "path": "app_window.bounds_changed_slot",
       "kind": "slot_add",
       "slot": "_view_on_paint_slot",
