@@ -515,7 +515,8 @@ fn base() -> Option<usize> {
     crate::features::tabs::base()
 }
 
-/// Where a View keeps its parent, its children and its bounds in this build.
+/// Where a View keeps its parent, its children and its bounds in this build: from the row's bounds
+/// offset where the row has one, and the Chromium 156 layout only for a row without it.
 fn offsets() -> (usize, usize, usize) {
     let parent = recorded("vparent").unwrap_or(0x198);
     let children = recorded("vchildren").unwrap_or(0x1A0);

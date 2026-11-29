@@ -1,9 +1,9 @@
 //! A typed look at `views::View`, instead of raw offsets scattered through the features.
 //!
 //! The offsets are those of the Chromium 156 builds, where `views::View` keeps its parent at
-//! `+0x198` and its bounds as x, y, width and height at `+0x1C8`. The view walk of `reflect` finds
-//! the parent in the window's own views, and the bounds follow from it. A row may also record the
-//! bounds, and then the two must agree.
+//! `+0x198` and its bounds as x, y, width and height at `+0x1C8`. A row records the bounds, read
+//! from the build's own `View::SetBoundsRect`, and the parent follows from them. Only for a row
+//! without them does the view walk of `reflect` find the parent in the window's own views.
 
 /// A view of the browser, by address. Reading one is only as safe as the address: callers hold
 /// views the browser handed them, or check with `readable` first.
@@ -27,9 +27,8 @@ impl View {
         parent_offset + 0x30
     }
 
-    /// Where a view of the loaded build keeps its bounds: from the parent field the view walk
-    /// found, or from the row's bounds offset before the walk has run. The two must agree when both
-    /// are known. `None` when neither is known yet.
+    /// Where a view of the loaded build keeps its bounds: the row's bounds offset, or for a row
+    /// without one, from the parent field the view walk found. `None` when neither is known yet.
     pub(crate) fn bounds_field() -> Option<usize> {
         crate::features::app_window::view_fields(crate::builds::get())
             .map(|(parent, _)| Self::bounds_offset(parent))
