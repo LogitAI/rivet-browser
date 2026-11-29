@@ -170,6 +170,31 @@ pub enum How {
         #[serde(default)]
         part: Part,
     },
+    /// The one member of `this` that a function another value found reads with a load of `width`
+    /// bytes, as a `switch` on an enum member reads it. Copies of `this` into other registers are
+    /// followed through the body, and a call ends `this` in the registers a call may change.
+    ThisMember { function: String, width: i64 },
+    /// The one function whose result decides whether the code reaches a use of one of the texts:
+    /// a direct call, then straight code to a conditional jump that goes to, or falls through to,
+    /// straight code that uses the text. A source `if (!result) return Error("text");` reads so.
+    TestedBeforeText { texts: Vec<String> },
+    /// The one function that a function using one of the texts calls directly and that another
+    /// caller of `function`, which another value found, calls next after its call to `function`.
+    CalledNextAfter {
+        function: String,
+        called_by_texts: Vec<String>,
+    },
+    /// The first class table the one function that uses one of the texts, and every text of
+    /// `also`, loads after its first use of the texts: the table of the object the text names, as
+    /// a views metadata macro builds a property object from its name and type.
+    TableAfterText {
+        texts: Vec<String>,
+        #[serde(default)]
+        also: Vec<String>,
+    },
+    /// The one table slot the virtual calls of a function another value found read, as a thunk
+    /// for a pointer to a virtual member function reads it.
+    VirtualSlot { function: String },
 }
 
 /// Which table of a views object a class description means.
@@ -215,6 +240,13 @@ pub enum Step {
         #[serde(default)]
         except: Vec<String>,
     },
+    /// The one function this one calls directly right after it sets the first argument after
+    /// `this`, `edx`, to this value with `mov edx, value`, with no other write to `edx` and no
+    /// other call between. An enum argument written in the source is passed so.
+    CalleeWithSecondArgument(u32),
+    /// The first function this one calls or jumps to directly, `__security_check_cookie` left
+    /// out. A wrapper that passes its arguments on reaches its target first. Must be `true`.
+    FirstBranch(bool),
 }
 
 impl Step {
@@ -235,8 +267,13 @@ impl How {
             How::Class { .. }
             | How::CalledWith { .. }
             | How::ClassConstructor { .. }
-            | How::ClassDestructorSlot { .. } => vec![],
+            | How::ClassDestructorSlot { .. }
+            | How::TestedBeforeText { .. }
+            | How::TableAfterText { .. } => vec![],
             How::ClassCalling { calls, .. } => vec![calls],
+            How::ThisMember { function, .. }
+            | How::CalledNextAfter { function, .. }
+            | How::VirtualSlot { function } => vec![function],
             How::Trace { steps, .. } => steps.iter().flat_map(Step::needs).collect(),
             How::TableOf { function, .. } => vec![function],
             How::TableSlot { table, .. } => vec![table],
@@ -283,7 +320,14 @@ pub fn parse(text: &str) -> Result<Vec<Description>, String> {
             | How::ClassCalling { names, .. }
             | How::ClassConstructor { names, .. }
             | How::ClassDestructorSlot { names, .. } => names.is_empty(),
-            How::Trace { texts, .. } | How::CalledWith { texts, .. } => texts.is_empty(),
+            How::Trace { texts, .. }
+            | How::CalledWith { texts, .. }
+            | How::TestedBeforeText { texts }
+            | How::TableAfterText { texts, .. } => texts.is_empty(),
+            How::CalledNextAfter {
+                called_by_texts, ..
+            } => called_by_texts.is_empty(),
+            How::ThisMember { width, .. } => !matches!(*width, 1 | 2 | 4 | 8),
             How::Linked {
                 calls,
                 called_by_texts,
@@ -302,10 +346,12 @@ pub fn parse(text: &str) -> Result<Vec<Description>, String> {
             How::Trace { steps, .. } | How::From { steps, .. } => steps.as_slice(),
             _ => &[],
         };
-        if steps
-            .iter()
-            .any(|step| matches!(step, Step::FirstCallee(false) | Step::LastCallee(false)))
-        {
+        if steps.iter().any(|step| {
+            matches!(
+                step,
+                Step::FirstCallee(false) | Step::LastCallee(false) | Step::FirstBranch(false)
+            )
+        }) {
             return Err(format!("{} has a step set to false", description.path));
         }
     }
@@ -514,7 +560,87 @@ impl Op<'_> {
         let relative = i32::from_le_bytes(self.bytes[1..5].try_into().ok()?);
         u32::try_from(i64::from(self.at) + 5 + i64::from(relative)).ok()
     }
+
+    /// The target of a conditional jump, `jcc rel8` or `jcc rel32`.
+    fn conditional(&self) -> Option<u32> {
+        let mut at = 0;
+        while matches!(*self.bytes.get(at)?, 0x2E | 0x3E) {
+            at += 1;
+        }
+        let (size, from) = match *self.bytes.get(at)? {
+            0x70..=0x7F => (1, at + 1),
+            0x0F if matches!(*self.bytes.get(at + 1)?, 0x80..=0x8F) => (4, at + 2),
+            _ => return None,
+        };
+        if from + size != self.bytes.len() {
+            return None;
+        }
+        let raw = &self.bytes[from..];
+        let relative = match size {
+            1 => i64::from(raw[0] as i8),
+            _ => i64::from(i32::from_le_bytes(raw.try_into().ok()?)),
+        };
+        u32::try_from(i64::from(self.at) + self.bytes.len() as i64 + relative).ok()
+    }
+
+    /// How the instruction moves on: to a direct call, out of the straight code by a jump, a
+    /// return or an indirect call, by a conditional jump, or to the next instruction.
+    fn flow(&self) -> Flow {
+        if let Some(target) = self.branch(false) {
+            return Flow::Call(target);
+        }
+        if let Some(target) = self.conditional() {
+            return Flow::Conditional(target);
+        }
+        let leaves = match self.one_byte() {
+            Some((_, 0xC2 | 0xC3 | 0xE8 | 0xE9 | 0xEB, _)) => true,
+            Some((_, 0xFF, at)) => self
+                .bytes
+                .get(at + 1)
+                .is_some_and(|modrm| (2..=5).contains(&((modrm >> 3) & 7))),
+            _ => false,
+        };
+        match leaves {
+            true => Flow::Leaves,
+            false => Flow::Straight,
+        }
+    }
+
+    /// The value of `mov edx, imm32`, which sets the first argument after `this`.
+    fn sets_second_argument(&self) -> Option<u32> {
+        match *self.bytes {
+            [0xBA, a, b, c, d] => Some(u32::from_le_bytes([a, b, c, d])),
+            _ => None,
+        }
+    }
+
+    /// The class table a `lea r64, [rip + table]` loads, when the word there points at code.
+    fn loads_table(&self, pe: &PeFile) -> Option<u32> {
+        let [rex, 0x8D, modrm, a, b, c, d] = *self.bytes else {
+            return None;
+        };
+        if rex & 0xF8 != 0x48 || modrm & 0xC7 != 0x05 {
+            return None;
+        }
+        let target = i64::from(self.at) + 7 + i64::from(i32::from_le_bytes([a, b, c, d]));
+        let target = u32::try_from(target).ok()?;
+        pe.pointer_rva(target)
+            .is_some_and(|entry| pe.is_code(entry))
+            .then_some(target)
+    }
 }
+
+/// How an instruction moves on, as `Op::flow` reads it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Flow {
+    Straight,
+    Call(u32),
+    Conditional(u32),
+    Leaves,
+}
+
+/// The registers a call may change under the Windows x64 convention: rax, rcx, rdx, r8 to r11.
+const CALL_CHANGES: [u8; 7] = [0, 1, 2, 8, 9, 10, 11];
 
 /// The candidate counted the most times, when it is counted at least `lead` times as often as
 /// the next one. Otherwise the two highest counts, or nothing when there are no candidates.
@@ -811,6 +937,18 @@ impl Coded {
         }
     }
 
+    /// Whether the instruction is a call, direct or through memory or a register.
+    fn calls(&self, operand: Option<Operand>) -> bool {
+        if self.vex.is_some() || self.map != 0 {
+            return false;
+        }
+        match self.opcode {
+            0xE8 => true,
+            0xFF => operand.is_some_and(|operand| matches!(operand.reg & 7, 2 | 3)),
+            _ => false,
+        }
+    }
+
     /// Whether the instruction leaves the straight code: a call, a jump or a return.
     fn leaves(&self, operand: Option<Operand>) -> bool {
         if self.vex.is_some() || self.map != 0 {
@@ -1010,6 +1148,25 @@ impl Finder<'_, '_, '_> {
             How::AllocationSize { constructor } => {
                 let at = self.need(constructor)?;
                 row_recipe::allocation_size(pe, (constructor.as_str(), at))
+            }
+            How::ThisMember { function, width } => {
+                let at = self.need(function)?;
+                self.this_member(at, *width)
+            }
+            How::TestedBeforeText { texts } => self.tested_before_text(texts).map(u64::from),
+            How::CalledNextAfter {
+                function,
+                called_by_texts,
+            } => self
+                .called_next_after(function, called_by_texts)
+                .map(u64::from),
+            How::TableAfterText { texts, also } => {
+                self.table_after_text(texts, also).map(u64::from)
+            }
+            How::VirtualSlot { function } => {
+                let at = self.need(function)?;
+                let slots: BTreeSet<u32> = self.virtual_slots(at)?.into_iter().collect();
+                one(&slots, "slots its virtual calls read").map(u64::from)
             }
         }
     }
@@ -1361,6 +1518,41 @@ impl Finder<'_, '_, '_> {
                     ),
                 })
             }
+            Step::CalleeWithSecondArgument(value) => {
+                let mut found = BTreeSet::new();
+                // The value `edx` was last set to since the last call, if a `mov edx, imm32` set it.
+                let mut argument: Option<u32> = None;
+                self.walk(function, WALK_MOST, false, |op| {
+                    let Some(code) = Coded::read(op.bytes) else {
+                        argument = None;
+                        return true;
+                    };
+                    let operand = code.operand(op.bytes);
+                    let target = op.branch(false);
+                    if target.is_some() || code.calls(operand) {
+                        if let Some(target) = target.filter(|target| self.pe.is_code(*target)) {
+                            if argument == Some(value) {
+                                found.insert(target);
+                            }
+                        }
+                        argument = None;
+                        return true;
+                    }
+                    if code.written(operand).contains(&Some(ARGUMENT_REGISTER)) {
+                        argument = op.sets_second_argument();
+                    }
+                    true
+                })?;
+                one(
+                    &found,
+                    &format!("functions it calls with the second argument {value}"),
+                )
+            }
+            Step::FirstBranch(_) => self
+                .branches_in(function)?
+                .into_iter()
+                .find(|callee| !self.is_cookie_check(*callee))
+                .ok_or_else(|| format!("{function:#x} calls or jumps to no function directly")),
         }
     }
 
@@ -1665,6 +1857,170 @@ impl Finder<'_, '_, '_> {
                  next: {first} uses against {second}"
             ),
         })
+    }
+
+    /// The one member of `this` that `function` reads with a load of `width` bytes. The reader
+    /// goes through the whole body in the order of its code. `this` comes in `rcx`; a 64-bit `mov`
+    /// copies it to another register, a write ends it in that register, and a call ends it in the
+    /// registers a call may change.
+    fn this_member(&self, function: u32, width: i64) -> Result<u64, String> {
+        let mut this = BTreeSet::from([THIS_REGISTER]);
+        let mut members = BTreeSet::new();
+        self.walk(function, WALK_MOST, true, |op| {
+            let Some(code) = Coded::read(op.bytes) else {
+                return true;
+            };
+            let operand = code.operand(op.bytes);
+            if code.load_width() == Some(width) {
+                if let Some(operand) = operand.filter(|operand| operand.mode != 3) {
+                    if operand.base.is_some_and(|base| this.contains(&base)) {
+                        members.insert(operand.displacement);
+                    }
+                }
+            }
+            if code.calls(operand) {
+                this.retain(|register| !CALL_CHANGES.contains(register));
+                return true;
+            }
+            match code.copied(operand) {
+                Some((from, to)) => {
+                    if this.contains(&from) {
+                        this.insert(to);
+                    } else {
+                        this.remove(&to);
+                    }
+                }
+                None => {
+                    for register in code.written(operand).into_iter().flatten() {
+                        this.remove(&register);
+                    }
+                }
+            }
+            true
+        })?;
+        let member = one(
+            &members,
+            &format!("members of this it reads {width} bytes of"),
+        )?;
+        u64::try_from(member).map_err(|_| format!("{member:#x} is no member offset"))
+    }
+
+    /// See `How::TestedBeforeText`.
+    fn tested_before_text(&self, texts: &[String]) -> Result<u32, String> {
+        let mut places = BTreeSet::new();
+        for text in texts {
+            places.extend(row_class::texts(self.pe, text));
+        }
+        if places.is_empty() {
+            return Err("the build holds none of the texts".into());
+        }
+        let mut found = BTreeSet::new();
+        for each in row_class::rip_uses(self.pe, &places) {
+            if each.word {
+                continue;
+            }
+            let holder = self.function_at(each.at).ok_or_else(|| {
+                format!(
+                    "the code at {:#x} that uses the text lies in no listed function",
+                    each.at
+                )
+            })?;
+            let mut flows: Vec<(u32, Flow)> = Vec::new();
+            self.walk(holder, WALK_MOST, false, |op| {
+                flows.push((op.at, op.flow()));
+                true
+            })?;
+            let used = flows
+                .iter()
+                .position(|(at, _)| *at == each.at)
+                .ok_or_else(|| {
+                    format!(
+                        "the use at {:#x} lies outside the first part of {holder:#x}",
+                        each.at
+                    )
+                })?;
+            let straight = |from: usize| {
+                flows[from..used]
+                    .iter()
+                    .all(|(_, flow)| *flow == Flow::Straight)
+            };
+            for (index, (_, flow)) in flows.iter().enumerate() {
+                let Flow::Call(callee) = *flow else {
+                    continue;
+                };
+                if !self.pe.is_code(callee) {
+                    continue;
+                }
+                let Some(branch) =
+                    (index + 1..flows.len()).find(|next| flows[*next].1 != Flow::Straight)
+                else {
+                    continue;
+                };
+                let Flow::Conditional(target) = flows[branch].1 else {
+                    continue;
+                };
+                let taken = flows
+                    .iter()
+                    .position(|(at, _)| *at == target)
+                    .is_some_and(|to| to <= used && straight(to));
+                let falls = branch < used && straight(branch + 1);
+                if taken || falls {
+                    found.insert(callee);
+                }
+            }
+        }
+        one(&found, "functions whose result decides the use of the text")
+    }
+
+    /// See `How::CalledNextAfter`.
+    fn called_next_after(&mut self, function: &str, texts: &[String]) -> Result<u32, String> {
+        let function = self.need(function)?;
+        let holders = self.users_of(texts, None)?;
+        let mut pool = BTreeSet::new();
+        for holder in &holders {
+            pool.extend(self.branches_in(*holder)?);
+        }
+        let mut next = BTreeSet::new();
+        for site in self.call_sites(function) {
+            let Some(caller) = self.function_at(site) else {
+                continue;
+            };
+            if caller == function || holders.contains(&caller) {
+                continue;
+            }
+            if let Some(callee) = self.next_call_after(caller, site)? {
+                next.insert(callee);
+            }
+        }
+        let both: BTreeSet<u32> = next.intersection(&pool).copied().collect();
+        one(
+            &both,
+            "functions called next after it that the code using the texts calls",
+        )
+    }
+
+    /// See `How::TableAfterText`.
+    fn table_after_text(&self, texts: &[String], also: &[String]) -> Result<u32, String> {
+        let holder = self.holder(texts, also, None, false, None)?;
+        let mut places = BTreeSet::new();
+        for text in texts {
+            places.extend(row_class::texts(self.pe, text));
+        }
+        let first = row_class::rip_uses(self.pe, &places)
+            .into_iter()
+            .filter(|each| !each.word && self.function_at(each.at) == Some(holder))
+            .map(|each| each.at)
+            .min()
+            .ok_or_else(|| format!("{holder:#x} uses none of the texts in its first part"))?;
+        let mut table = None;
+        self.walk(holder, WALK_MOST, false, |op| {
+            if op.at <= first {
+                return true;
+            }
+            table = op.loads_table(self.pe);
+            table.is_none()
+        })?;
+        table.ok_or_else(|| format!("{holder:#x} loads no class table after the text"))
     }
 
     /// Every pointer-sized word outside the code that holds the address `rva`, a function's or a
@@ -3572,5 +3928,361 @@ mod tests {
         let found = find(&pe, &descriptions);
         assert_eq!(found.values["tabs.allocate"], u64::from(check));
         assert_eq!(found.values["last"], u64::from(check));
+    }
+
+    #[test]
+    fn nfr6_the_kinds_for_the_window_feature_tab_moves_and_page_focus_are_read_from_json() {
+        let text = json!({"schema": 1, "values": [
+            {"path": "a", "source": ["x.cc"], "tag": "1.2.3.4", "kind": "from", "function": "b",
+             "steps": [{"callee_with_second_argument": 2}, {"first_branch": true}]},
+            {"path": "c", "source": ["x.h"], "tag": "1.2.3.4", "kind": "this_member",
+             "function": "a", "width": 4},
+            {"path": "d", "source": ["x.cc"], "tag": "1.2.3.4", "kind": "tested_before_text",
+             "texts": ["Failed"]},
+            {"path": "e", "source": ["x.cc"], "tag": "1.2.3.4", "kind": "called_next_after",
+             "function": "d", "called_by_texts": ["Failed"]},
+            {"path": "f", "source": ["x.cc"], "tag": "1.2.3.4", "kind": "table_after_text",
+             "texts": ["View::FocusBehavior"], "also": ["FocusBehavior"]},
+            {"path": "g", "source": ["x.h"], "tag": "1.2.3.4", "kind": "virtual_slot",
+             "function": "f"}
+        ]})
+        .to_string();
+        let read = parse(&text).unwrap();
+        assert_eq!(
+            read[0].how,
+            from(
+                "b",
+                vec![Step::CalleeWithSecondArgument(2), Step::FirstBranch(true)]
+            )
+        );
+        assert_eq!(
+            read[1].how,
+            How::ThisMember {
+                function: "a".into(),
+                width: 4
+            }
+        );
+        assert_eq!(read[1].how.needs(), ["a"]);
+        assert!(read[2].how.needs().is_empty());
+        assert_eq!(read[3].how.needs(), ["d"]);
+        assert_eq!(
+            read[4].how,
+            How::TableAfterText {
+                texts: vec!["View::FocusBehavior".into()],
+                also: vec!["FocusBehavior".into()],
+            }
+        );
+        assert!(read[4].how.needs().is_empty());
+        assert_eq!(read[5].how.needs(), ["f"]);
+        let refused = |how: Value| {
+            let mut entry = json!({"path": "p", "source": ["x.cc"], "tag": "1.2.3.4"});
+            entry
+                .as_object_mut()
+                .unwrap()
+                .extend(how.as_object().unwrap().clone());
+            parse(&json!({"schema": 1, "values": [entry]}).to_string()).unwrap_err()
+        };
+        assert!(refused(
+            json!({"kind": "from", "function": "b", "steps": [{"first_branch": false}]})
+        )
+        .contains("set to false"));
+        assert!(
+            refused(json!({"kind": "this_member", "function": "a", "width": 3}))
+                .contains("nothing")
+        );
+        assert!(refused(json!({"kind": "tested_before_text", "texts": []})).contains("nothing"));
+        assert!(refused(
+            json!({"kind": "called_next_after", "function": "d", "called_by_texts": []})
+        )
+        .contains("nothing"));
+        assert!(refused(json!({"kind": "table_after_text", "texts": []})).contains("nothing"));
+    }
+
+    #[test]
+    fn nfr6_the_window_feature_answer_and_the_browser_type_are_read_from_the_new_tab_command() {
+        // chrome::NewTab at 0x101000 calls 0x101300 with edx 3, the wrapper 0x101100 with edx 2,
+        // and 0x101400 with edx 2 overwritten by `mov edx, eax`. The wrapper, which the exception
+        // table does not list, is `xor r8d, r8d; jmp 0x101200`. 0x101200 copies `this` to rsi,
+        // reads the dword at +0x10 from rcx and from rsi, and the dword at +0x18 from rcx only after
+        // a call. 0x101500 reads two dword members.
+        let (new_tab, wrapper, answer, other, overwritten, two) =
+            (0x101000, 0x101100, 0x101200, 0x101300, 0x101400, 0x101500);
+        let mut wrapper_code = vec![0x45, 0x31, 0xC0, 0xE9];
+        wrapper_code.extend(((answer as i64 - (wrapper as i64 + 8)) as i32).to_le_bytes());
+        let new_tab_code = code(
+            new_tab,
+            &[
+                Piece::Lea(0x201000),
+                Piece::Raw(&[0xBA, 0x03, 0x00, 0x00, 0x00]),
+                Piece::Call(other),
+                Piece::Raw(&[0xBA, 0x02, 0x00, 0x00, 0x00]),
+                Piece::Call(wrapper),
+                Piece::Raw(&[0xBA, 0x02, 0x00, 0x00, 0x00, 0x89, 0xC2]),
+                Piece::Call(overwritten),
+                RET,
+            ],
+        );
+        let answer_code = code(
+            answer,
+            &[
+                // push rsi; mov rsi, rcx; mov eax, [rcx+10h]; mov al, [rsi+14h]
+                Piece::Raw(&[0x56, 0x48, 0x89, 0xCE, 0x8B, 0x41, 0x10, 0x8A, 0x46, 0x14]),
+                Piece::Call(other),
+                // mov ecx, [rcx+18h]; mov eax, [rsi+10h]; pop rsi
+                Piece::Raw(&[0x8B, 0x49, 0x18, 0x8B, 0x46, 0x10, 0x5E]),
+                RET,
+            ],
+        );
+        // mov eax, [rcx+10h]; mov edx, [rcx+18h]; ret
+        let two_code = vec![0x8B, 0x41, 0x10, 0x8B, 0x51, 0x18, 0xC3];
+        let mut ranges = vec![];
+        let mut parts = vec![(0x201000, text("NewTab"))];
+        for (at, body) in [
+            (new_tab, new_tab_code),
+            (answer, answer_code),
+            (other, vec![0xC3]),
+            (overwritten, vec![0xC3]),
+            (two, two_code),
+        ] {
+            ranges.push((at, at + body.len() as u32));
+            parts.push((at, body));
+        }
+        parts.push((wrapper, wrapper_code));
+        let bytes = module(&parts, &ranges);
+        let pe = PeFile::parse(&bytes).unwrap();
+        let with = |value| from("tabs.new_tab", vec![Step::CalleeWithSecondArgument(value)]);
+        let member = |function: &str| How::ThisMember {
+            function: function.into(),
+            width: 4,
+        };
+        let descriptions = [
+            describe("tabs.new_tab", trace(&["NewTab"], &[])),
+            describe("_supports_window_feature", with(2)),
+            describe(
+                "app_window.feature_impl",
+                from("_supports_window_feature", vec![Step::FirstBranch(true)]),
+            ),
+            describe("app_window.browser_type", member("app_window.feature_impl")),
+            describe("three", with(3)),
+            describe("five", with(5)),
+            describe(
+                "wide",
+                How::ThisMember {
+                    function: "app_window.feature_impl".into(),
+                    width: 8,
+                },
+            ),
+        ];
+        let found = find(&pe, &descriptions);
+        assert_eq!(found.values["_supports_window_feature"], u64::from(wrapper));
+        assert_eq!(found.values["app_window.feature_impl"], u64::from(answer));
+        assert_eq!(found.values["app_window.browser_type"], 0x10);
+        assert_eq!(found.values["three"], u64::from(other));
+        assert!(found.not_found["five"].starts_with("no functions"));
+        assert!(found.not_found["wide"].starts_with("no members"));
+        // A function that reads two dword members of `this` gives neither.
+        let bare = bare_finder(&pe);
+        assert!(bare
+            .this_member(two, 4)
+            .unwrap_err()
+            .starts_with("2 members"));
+        assert_eq!(bare.this_member(answer, 4), Ok(0x10));
+    }
+
+    #[test]
+    fn nfr6_tab_moves_are_the_tested_call_before_the_error_text_and_the_call_after_it() {
+        // MigrateTabs at 0x101000: `call detach; test rax, rax; je error; call insert; call x;
+        // ret`, then the error block `lea rcx, ["Failed to detach tab"]; call z; ret`. 0x101200
+        // calls detach then insert, 0x101300 detach then y. 0x101400 uses "Other" and calls insert
+        // and y.
+        let (detach, insert, x, y, z) = (0x101100, 0x101110, 0x101120, 0x101130, 0x101140);
+        let migrate = 0x101000u32;
+        let mut migrate_code = code(
+            migrate,
+            &[
+                Piece::Call(detach),
+                Piece::Raw(&[0x48, 0x85, 0xC0, 0x0F, 0x84, 0x0B, 0x00, 0x00, 0x00]),
+                Piece::Call(insert),
+                Piece::Call(x),
+                RET,
+            ],
+        );
+        assert_eq!(migrate_code.len(), 0x19);
+        migrate_code.extend(code(
+            migrate + 0x19,
+            &[Piece::Lea(0x201000), Piece::Call(z), RET],
+        ));
+        let mut functions = vec![
+            (migrate, migrate_code),
+            (
+                0x101200,
+                code(0x101200, &[Piece::Call(detach), Piece::Call(insert), RET]),
+            ),
+            (
+                0x101300,
+                code(0x101300, &[Piece::Call(detach), Piece::Call(y), RET]),
+            ),
+            (
+                0x101400,
+                code(
+                    0x101400,
+                    &[
+                        Piece::Lea(0x201100),
+                        Piece::Call(insert),
+                        Piece::Call(y),
+                        RET,
+                    ],
+                ),
+            ),
+        ];
+        for function in [detach, insert, x, y, z] {
+            functions.push((function, vec![0xC3]));
+        }
+        let bytes = listed(
+            functions,
+            vec![
+                (0x201000, text("Failed to detach tab")),
+                (0x201100, text("Other")),
+            ],
+        );
+        let pe = PeFile::parse(&bytes).unwrap();
+        let after = |texts: &[&str]| How::CalledNextAfter {
+            function: "app_window.detach".into(),
+            called_by_texts: texts.iter().map(|text| (*text).to_owned()).collect(),
+        };
+        let descriptions = [
+            describe(
+                "app_window.detach",
+                How::TestedBeforeText {
+                    texts: vec!["Failed to detach tab".into()],
+                },
+            ),
+            describe("app_window.insert", after(&["Failed to detach tab"])),
+            describe("both", after(&["Other"])),
+            describe(
+                "missing",
+                How::TestedBeforeText {
+                    texts: vec!["Not held".into()],
+                },
+            ),
+        ];
+        let found = find(&pe, &descriptions);
+        assert_eq!(found.values["app_window.detach"], u64::from(detach));
+        assert_eq!(found.values["app_window.insert"], u64::from(insert));
+        // A function that calls both functions called next after detach leaves two.
+        assert!(found.not_found["both"].starts_with("2 functions"));
+        assert!(found.not_found["missing"].contains("none of the texts"));
+        // A text whose use no tested call leads to gives nothing.
+        let bare = bare_finder(&pe);
+        assert!(bare
+            .tested_before_text(&["Other".to_owned()])
+            .unwrap_err()
+            .starts_with("no functions"));
+    }
+
+    #[test]
+    fn nfr6_the_request_focus_slot_follows_the_focus_behavior_property_of_view() {
+        // View's metadata builder at 0x101000 loads a stray table, uses the type and the name
+        // texts, calls the constructor 0x101300, then stores the property's table at 0x203000.
+        // Its slot 1, GetValueAsString at 0x101500, calls the thunk 0x101600 first, which jumps
+        // through slot 48 of the object's table under Control Flow Guard.
+        let (builder, constructor, convert, as_string, thunk) =
+            (0x101000, 0x101300, 0x101400, 0x101500, 0x101600);
+        let (property, stray, guard) = (0x203000, 0x203100, 0x205000);
+        let mut builder_code = lea(builder, 0, stray);
+        builder_code.extend(lea(builder + 7, 1, 0x201000));
+        builder_code.extend(lea(builder + 14, 2, 0x201100));
+        builder_code.extend(call(builder + 21, constructor));
+        builder_code.extend(lea(builder + 26, 0, property));
+        builder_code.extend([0x48, 0x89, 0x01, 0xC3]);
+        let as_string_code = code(
+            as_string,
+            &[
+                Piece::Raw(&[0x48, 0x83, 0xEC, 0x28]),
+                Piece::Call(thunk),
+                Piece::Call(convert),
+                Piece::Raw(&[0x48, 0x83, 0xC4, 0x28]),
+                RET,
+            ],
+        );
+        // mov rax, [rcx]; mov rax, [rax+180h]; jmp [rip+guard]
+        let mut thunk_code = vec![0x48, 0x8B, 0x01, 0x48, 0x8B, 0x80, 0x80, 0x01, 0x00, 0x00];
+        thunk_code.extend([0xFF, 0x25]);
+        thunk_code.extend(((guard as i64 - (thunk as i64 + 16)) as i32).to_le_bytes());
+        let mut ranges = vec![];
+        let mut parts = vec![
+            (0x201000, text("View::FocusBehavior")),
+            (0x201100, text("FocusBehavior")),
+            (property, table(&[convert, as_string, convert])),
+            (stray, table(&[convert, convert])),
+        ];
+        for (at, body) in [
+            (builder, builder_code),
+            (constructor, vec![0xC3]),
+            (convert, vec![0xC3]),
+            (as_string, as_string_code),
+        ] {
+            ranges.push((at, at + body.len() as u32));
+            parts.push((at, body));
+        }
+        parts.push((thunk, thunk_code));
+        let bytes = module(&parts, &ranges);
+        let pe = PeFile::parse(&bytes).unwrap();
+        let descriptions = [
+            describe(
+                "_focus_behavior_property",
+                How::TableAfterText {
+                    texts: vec!["View::FocusBehavior".into()],
+                    also: vec!["FocusBehavior".into()],
+                },
+            ),
+            describe(
+                "_focus_behavior_as_string",
+                How::TableSlot {
+                    table: "_focus_behavior_property".into(),
+                    slot: 1,
+                },
+            ),
+            describe(
+                "_get_focus_behavior",
+                from("_focus_behavior_as_string", vec![Step::FirstCallee(true)]),
+            ),
+            describe(
+                "_get_focus_behavior_slot",
+                How::VirtualSlot {
+                    function: "_get_focus_behavior".into(),
+                },
+            ),
+            describe(
+                "app_window.request_focus_slot",
+                How::SlotAdd {
+                    slot: "_get_focus_behavior_slot".into(),
+                    add: 1,
+                },
+            ),
+            describe(
+                "no_slot",
+                How::VirtualSlot {
+                    function: "_focus_behavior_as_string".into(),
+                },
+            ),
+            describe(
+                "not_held",
+                How::TableAfterText {
+                    texts: vec!["View::FocusBehavior".into()],
+                    also: vec!["Visible".into()],
+                },
+            ),
+        ];
+        let found = find(&pe, &descriptions);
+        assert_eq!(
+            found.values["_focus_behavior_property"],
+            u64::from(property)
+        );
+        assert_eq!(found.values["_get_focus_behavior"], u64::from(thunk));
+        assert_eq!(found.values["_get_focus_behavior_slot"], 48);
+        assert_eq!(found.values["app_window.request_focus_slot"], 49);
+        assert!(found.not_found["no_slot"].starts_with("no slots"));
+        assert!(found.not_found["not_held"].contains("none of the texts"));
     }
 }

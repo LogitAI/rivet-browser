@@ -343,6 +343,13 @@ pub const REFLECTED_WHEN: &[(&str, When, &str)] = &[
         When::Recorded("app_window.set_contents"),
         "SetWebContents gives a view with a page the focus behaviour ALWAYS itself",
     ),
+    (
+        // `View::RequestFocus` is virtual. With its slot the runtime calls it through the page
+        // view's own class table, as Chromium's own `view->RequestFocus()` does.
+        "app_window.request_focus",
+        When::Valued("app_window.request_focus_slot"),
+        "the runtime calls RequestFocus through the page view's class table at the row's slot",
+    ),
 ];
 
 /// The functions the runtime opens an address with in place of `OpenURLParams`: the page's
@@ -416,6 +423,8 @@ pub enum When {
     AllRecorded(&'static [&'static str]),
     /// An address the build does not record.
     Absent(&'static str),
+    /// A number the row holds, such as a slot or an offset, which an address need not be.
+    Valued(&'static str),
     /// A flag that is false.
     False(&'static str),
     /// A flag that is not true: false, null or missing.
@@ -478,6 +487,9 @@ fn holds(build: &Value, when: When) -> bool {
             .iter()
             .all(|address| at(build, address).is_some_and(is_recorded)),
         When::Absent(address) => at(build, address).is_some_and(|value| !is_recorded(value)),
+        When::Valued(path) => at(build, path)
+            .and_then(crate::row_recipe::number)
+            .is_some(),
         When::False(flag) => at(build, flag).and_then(Value::as_bool) == Some(false),
         When::NotTrue(flag) => at(build, flag).and_then(Value::as_bool) != Some(true),
     }
@@ -786,6 +798,32 @@ mod tests {
         assert!(feature_of(path).is_none());
         // The function that gives the page stays a value of the row.
         assert!(!is_reflected_in(&with, "app_window.set_contents"));
+    }
+
+    #[test]
+    fn nfr6_the_request_focus_address_is_left_out_once_the_row_gives_its_slot() {
+        let with = json!({"app_window": {"request_focus": null, "request_focus_slot": "0x31"}});
+        let without = json!({"app_window": {"request_focus_slot": null}});
+        let path = "app_window.request_focus";
+        assert!(is_reflected_in(&with, path));
+        assert_eq!(
+            left_out_why(&with, path),
+            Some("the runtime calls RequestFocus through the page view's class table at the row's slot")
+        );
+        assert!(!is_reflected_in(&without, path));
+        assert!(!is_reflected_in(&json!({}), path));
+        // A slot is a number below any address, and still counts.
+        assert!(is_reflected_in(
+            &json!({"app_window": {"request_focus_slot": 49}}),
+            path
+        ));
+        // The slot stays a value of the row, and the address still belongs to page focus.
+        assert!(!is_reflected_in(&with, "app_window.request_focus_slot"));
+        assert_eq!(
+            feature_of(path).map(|feature| feature.name),
+            Some("page focus")
+        );
+        assert!(unused(&with, path).is_none());
     }
 
     #[test]

@@ -637,6 +637,94 @@
       "source": ["chrome/browser/ui/views/frame/contents_web_view.h", "ui/views/view.h", "ui/compositor/layer_delegate.h"],
       "tag": "156.0.8078.80",
       "note": "The slot of ContentsWebView's deleting destructor: the one slot of its class tables whose function writes the class table or calls the destructor that does. views::View derives first from ui::LayerDelegate, whose virtual destructor every view keeps in the same slot."
+    },
+    {
+      "path": "_supports_window_feature",
+      "kind": "from",
+      "function": "tabs.new_tab",
+      "steps": [{"callee_with_second_argument": 2}],
+      "source": ["chrome/browser/ui/browser_commands.cc", "chrome/browser/ui/window_feature_controller/window_feature_controller.h"],
+      "tag": "156.0.8078.80",
+      "note": "chrome::NewTab asks WindowFeatureController::From(browser)->SupportsWindowFeature(WindowFeature::kFeatureTabStrip). kFeatureTabStrip is 2: the enum lists kFeatureNone, kFeatureTitleBar, then kFeatureTabStrip. The feature is the first argument after the controller."
+    },
+    {
+      "path": "app_window.feature_impl",
+      "kind": "from",
+      "function": "_supports_window_feature",
+      "steps": [{"first_branch": true}],
+      "source": ["chrome/browser/ui/window_feature_controller/window_feature_controller.cc"],
+      "tag": "156.0.8078.80",
+      "note": "SupportsWindowFeature(feature) first calls SupportsWindowFeatureImpl(feature, false), and only checks the answer in a DCHECK. Without the check that call is its whole body."
+    },
+    {
+      "path": "app_window.browser_type",
+      "kind": "this_member",
+      "function": "app_window.feature_impl",
+      "width": 4,
+      "source": ["chrome/browser/ui/window_feature_controller/window_feature_controller.h", "chrome/browser/ui/window_feature_controller/window_feature_controller.cc", "chrome/browser/ui/browser_window/public/browser_window_interface.h"],
+      "tag": "156.0.8078.80",
+      "note": "SupportsWindowFeatureImpl switches on browser_type_, a BrowserWindowInterface::Type enum. Of the members it reads, browser_type_ is the only 4-byte one: fullscreen_controller_ and app_controller_ are pointers and is_trusted_source_ is a bool."
+    },
+    {
+      "path": "app_window.detach",
+      "kind": "tested_before_text",
+      "texts": ["Failed to detach tab"],
+      "source": ["chrome/browser/ui/tabs/tab_drag_api/desktop_tab_drag_impl/tab_drag_window_adapter_impl.cc", "chrome/browser/ui/tabs/tab_strip_model.h"],
+      "tag": "156.0.8078.80",
+      "note": "TabDragWindowAdapterImpl::MigrateTabs takes detached_tab = source_model->DetachTabAtForInsertion(index) and returns the error \"Failed to detach tab\" if it is null. That call's result is the only one that decides the way to the text."
+    },
+    {
+      "path": "app_window.insert",
+      "kind": "called_next_after",
+      "function": "app_window.detach",
+      "called_by_texts": ["Failed to detach tab"],
+      "source": ["chrome/browser/ui/tabs/tab_drag_api/desktop_tab_drag_impl/tab_drag_window_adapter_impl.cc", "chrome/browser/ui/tabs/tab_list_bridge.cc", "chrome/browser/ui/views/tabs/dragging/tab_drag_controller.cc"],
+      "tag": "156.0.8078.80",
+      "note": "MigrateTabs calls InsertDetachedTabAt with the tab it detached. TabListBridge::MoveTabToWindow and TabDragController::RevertTabAt call InsertDetachedTabAt right after DetachTabAtForInsertion. Of the functions called next after DetachTabAtForInsertion elsewhere, only it is called by MigrateTabs."
+    },
+    {
+      "path": "_focus_behavior_property",
+      "kind": "table_after_text",
+      "texts": ["View::FocusBehavior"],
+      "also": ["FocusBehavior"],
+      "source": ["ui/views/view.cc", "ui/base/metadata/metadata_impl_macros.h", "ui/base/metadata/property_metadata.h"],
+      "tag": "156.0.8078.80",
+      "note": "View's metadata has ADD_PROPERTY_METADATA(View::FocusBehavior, FocusBehavior), which makes an ObjectPropertyMetaData object from the texts \"FocusBehavior\" and \"View::FocusBehavior\". The first class table the code loads after the type text is that object's."
+    },
+    {
+      "path": "_focus_behavior_as_string",
+      "kind": "table_slot",
+      "table": "_focus_behavior_property",
+      "slot": 1,
+      "source": ["ui/base/metadata/metadata_types.h", "ui/base/metadata/property_metadata.h"],
+      "tag": "156.0.8078.80",
+      "note": "MemberMetaDataBase declares its virtual destructor, then GetValueAsString. The property's GetValueAsString calls (obj->*Get)(), with Get the virtual View::GetFocusBehavior."
+    },
+    {
+      "path": "_get_focus_behavior",
+      "kind": "from",
+      "function": "_focus_behavior_as_string",
+      "steps": [{"first_callee": true}],
+      "source": ["ui/base/metadata/property_metadata.h", "ui/base/metadata/metadata_macros_internal.h"],
+      "tag": "156.0.8078.80",
+      "note": "GetValueAsString first gets the value, then converts it to a string. ReinterpretToBaseClass is not virtual and only casts, so its first call is the call through the pointer to the virtual member function GetFocusBehavior."
+    },
+    {
+      "path": "_get_focus_behavior_slot",
+      "kind": "virtual_slot",
+      "function": "_get_focus_behavior",
+      "source": ["ui/views/view.h"],
+      "tag": "156.0.8078.80",
+      "note": "A call through a pointer to a virtual member function reads the function from its slot in the object's class table: the slot of View::GetFocusBehavior."
+    },
+    {
+      "path": "app_window.request_focus_slot",
+      "kind": "slot_add",
+      "slot": "_get_focus_behavior_slot",
+      "add": 1,
+      "source": ["ui/views/view.h"],
+      "tag": "156.0.8078.80",
+      "note": "view.h declares virtual RequestFocus as the next virtual after GetFocusBehavior: SetFocusBehavior, IsFocusable and GetFocusManager between them are not virtual."
     }
   ]
 }
