@@ -229,7 +229,9 @@ pub unsafe fn open_new(window: HWND, page: Option<*mut c_void>, url: &str) -> bo
             wait.url
         ));
     }
-    crate::trace::trace(&format!("navigation: {url} opens in the new tab's own page"));
+    crate::trace::trace(&format!(
+        "navigation: {url} opens in the new tab's own page"
+    ));
     open_in(base, page, url)
 }
 
