@@ -13,6 +13,7 @@ pub mod hold;
 pub mod row_class;
 pub mod row_features;
 pub mod row_find;
+pub mod row_make;
 pub mod row_recipe;
 pub mod row_watch;
 pub mod signed_table;

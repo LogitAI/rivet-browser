@@ -489,6 +489,137 @@ mod tests {
         assert_eq!(rows.frames[0].hwnd_for_view, None);
     }
 
+    /// Code that gives each function bytes made from its address, in the form a made row writes.
+    struct MadeCode;
+
+    impl rivet_platform_windows::row_make::Code for MadeCode {
+        fn bytes(
+            &self,
+            rva: u32,
+            _how: rivet_platform_windows::row_make::Bytes,
+        ) -> Result<Vec<u8>, String> {
+            let mut bytes = vec![0x56, 0x57];
+            bytes.extend(rva.to_le_bytes());
+            Ok(bytes)
+        }
+    }
+
+    /// What the finder might find in one build: with `all`, every value a description could read;
+    /// else only the values without a switch, as on a build whose features are not described yet.
+    fn found_in_one_build(all: bool) -> rivet_platform_windows::row_find::Found {
+        use rivet_platform_windows::{row_features, row_make};
+        let mut found = rivet_platform_windows::row_find::Found::default();
+        let mut next = 0x0100_0000u64;
+        for field in row_make::FIELDS {
+            let findable = matches!(
+                field.kind,
+                row_make::Kind::Address
+                    | row_make::Kind::Value
+                    | row_make::Kind::Optional
+                    | row_make::Kind::Function(_)
+            );
+            let wanted = findable && (all || row_features::feature_of(field.path).is_none());
+            if wanted {
+                let value = match field.kind {
+                    row_make::Kind::Value => 0x58,
+                    _ => next,
+                };
+                found.values.insert(field.path.to_owned(), value);
+                next += 0x100;
+            }
+        }
+        found.values.insert("frame.client_view_slot".into(), 0x73);
+        found
+            .values
+            .insert("frame.client_view_bounds".into(), 0x0300_0000);
+        found
+    }
+
+    /// Every path of a row's objects, down to a value that is not an object.
+    fn paths(value: &Value, prefix: &str, out: &mut Vec<String>) {
+        match value.as_object() {
+            Some(object) if !object.is_empty() => {
+                for (key, item) in object {
+                    let path = match prefix {
+                        "" => key.clone(),
+                        _ => format!("{prefix}.{key}"),
+                    };
+                    paths(item, &path, out);
+                }
+            }
+            _ => out.push(prefix.to_owned()),
+        }
+    }
+
+    #[test]
+    fn nfr6_a_row_made_from_one_build_alone_reads_in_this_runtime() {
+        use rivet_platform_windows::{row_features, row_make};
+        let identity = row_make::Identity {
+            browser: "Microsoft Edge".into(),
+            module: "msedge.dll".into(),
+            version: [157, 0, 4341, 60],
+        };
+        for all in [false, true] {
+            let made = row_make::assemble(&identity, &found_in_one_build(all), &MadeCode)
+                .unwrap_or_else(|error| panic!("all {all}: {error}"));
+            let rows = table_rows(&json!({"rows": [made.row.clone()]}));
+            assert!(rows.refused.is_empty(), "all {all}: {:?}", rows.refused);
+            let build = rows.builds[0];
+            assert_eq!(build.version, [157, 0, 4341, 60]);
+            assert_eq!(rows.frames[0].version, "157.0.4341.60");
+            assert_eq!(rows.frames[0].client_view_slot, 0x73);
+            assert!(build.navigation.supported && build.tabs.supported);
+            // No description reads these facts of a build yet, so their features are off.
+            assert!(!build.split.supported);
+            assert!(!build.side_panel.supported);
+            assert!(!build.layout.provider_verified);
+            assert!(build.toolbar.dev.colours.is_empty());
+            // The second page view is always there, and a Rivet window can place its pages.
+            let part = build
+                .app_window
+                .as_ref()
+                .expect("a made row has the page view");
+            assert!(crate::features::app_window::parts_off(part, &[]).is_some());
+            assert_eq!(part.web_view_size, 0x58);
+            assert_eq!(build.tabs.new_tab_prologue.len(), 6);
+            assert!(!build.tabs.new_tab_takes_address);
+            assert_eq!(build.omnibox.is_some(), all);
+            assert_eq!(build.page_tools.is_some(), all);
+            assert_eq!(build.bubble_anchor.is_some(), all);
+            assert_eq!(part.detach.is_some(), all);
+            assert_eq!(part.feature_impl.is_some(), all);
+            assert_eq!(part.request_focus.is_some(), all);
+            assert_eq!(build.tabs.groups, all);
+            if !all {
+                assert!(
+                    crate::features::app_window::parts_absent(part).len() == 3,
+                    "the optional app window parts are off"
+                );
+            }
+            // The made row names every field this runtime reads, and no other, but the values
+            // the runtime finds in the browser's memory.
+            let read_again = build.to_row();
+            let mut want = Vec::new();
+            paths(&read_again, "", &mut want);
+            let mut made_paths = Vec::new();
+            paths(&made.row["build"], "", &mut made_paths);
+            for path in &want {
+                if !made_paths.contains(path)
+                    && !row_features::is_reflected(path)
+                    && row_features::left_out_why(&made.row["build"], path).is_none()
+                {
+                    panic!("all {all}: the made row has no {path}");
+                }
+            }
+            for path in &made_paths {
+                assert!(
+                    want.contains(path),
+                    "all {all}: {path} is no field of a row"
+                );
+            }
+        }
+    }
+
     #[test]
     fn nfr6_a_field_this_runtime_does_not_know_is_ignored() {
         // A table written for a newer runtime still serves this one.
