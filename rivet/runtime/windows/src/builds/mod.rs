@@ -214,11 +214,22 @@ pub struct Navigation {
     pub gurl_wide: bool,
     pub gurl_empty: usize,
     pub gurl_drop: usize,
-    /// `content::OpenURLParams::OpenURLParams(url, referrer, disposition, transition, renderer)`.
-    pub open_url_params: usize,
-    pub open_url_params_drop: usize,
-    /// `content::WebContentsImpl::OpenURL`.
+    /// `content::OpenURLParams::OpenURLParams(url, referrer, disposition, transition, renderer)`
+    /// and its destructor. The runtime opens addresses through the three functions below where
+    /// the row has them, so such a row may leave these out (`None`).
+    pub open_url_params: Option<usize>,
+    pub open_url_params_drop: Option<usize>,
+    /// `content::WebContentsImpl::OpenURL`. A page whose class table holds it in its slot is a
+    /// `WebContentsImpl`, which is how the runtime confirms a page before it asks for its controller.
     pub open_url: usize,
+    /// `WebContents::GetController` and `NavigationController::LoadURL`, which open an address in
+    /// the current tab, and `chrome::AddAndReturnTabAt`, which opens one in a new tab. The first
+    /// two are called only once the live page's and controller's class tables hold them in their
+    /// slots. A row from before them leaves them out (`None`) and opens addresses through
+    /// `OpenURLParams`.
+    pub get_controller: Option<usize>,
+    pub load_url: Option<usize>,
+    pub add_tab_at: Option<usize>,
     /// The first instructions of the functions the navigation calls need.
     pub signatures: &'static [(usize, &'static [u8])],
 }
@@ -522,9 +533,12 @@ const UNCHECKED_NAVIGATION: Navigation = Navigation {
     gurl_wide: false,
     gurl_empty: ABSENT,
     gurl_drop: ABSENT,
-    open_url_params: ABSENT,
-    open_url_params_drop: ABSENT,
+    open_url_params: None,
+    open_url_params_drop: None,
     open_url: ABSENT,
+    get_controller: None,
+    load_url: None,
+    add_tab_at: None,
     signatures: &[],
 };
 

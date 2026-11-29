@@ -64,8 +64,11 @@ pub static BRAVE: Build = Build {
         gurl_wide: false,
         gurl_empty: 0x06A5E800,           // ??0GURL@@QEAA@XZ
         gurl_drop: 0x0515D0D0,            // ??1GURL@@QEAA@XZ
-        open_url_params: 0x0857FB20, // ??0OpenURLParams@content@@QEAA@AEBVGURL@@AEBUReferrer@1@W4WindowOpenDisposition@@W4PageTransition@ui@@_N@Z
-        open_url_params_drop: 0x01FC71B0, // ??1OpenURLParams@content@@QEAA@XZ
+        open_url_params: Some(0x0857FB20), // ??0OpenURLParams@content@@QEAA@AEBVGURL@@AEBUReferrer@1@W4WindowOpenDisposition@@W4PageTransition@ui@@_N@Z
+        open_url_params_drop: Some(0x01FC71B0), // ??1OpenURLParams@content@@QEAA@XZ
+        get_controller: None,
+        load_url: None,
+        add_tab_at: None,
         open_url: 0x0972ED60, // ?OpenURL@WebContentsImpl@content@@UEAAPEAVWebContents@2@AEBUOpenURLParams@2@V?$OnceCallback@...@Z
         signatures: &[
             (0x02EE93A0, &[0x56, 0x48, 0x83, 0xEC, 0x20, 0xE8]),
@@ -314,8 +317,11 @@ pub static BRAVE_63: Build = Build {
         gurl_wide: false,
         gurl_empty: 0x06A10280,           // ??0GURL@@QEAA@XZ
         gurl_drop: 0x0513AB00,            // ??1GURL@@QEAA@XZ
-        open_url_params: 0x08537500, // ??0OpenURLParams@content@@QEAA@AEBVGURL@@AEBUReferrer@1@W4WindowOpenDisposition@@W4PageTransition@ui@@_N@Z
-        open_url_params_drop: 0x020CAE20, // ??1OpenURLParams@content@@QEAA@XZ
+        open_url_params: Some(0x08537500), // ??0OpenURLParams@content@@QEAA@AEBVGURL@@AEBUReferrer@1@W4WindowOpenDisposition@@W4PageTransition@ui@@_N@Z
+        open_url_params_drop: Some(0x020CAE20), // ??1OpenURLParams@content@@QEAA@XZ
+        get_controller: None,
+        load_url: None,
+        add_tab_at: None,
         open_url: 0x096EA220, // ?OpenURL@WebContentsImpl@content@@UEAAPEAVWebContents@2@AEBUOpenURLParams@2@V?$OnceCallback@...@Z
         signatures: &[
             (0x02F353F0, &[0x56, 0x48, 0x83, 0xEC, 0x20, 0xE8]),
@@ -634,8 +640,11 @@ pub static BRAVE_157_55: Build = Build {
         gurl_wide: false,
         gurl_empty: 0x06F48890,           // ??0GURL@@QEAA@XZ
         gurl_drop: 0x054592C0,            // ??1GURL@@QEAA@XZ
-        open_url_params: 0x089AB120, // ??0OpenURLParams@content@@QEAA@AEBVGURL@@AEBUReferrer@1@W4WindowOpenDisposition@@W4PageTransition@ui@@_N@Z
-        open_url_params_drop: 0x02145260, // ??1OpenURLParams@content@@QEAA@XZ
+        open_url_params: Some(0x089AB120), // ??0OpenURLParams@content@@QEAA@AEBVGURL@@AEBUReferrer@1@W4WindowOpenDisposition@@W4PageTransition@ui@@_N@Z
+        open_url_params_drop: Some(0x02145260), // ??1OpenURLParams@content@@QEAA@XZ
+        get_controller: None,
+        load_url: None,
+        add_tab_at: None,
         open_url: 0x09B2FB30, // ?OpenURL@WebContentsImpl@content@@UEAAPEAVWebContents@2@AEBUOpenURLParams@2@V?$OnceCallback@...@Z
         signatures: &[
             (0x00D6A480, &[0x56, 0x48, 0x83, 0xEC, 0x20, 0xE8]),

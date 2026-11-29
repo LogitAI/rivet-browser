@@ -32,9 +32,6 @@ rivet/runtime/windows/src/features/look.rs unsafe 6
 rivet/runtime/windows/src/features/look.rs windows_sys 3
 rivet/runtime/windows/src/features/mini_window.rs unsafe 27
 rivet/runtime/windows/src/features/mini_window.rs windows_sys 23
-rivet/runtime/windows/src/features/navigation.rs rows 19
-rivet/runtime/windows/src/features/navigation.rs unsafe 17
-rivet/runtime/windows/src/features/navigation.rs windows_sys 1
 rivet/runtime/windows/src/features/omnibox.rs rows 4
 rivet/runtime/windows/src/features/omnibox.rs unsafe 26
 rivet/runtime/windows/src/features/omnibox.rs windows_sys 1
