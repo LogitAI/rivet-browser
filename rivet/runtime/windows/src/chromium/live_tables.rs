@@ -264,7 +264,7 @@ mod tests {
     const BUTTONS: [usize; 3] = [0x50_0000, 0x51_0000, 0x52_0000];
 
     fn is_table(table: usize) -> bool {
-        table >= BASE + 0x100_0000 && table < BASE + 0x200_0000
+        (BASE + 0x100_0000..BASE + 0x200_0000).contains(&table)
     }
 
     /// A browser window's tree: a non-client view holding the frame view and the browser view,

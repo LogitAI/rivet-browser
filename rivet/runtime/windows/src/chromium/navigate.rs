@@ -5,8 +5,10 @@
 //! makes. A row from before those opens both through `WebContents::OpenURL` with an
 //! `OpenURLParams` the browser's own constructor builds.
 
+use std::cell::RefCell;
 use std::ffi::c_void;
 use std::sync::OnceLock;
+use std::time::{Duration, Instant};
 
 use crate::builds::Build;
 use crate::chromium::image;
@@ -54,6 +56,7 @@ const GET_CONTROLLER_SLOT: usize = 5;
 /// declares it as the seventeenth virtual of `NavigationController`, and a browser may declare
 /// virtuals of its own before it, so its slot is not fixed.
 const LOAD_URL_REACH: usize = 64;
+const _: () = assert!(LOAD_URL_REACH > 17, "LoadURL lies past slot 16 in Chromium");
 
 type Pointer = unsafe extern "system" fn(*const c_void) -> *mut c_void;
 type GurlFromText = unsafe extern "system" fn(*mut c_void, *const [usize; 2]) -> *mut c_void;
@@ -198,12 +201,14 @@ unsafe fn web_contents(base: usize, window: HWND) -> Option<*mut c_void> {
     (!contents.is_null()).then_some(contents)
 }
 
-/// Opens `url` in the active page of `window`, as if typed in the address bar.
+/// Opens `url` in the active page of `window`, as if typed in the address bar. While that page is
+/// not known yet but may become known, the address waits for it, and true says it was kept.
 pub unsafe fn open(window: HWND, url: &str) -> bool {
     let Some(base) = base() else { return false };
     let Some(contents) = web_contents(base, window) else {
-        return false;
+        return wait_for_page(window, None, url);
     };
+    forget_waiting(window, url);
     open_in(base, contents, url)
 }
 
@@ -214,12 +219,183 @@ pub unsafe fn open_page(contents: *mut c_void, url: &str) -> bool {
 }
 
 /// Opens `url` in `contents` when it is still the active page of `window`. The page may have been
-/// closed since the pointer was taken, so only its address is compared and it is never read.
+/// closed since the pointer was taken, so only its address is compared and it is never read. While
+/// the active page is not known yet, the address waits to be compared once it is.
 pub unsafe fn open_if_active(window: HWND, contents: usize, url: &str) -> bool {
     let Some(base) = base() else { return false };
     match web_contents(base, window) {
         Some(active) if active as usize == contents => open_in(base, active, url),
-        _ => false,
+        Some(_) => false,
+        None => wait_for_page(window, Some(contents), url),
+    }
+}
+
+/// How many addresses may wait for active pages at once.
+const MOST_WAITING: usize = 16;
+/// How long an address waits for the active page at most. Learning where a window keeps its
+/// active page takes about half a second a try, and is tried every half second.
+const LONGEST_WAIT: Duration = Duration::from_secs(15);
+
+/// An address Rivet opened in a window before the window's active page was known.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Wait {
+    pub window: isize,
+    /// The page it opens in only while that is the active page, or `None` for any active page.
+    pub page: Option<usize>,
+    pub url: String,
+    since: Instant,
+}
+
+impl Wait {
+    /// Whether it opens in the active page `active`.
+    pub(crate) fn opens_in(&self, active: usize) -> bool {
+        self.page.is_none_or(|page| page == active)
+    }
+}
+
+/// What keeping an address for a window did.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Kept {
+    /// It waits.
+    Waits,
+    /// It waits in place of this address, which had waited for the same window.
+    Replaced(String),
+    /// As many windows wait already, so it was not kept.
+    Full,
+}
+
+/// The addresses that wait for active pages, one per window.
+pub(crate) struct Waiting {
+    waits: Vec<Wait>,
+}
+
+impl Waiting {
+    pub(crate) const fn new() -> Self {
+        Self { waits: Vec::new() }
+    }
+
+    pub(crate) fn is_empty(&self) -> bool {
+        self.waits.is_empty()
+    }
+
+    /// Keeps `url` for `window` from `now`. Each address is asked for the page active at the time,
+    /// and a tab opened in between becomes the active one, so the page active once it is known is
+    /// the one the last address was asked for. That address takes the place of an older one.
+    pub(crate) fn push(
+        &mut self,
+        window: isize,
+        page: Option<usize>,
+        url: &str,
+        now: Instant,
+    ) -> Kept {
+        let wait = Wait {
+            window,
+            page,
+            url: url.to_owned(),
+            since: now,
+        };
+        if let Some(older) = self.waits.iter_mut().find(|wait| wait.window == window) {
+            let older = std::mem::replace(older, wait);
+            return Kept::Replaced(older.url);
+        }
+        if self.waits.len() >= MOST_WAITING {
+            return Kept::Full;
+        }
+        self.waits.push(wait);
+        Kept::Waits
+    }
+
+    /// Takes what is due at `now`, as (ready, dropped): the address of `window` when its active
+    /// page is `known`, and the address of any window that waited too long.
+    pub(crate) fn take(
+        &mut self,
+        window: isize,
+        known: bool,
+        now: Instant,
+    ) -> (Vec<Wait>, Vec<Wait>) {
+        let (dropped, rest): (Vec<Wait>, Vec<Wait>) = self
+            .waits
+            .drain(..)
+            .partition(|wait| now.duration_since(wait.since) > LONGEST_WAIT);
+        let (ready, rest): (Vec<Wait>, Vec<Wait>) = rest
+            .into_iter()
+            .partition(|wait| known && wait.window == window);
+        self.waits = rest;
+        (ready, dropped)
+    }
+}
+
+thread_local! {
+    /// The addresses that wait on this thread, the browser's UI thread.
+    static WAITING: RefCell<Waiting> = const { RefCell::new(Waiting::new()) };
+}
+
+/// Keeps `url` until the active page of `window` is known, when it may become known. Opening the
+/// address at once would drop it, as happens to a link that starts a saved session.
+unsafe fn wait_for_page(window: HWND, page: Option<usize>, url: &str) -> bool {
+    if !crate::features::tabs::page_may_become_known() {
+        return false;
+    }
+    let kept = WAITING.with(|waiting| {
+        waiting
+            .borrow_mut()
+            .push(window as isize, page, url, Instant::now())
+    });
+    let how = match &kept {
+        Kept::Waits => "waits for it".to_owned(),
+        Kept::Replaced(older) => format!("waits for it in place of {older}"),
+        Kept::Full => format!("cannot wait, as {MOST_WAITING} windows wait already"),
+    };
+    crate::trace::trace(&format!(
+        "navigation: the active page of window {:#x} is not known yet, so {url} {how}",
+        window as usize
+    ));
+    kept != Kept::Full
+}
+
+/// Drops the address that waited for `window`, now that `url` opens in its active page: the older
+/// one was asked for the page active then, and the newer one takes its place there.
+fn forget_waiting(window: HWND, url: &str) {
+    let (older, _) = WAITING.with(|waiting| {
+        waiting
+            .borrow_mut()
+            .take(window as isize, true, Instant::now())
+    });
+    for wait in older {
+        crate::trace::trace(&format!(
+            "navigation: {} waited for the active page and gives way to {url}",
+            wait.url
+        ));
+    }
+}
+
+/// Opens the addresses that wait for the active page of `window`, once it is known, and drops
+/// those that waited too long. The window's tab tick calls it.
+pub(crate) unsafe fn open_waiting(window: HWND) {
+    if WAITING.with(|waiting| waiting.borrow().is_empty()) {
+        return;
+    }
+    let Some(base) = base() else { return };
+    let active = web_contents(base, window);
+    let (ready, dropped) = WAITING.with(|waiting| {
+        waiting
+            .borrow_mut()
+            .take(window as isize, active.is_some(), Instant::now())
+    });
+    for wait in dropped {
+        crate::trace::trace(&format!(
+            "navigation: {} waited {LONGEST_WAIT:?} for the active page of window {:#x} and is \
+             dropped",
+            wait.url, wait.window as usize
+        ));
+    }
+    let Some(active) = active else { return };
+    for wait in ready {
+        let opened = wait.opens_in(active as usize) && open_in(base, active, &wait.url);
+        crate::trace::trace(&format!(
+            "navigation: {} opened once the active page was known: {opened}",
+            wait.url
+        ));
     }
 }
 
@@ -524,13 +700,96 @@ mod tests {
     }
 
     #[test]
+    fn fr3_a_link_opened_before_the_active_page_is_known_waits_for_it() {
+        let (window, other) = (0x1a2b, 0x3c4d);
+        let start = Instant::now();
+        let mut waiting = Waiting::new();
+        assert!(waiting.is_empty());
+        let link = "http://127.0.0.1:9/handoff-start";
+        assert_eq!(waiting.push(window, None, link, start), Kept::Waits);
+        assert_eq!(
+            waiting.push(other, None, "http://127.0.0.1:9/b", start),
+            Kept::Waits
+        );
+        // While the window's page is not known, nothing opens and nothing is lost.
+        let (ready, dropped) = waiting.take(window, false, start + Duration::from_secs(1));
+        assert!(ready.is_empty() && dropped.is_empty());
+        // Once it is known, the window's address opens; the other window's address keeps waiting
+        // for its own page.
+        let (ready, dropped) = waiting.take(window, true, start + Duration::from_secs(2));
+        let urls: Vec<&str> = ready.iter().map(|wait| wait.url.as_str()).collect();
+        assert_eq!(urls, [link]);
+        assert!(dropped.is_empty());
+        assert!(ready[0].opens_in(0x9000));
+        assert!(!waiting.is_empty());
+        let (ready, _) = waiting.take(window, true, start + Duration::from_secs(2));
+        assert!(ready.is_empty());
+    }
+
+    #[test]
+    fn fr3_only_the_last_address_waits_for_a_windows_active_page() {
+        // Tabs opened one after another, each with its address, before the page was known: the
+        // active page once known is the last tab, so only the last address can be meant for it.
+        let start = Instant::now();
+        let mut waiting = Waiting::new();
+        assert_eq!(
+            waiting.push(1, None, "http://127.0.0.1:9/a", start),
+            Kept::Waits
+        );
+        assert_eq!(
+            waiting.push(1, Some(0x7000), "http://127.0.0.1:9/c", start),
+            Kept::Replaced("http://127.0.0.1:9/a".to_owned())
+        );
+        let (ready, _) = waiting.take(1, true, start + Duration::from_secs(1));
+        assert_eq!(ready.len(), 1);
+        assert_eq!(ready[0].url, "http://127.0.0.1:9/c");
+        // An address named for one page opens only while that page is the active one.
+        assert!(ready[0].opens_in(0x7000));
+        assert!(!ready[0].opens_in(0x9000));
+    }
+
+    #[test]
+    fn fr3_a_waiting_link_is_bounded_in_time_and_number() {
+        let start = Instant::now();
+        let mut waiting = Waiting::new();
+        assert_eq!(
+            waiting.push(1, None, "http://127.0.0.1:9/late", start),
+            Kept::Waits
+        );
+        // It is dropped once it waited too long, even on another window's tick, and never opens
+        // late.
+        let (ready, dropped) = waiting.take(2, true, start + LONGEST_WAIT + Duration::from_secs(1));
+        assert!(ready.is_empty());
+        assert_eq!(dropped.len(), 1);
+        assert_eq!(dropped[0].url, "http://127.0.0.1:9/late");
+        assert!(waiting.is_empty());
+        let (ready, _) = waiting.take(1, true, start + LONGEST_WAIT + Duration::from_secs(2));
+        assert!(ready.is_empty());
+        // At most so many windows wait at once.
+        for window in 0..MOST_WAITING as isize {
+            assert_eq!(
+                waiting.push(window, None, "http://127.0.0.1:9/a", start),
+                Kept::Waits
+            );
+        }
+        let more = MOST_WAITING as isize;
+        assert_eq!(
+            waiting.push(more, None, "http://127.0.0.1:9/more", start),
+            Kept::Full
+        );
+        // A window that waits already still gets its newer address.
+        assert!(matches!(
+            waiting.push(0, None, "http://127.0.0.1:9/b", start),
+            Kept::Replaced(_)
+        ));
+    }
+
+    #[test]
     fn fr3_the_controller_slots_follow_the_public_headers() {
         // WebContents: PageNavigator's destructor and OpenURL, three getters and setters, then
         // the two GetController overloads before GetBrowserContext in slot 7.
         assert_eq!(OPEN_URL_SLOT, 1);
         assert_eq!(GET_CONTROLLER_SLOT, 5);
-        // NavigationController: LoadURL is looked for well past its slot 16 in Chromium.
-        assert!(LOAD_URL_REACH > 17);
         assert_eq!(REFERRER_SIZE, 0x80);
     }
 }
