@@ -61,8 +61,8 @@ pub static EDGE: Build = Build {
         active_web_contents: Some(0x0CAE5550), // ?GetActiveWebContents@BrowserView@@QEAAPEAVWebContents@content@@XZ
         gurl_from_text: 0x01016852, // ??0GURL@@QEAA@V?$basic_string_view@DU?$char_traits@D@__Cr@std@@@__Cr@std@@@Z
         gurl_wide: false,
-        gurl_empty: 0x010FF97C,           // ??0GURL@@QEAA@XZ
-        gurl_drop: 0x00FDECAA,            // ??1GURL@@QEAA@XZ
+        gurl_empty: 0x010FF97C,                 // ??0GURL@@QEAA@XZ
+        gurl_drop: 0x00FDECAA,                  // ??1GURL@@QEAA@XZ
         open_url_params: Some(0x066E261C), // ??0OpenURLParams@content@@QEAA@AEBVGURL@@AEBUReferrer@1@W4WindowOpenDisposition@@W4PageTra
         open_url_params_drop: Some(0x066E2C84), // ??1OpenURLParams@content@@QEAA@XZ
         get_controller: None,

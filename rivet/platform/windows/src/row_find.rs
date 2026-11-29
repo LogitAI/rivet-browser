@@ -1308,11 +1308,9 @@ pub fn score(found: &Found, verified: &Value) -> Score {
                 .wrong
                 .push(format!("{path}: found {made:#x}, verified {value:#x}")),
             None if nothing => {}
-            None if why.is_some() => {
-                group
-                    .left_out
-                    .push(format!("{path}: {}", why.unwrap_or_default()))
-            }
+            None if why.is_some() => group
+                .left_out
+                .push(format!("{path}: {}", why.unwrap_or_default())),
             None if crate::row_features::unused(&verified["build"], path).is_some() => {
                 let why = crate::row_features::unused(&verified["build"], path).unwrap_or_default();
                 group.left_out.push(format!("{path}: unused, {why}"));
@@ -1924,12 +1922,18 @@ mod tests {
             values: BTreeMap::new(),
             not_found: BTreeMap::from([
                 ("tabs.get_tab_model".to_owned(), "no description".to_owned()),
-                ("navigation.open_url_params".to_owned(), "no description".to_owned()),
+                (
+                    "navigation.open_url_params".to_owned(),
+                    "no description".to_owned(),
+                ),
             ]),
         };
         let window = &report(&found)["window"];
         assert_eq!(window.left_out, ["tabs.get_tab_model: no description"]);
-        assert_eq!(window.not_found, ["navigation.open_url_params: no description"]);
+        assert_eq!(
+            window.not_found,
+            ["navigation.open_url_params: no description"]
+        );
     }
 
     #[test]
@@ -2043,10 +2047,13 @@ mod tests {
         );
         // Found values, versions, signatures and the absent address are not listed.
         assert_eq!(found.values.len(), 2);
-        assert!(found.not_found.keys().all(|path| !path.starts_with("version")
-            && !path.contains("signatures")
-            && path != "tabs.tab_object"
-            && path != "tabs.new_tab_delay_ms"));
+        assert!(found
+            .not_found
+            .keys()
+            .all(|path| !path.starts_with("version")
+                && !path.contains("signatures")
+                && path != "tabs.tab_object"
+                && path != "tabs.new_tab_delay_ms"));
     }
 
     #[test]
@@ -2057,12 +2064,18 @@ mod tests {
             ("navigation.add_tab_at", 0xbaab620),
         ];
         let found = Found {
-            values: own.iter().map(|(path, value)| ((*path).to_owned(), *value)).collect(),
+            values: own
+                .iter()
+                .map(|(path, value)| ((*path).to_owned(), *value))
+                .collect(),
             not_found: BTreeMap::new(),
         };
         let found = with_undescribed(found, &[opening_row()]);
         let window = &report(&found)[WINDOW];
-        assert!(window.not_found.iter().all(|line| !line.starts_with("navigation.open_url_")));
+        assert!(window
+            .not_found
+            .iter()
+            .all(|line| !line.starts_with("navigation.open_url_")));
         assert!(window
             .left_out
             .contains(&"navigation.open_url_params: no description".to_owned()));
@@ -2086,7 +2099,9 @@ mod tests {
         }
         let rows = checked_in_rows();
         assert!(!rows.is_empty());
-        assert!(rows.iter().all(|row| row["frame"].is_object() && row["build"].is_object()));
+        assert!(rows
+            .iter()
+            .all(|row| row["frame"].is_object() && row["build"].is_object()));
     }
 
     #[test]

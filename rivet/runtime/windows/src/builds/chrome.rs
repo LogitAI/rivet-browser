@@ -56,8 +56,8 @@ pub static CHROME: Build = Build {
         active_web_contents: Some(0x0BC8_2340), // ?GetActiveWebContents@BrowserView@@QEAAPEAVWebContents@content@@XZ
         gurl_from_text: 0x042B_C7A0, // ??0GURL@@QEAA@V?$basic_string_view@DU?$char_traits@D@__Cr@std@@@__Cr@std@@@Z
         gurl_wide: false,
-        gurl_empty: 0x0588_DF10,           // ??0GURL@@QEAA@XZ
-        gurl_drop: 0x03E0_01F0,            // ??1GURL@@QEAA@XZ
+        gurl_empty: 0x0588_DF10,                 // ??0GURL@@QEAA@XZ
+        gurl_drop: 0x03E0_01F0,                  // ??1GURL@@QEAA@XZ
         open_url_params: Some(0x072E_8660), // ??0OpenURLParams@content@@QEAA@AEBVGURL@@AEBUReferrer@1@W4WindowOpenDisposition@@W4PageTransition@ui
         open_url_params_drop: Some(0x0204_54C0), // ??1OpenURLParams@content@@QEAA@XZ
         get_controller: None,
@@ -375,8 +375,8 @@ pub static CHROME_156_74: Build = Build {
         active_web_contents: Some(0x0BAA_7F20), // ?GetActiveWebContents@BrowserView@@QEAAPEAVWebContents@content@@XZ
         gurl_from_text: 0x04AA_5180, // ??0GURL@@QEAA@V?$basic_string_view@DU?$char_traits@D@__Cr@std@@@__Cr@std@@@Z
         gurl_wide: false,
-        gurl_empty: 0x054D_1240,           // ??0GURL@@QEAA@XZ
-        gurl_drop: 0x03BA_A460,            // ??1GURL@@QEAA@XZ
+        gurl_empty: 0x054D_1240,                 // ??0GURL@@QEAA@XZ
+        gurl_drop: 0x03BA_A460,                  // ??1GURL@@QEAA@XZ
         open_url_params: Some(0x0700_9CC0), // ??0OpenURLParams@content@@QEAA@AEBVGURL@@AEBUReferrer@1@W4WindowOpenDisposition@@W4PageTransition@ui
         open_url_params_drop: Some(0x020C_7F60), // ??1OpenURLParams@content@@QEAA@XZ
         get_controller: None,
@@ -697,8 +697,8 @@ pub static CHROME_156_80: Build = Build {
         active_web_contents: Some(0x0BAA_3B60), // ?GetActiveWebContents@BrowserView@@QEAAPEAVWebContents@content@@XZ
         gurl_from_text: 0x0476_5290, // ??0GURL@@QEAA@V?$basic_string_view@DU?$char_traits@D@__Cr@std@@@__Cr@std@@@Z
         gurl_wide: false,
-        gurl_empty: 0x054B_BA70,           // ??0GURL@@QEAA@XZ
-        gurl_drop: 0x03BC_5750,            // ??1GURL@@QEAA@XZ
+        gurl_empty: 0x054B_BA70,                 // ??0GURL@@QEAA@XZ
+        gurl_drop: 0x03BC_5750,                  // ??1GURL@@QEAA@XZ
         open_url_params: Some(0x06FF_87B0), // ??0OpenURLParams@content@@QEAA@AEBVGURL@@AEBUReferrer@1@W4WindowOpenDisposition@@W4PageTransition@ui
         open_url_params_drop: Some(0x0214_4DD0), // ??1OpenURLParams@content@@QEAA@XZ
         get_controller: None,
@@ -1051,8 +1051,8 @@ pub static CHROME_157_38: Build = Build {
         active_web_contents: Some(0x0AB8_5910), // ?GetActiveWebContents@BrowserView@@QEAAPEAVWebContents@content@@XZ
         gurl_from_text: 0x045A_7640, // ??0GURL@@QEAA@V?$basic_string_view@DU?$char_traits@D@__Cr@std@@@__Cr@std@@@Z
         gurl_wide: false,
-        gurl_empty: 0x059C_4BF0,           // ??0GURL@@QEAA@XZ
-        gurl_drop: 0x03EA_2C10,            // ??1GURL@@QEAA@XZ
+        gurl_empty: 0x059C_4BF0,                 // ??0GURL@@QEAA@XZ
+        gurl_drop: 0x03EA_2C10,                  // ??1GURL@@QEAA@XZ
         open_url_params: Some(0x0744_1C10), // ??0OpenURLParams@content@@QEAA@AEBVGURL@@AEBUReferrer@1@W4WindowOpenDisposition@@W4PageTransition@ui
         open_url_params_drop: Some(0x0225_DB70), // ??1OpenURLParams@content@@QEAA@XZ
         get_controller: None,

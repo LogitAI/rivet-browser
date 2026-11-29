@@ -321,7 +321,9 @@ unsafe fn load_in(base: usize, contents: *mut c_void, url: &str) -> Option<bool>
     drop_gurl(base, referrer.at());
     drop_gurl(base, target.at());
     let started = handle[1] != 0;
-    crate::trace::trace(&format!("navigation: LoadURL started a navigation: {started}"));
+    crate::trace::trace(&format!(
+        "navigation: LoadURL started a navigation: {started}"
+    ));
     // `OpenURL` answered the page it opened in whether or not the navigation started, and so
     // does this.
     Some(true)
@@ -347,8 +349,9 @@ unsafe fn open_tab(window: HWND, url: &str, disposition: i32) -> *mut c_void {
     for way in ways(bv(), disposition) {
         let page = match way {
             Way::AddTab => add_tab(base, window, url, foreground),
-            Way::OpenUrl => web_contents(base, window)
-                .map(|contents| open_as(base, contents, url, disposition)),
+            Way::OpenUrl => {
+                web_contents(base, window).map(|contents| open_as(base, contents, url, disposition))
+            }
             Way::LoadUrl => None,
         };
         if let Some(page) = page {
@@ -365,15 +368,8 @@ unsafe fn add_tab(base: usize, window: HWND, url: &str, foreground: bool) -> Opt
     let browser = browser_argument(window)?;
     let no_group = [0usize; 3];
     let mut target = new_gurl(base, url);
-    let page = function::<AddTab>(base, add)(
-        browser,
-        target.at(),
-        -1,
-        foreground,
-        &no_group,
-        false,
-        0,
-    );
+    let page =
+        function::<AddTab>(base, add)(browser, target.at(), -1, foreground, &no_group, false, 0);
     drop_gurl(base, target.at());
     Some(page)
 }
@@ -507,7 +503,11 @@ mod tests {
         let expected = [(OPEN_URL_SLOT, 0x81c7a40), (GET_CONTROLLER_SLOT, 0x81ba2e0)];
         assert!(holds_at(&table, base, &expected));
         // The getter one slot off, or a table too short to have the slot, is refused.
-        assert!(!holds_at(&table, base, &[(GET_CONTROLLER_SLOT + 1, 0x81ba2e0)]));
+        assert!(!holds_at(
+            &table,
+            base,
+            &[(GET_CONTROLLER_SLOT + 1, 0x81ba2e0)]
+        ));
         assert!(!holds_at(&table[..GET_CONTROLLER_SLOT], base, &expected));
         // So is the same function in another image.
         assert!(!holds_at(&table, base + 0x1000, &expected));

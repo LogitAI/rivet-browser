@@ -62,8 +62,8 @@ pub static BRAVE: Build = Build {
         active_web_contents: Some(0x0CF09730), // ?GetActiveWebContents@BrowserView@@QEAAPEAVWebContents@content@@XZ
         gurl_from_text: 0x0609D7A0, // ??0GURL@@QEAA@V?$basic_string_view@DU?$char_traits@D@__Cr@std@@@__Cr@std@@@Z
         gurl_wide: false,
-        gurl_empty: 0x06A5E800,           // ??0GURL@@QEAA@XZ
-        gurl_drop: 0x0515D0D0,            // ??1GURL@@QEAA@XZ
+        gurl_empty: 0x06A5E800,                 // ??0GURL@@QEAA@XZ
+        gurl_drop: 0x0515D0D0,                  // ??1GURL@@QEAA@XZ
         open_url_params: Some(0x0857FB20), // ??0OpenURLParams@content@@QEAA@AEBVGURL@@AEBUReferrer@1@W4WindowOpenDisposition@@W4PageTransition@ui@@_N@Z
         open_url_params_drop: Some(0x01FC71B0), // ??1OpenURLParams@content@@QEAA@XZ
         get_controller: None,
@@ -315,8 +315,8 @@ pub static BRAVE_63: Build = Build {
         active_web_contents: Some(0x0CECBEA0), // ?GetActiveWebContents@BrowserView@@QEAAPEAVWebContents@content@@XZ
         gurl_from_text: 0x05C641F0, // ??0GURL@@QEAA@V?$basic_string_view@DU?$char_traits@D@__Cr@std@@@__Cr@std@@@Z
         gurl_wide: false,
-        gurl_empty: 0x06A10280,           // ??0GURL@@QEAA@XZ
-        gurl_drop: 0x0513AB00,            // ??1GURL@@QEAA@XZ
+        gurl_empty: 0x06A10280,                 // ??0GURL@@QEAA@XZ
+        gurl_drop: 0x0513AB00,                  // ??1GURL@@QEAA@XZ
         open_url_params: Some(0x08537500), // ??0OpenURLParams@content@@QEAA@AEBVGURL@@AEBUReferrer@1@W4WindowOpenDisposition@@W4PageTransition@ui@@_N@Z
         open_url_params_drop: Some(0x020CAE20), // ??1OpenURLParams@content@@QEAA@XZ
         get_controller: None,
@@ -638,8 +638,8 @@ pub static BRAVE_157_55: Build = Build {
         active_web_contents: Some(0x0C07ACE0), // ?GetActiveWebContents@BrowserView@@QEAAPEAVWebContents@content@@XZ
         gurl_from_text: 0x05B3DB20, // ??0GURL@@QEAA@V?$basic_string_view@DU?$char_traits@D@__Cr@std@@@__Cr@std@@@Z
         gurl_wide: false,
-        gurl_empty: 0x06F48890,           // ??0GURL@@QEAA@XZ
-        gurl_drop: 0x054592C0,            // ??1GURL@@QEAA@XZ
+        gurl_empty: 0x06F48890,                 // ??0GURL@@QEAA@XZ
+        gurl_drop: 0x054592C0,                  // ??1GURL@@QEAA@XZ
         open_url_params: Some(0x089AB120), // ??0OpenURLParams@content@@QEAA@AEBVGURL@@AEBUReferrer@1@W4WindowOpenDisposition@@W4PageTransition@ui@@_N@Z
         open_url_params_drop: Some(0x02145260), // ??1OpenURLParams@content@@QEAA@XZ
         get_controller: None,
