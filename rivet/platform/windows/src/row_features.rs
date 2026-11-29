@@ -225,11 +225,22 @@ pub const ROW_FEATURES: &[RowFeature] = &[
         checks: &[],
     },
     RowFeature {
+        // Typed text, suggestions, and on rows without the security chip's own part, the chip.
         name: "address suggestions",
         paths: &["omnibox."],
         off: &[Off::Part("omnibox")],
         clear: Clear::Zero,
-        checks: &["address-suggest", "security-chip"],
+        checks: &["address-suggest"],
+    },
+    RowFeature {
+        // The page's security level and the page info bubble the security chip opens. A row whose
+        // address suggestions are on has them there as well, and the runtime reads them from that
+        // part when this one is off.
+        name: "security chip",
+        paths: &["page_info."],
+        off: &[Off::Part("page_info")],
+        clear: Clear::Zero,
+        checks: &["security-chip"],
     },
     RowFeature {
         // DevTools on a chosen panel and the link under the pointer. Without them DevTools opens
@@ -1059,6 +1070,46 @@ mod tests {
             Some("bubble anchor")
         );
         assert_eq!(excuses(&excused, "security-chip"), None);
+    }
+
+    #[test]
+    fn nfr6_the_security_chip_turns_on_without_the_address_suggestions() {
+        assert_eq!(
+            feature_of("page_info.show_dialog[0]").unwrap().name,
+            "security chip"
+        );
+        assert_eq!(
+            feature_of("page_info.security_level").unwrap().name,
+            "security chip"
+        );
+        assert_eq!(
+            feature_of("omnibox.show_page_info").unwrap().name,
+            "address suggestions"
+        );
+        let mut build = json!({
+            "page_info": {
+                "security_level": ["0x4c001a0", "565753"],
+                "show_dialog": ["0xa6d3210", "4157"],
+            },
+            "omnibox": {"match_size": "0x1c8"},
+        });
+        turn_off(&mut build, "address suggestions");
+        assert!(build["omnibox"].is_null());
+        assert_eq!(build["page_info"]["show_dialog"][0], "0xa6d3210");
+        // Suggestions that are off no longer excuse the chip, which has a part of its own.
+        let row = json!({"switched_off": [{"feature": "address suggestions"}]});
+        let excused = excused_checks(&row);
+        assert_eq!(
+            excuses(&excused, "address-suggest"),
+            Some("address suggestions")
+        );
+        assert_eq!(excuses(&excused, "security-chip"), None);
+        turn_off(&mut build, "security chip");
+        assert!(build["page_info"].is_null());
+        let row = json!({"switched_off": [{"feature": "security chip"}]});
+        let excused = excused_checks(&row);
+        assert_eq!(excuses(&excused, "security-chip"), Some("security chip"));
+        assert_eq!(excuses(&excused, "address-suggest"), None);
     }
 
     #[test]

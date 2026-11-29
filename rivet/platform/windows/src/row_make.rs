@@ -502,6 +502,9 @@ pub const FIELDS: &[Field] = &[
             "omnibox.allocate",
         ]),
     ),
+    // The security chip: the page's security level and the page info bubble it opens.
+    f("page_info.security_level", Kind::Function(Bytes::Check)),
+    f("page_info.show_dialog", Kind::Function(Bytes::Check)),
     // DevTools on a chosen panel and the link under the pointer.
     f("page_tools.toggle_devtools", Kind::Function(Bytes::Check)),
     f("page_tools.show_action", Kind::Function(Bytes::Whole)),
@@ -1062,6 +1065,7 @@ mod tests {
             "developer colours",
             "tab groups",
             "address suggestions",
+            "security chip",
             "page tools",
             "bubble anchor",
             "screen origin",
@@ -1086,6 +1090,7 @@ mod tests {
         assert!(build["tabs"]["groups"] == false);
         assert_eq!(build["tabs"]["get_group"], ABSENT);
         assert!(build["omnibox"].is_null());
+        assert!(build["page_info"].is_null());
         assert!(build["page_tools"].is_null());
         assert!(build["bubble_anchor"].is_null());
         assert!(build["screen_origin"].is_null());
