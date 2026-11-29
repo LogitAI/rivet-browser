@@ -4700,9 +4700,6 @@ unsafe fn handle(window: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> 
             // The browser may not lay the window out for Rivet's frame, as when it was minimized at
             // the attach; it is asked again until it does.
             SetTimer(window, ATTACH_LAYOUT_TIMER, ATTACH_LAYOUT_RETRY_MS, None);
-            // The window stays cloaked until its active page is known. A build without the tab
-            // getters learns where the window keeps it from live objects, so that starts now.
-            crate::features::tabs::learn_early(window);
             crate::features::tab_list::connect_command_bar();
             create_appbar(window);
             // The browser may have laid the window out before the appbar was registered, which

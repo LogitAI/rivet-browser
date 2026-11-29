@@ -244,15 +244,6 @@ pub(crate) unsafe fn active_contents(window: HWND) -> Option<*mut c_void> {
     web_contents(base()?, window)
 }
 
-/// Starts learning where `window` keeps its tabs as soon as its browser view exists, so a row
-/// without the tab getters knows its active page as early as it can.
-pub(crate) unsafe fn learn_early(window: HWND) {
-    let Some(base) = base() else { return };
-    if let Some(view) = view_of(base, window) {
-        learn_from(base, view);
-    }
-}
-
 /// Whether the active page of `window` is known, or never will be, so the window's first look need
 /// not wait for it. Until it is known the tab list, the address and the page view stay empty. Each
 /// call also lets a finished search be confirmed at once.
