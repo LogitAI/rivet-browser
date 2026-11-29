@@ -243,10 +243,7 @@ pub(crate) unsafe fn move_tab_in(window: HWND) -> bool {
             continue;
         };
         crate::trace::trace(&format!("app window move: from {from:?} model {model:?}"));
-        let count = crate::features::tabs::function::<unsafe extern "system" fn(*mut c_void) -> i32>(
-            base,
-            crate::builds::get().tabs.tab_count,
-        )(model);
+        let count = crate::features::tabs::count(base, model).unwrap_or(0);
         crate::trace::trace(&format!("app window move: count {count}"));
         if count < 1 {
             continue;
@@ -305,12 +302,7 @@ pub(crate) unsafe fn move_tab(from: HWND, index: usize, to: HWND, active: bool) 
     ) else {
         return false;
     };
-    let count = |model| {
-        crate::features::tabs::function::<unsafe extern "system" fn(*mut c_void) -> i32>(
-            base,
-            crate::builds::get().tabs.tab_count,
-        )(model)
-    };
+    let count = |model| crate::features::tabs::count(base, model).unwrap_or(0);
     if index as i32 >= count(source) {
         return false;
     }

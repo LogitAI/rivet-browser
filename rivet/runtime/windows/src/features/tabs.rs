@@ -1,6 +1,7 @@
 //! Chrome 156 tab operations on the browser UI thread. Calls are gated by code signatures.
 use crate::builds::Build;
 use crate::chromium::image;
+use crate::chromium::tab_fields::{self, Settled};
 use crate::feature::{available_here, Needs};
 use crate::targets::Target;
 use std::ffi::c_void;
@@ -68,6 +69,26 @@ pub(crate) fn base() -> Option<usize> {
 pub(crate) unsafe fn function<T: Copy>(base: usize, rva: usize) -> T {
     std::mem::transmute_copy(&(base + rva))
 }
+
+/// A row address the build has: present, not zero and not the absent marker.
+fn recorded(value: Option<usize>) -> Option<usize> {
+    value.filter(|value| *value != 0 && *value != crate::builds::ABSENT)
+}
+
+/// The number of tabs of `model`: the index where its own `GetWebContentsAt` first gives no page,
+/// since it answers null past the last tab, or the row's `TabStripModel::count` on a build without
+/// `GetWebContentsAt`. `None` when neither is known.
+pub(crate) unsafe fn count(base: usize, model: *mut c_void) -> Option<i32> {
+    if bv().tab_at != crate::builds::ABSENT {
+        let at = function::<TabAt>(base, bv().tab_at);
+        return tab_fields::pages_until_none(
+            &mut |index: i32| at(model, index) as usize,
+            tab_fields::MOST_TABS,
+        )
+        .map(|pages| pages.len() as i32);
+    }
+    recorded(bv().tab_count).map(|rva| function::<Count>(base, rva)(model))
+}
 /// The web contents at `index`, or null. A build without `GetWebContentsAt` reads it from the tab
 /// object the tab collection answers.
 pub(crate) unsafe fn contents_at(base: usize, model: *mut c_void, index: i32) -> *mut c_void {
@@ -76,7 +97,7 @@ pub(crate) unsafe fn contents_at(base: usize, model: *mut c_void, index: i32) ->
     }
     if bv().tab_object == crate::builds::ABSENT
         || index < 0
-        || index >= function::<Count>(base, bv().tab_count)(model)
+        || index >= count(base, model).unwrap_or(0)
     {
         return std::ptr::null_mut();
     }
@@ -90,47 +111,150 @@ pub(crate) unsafe fn contents_at(base: usize, model: *mut c_void, index: i32) ->
     }
     *(tab.cast::<u8>().add(bv().tab_contents) as *const *mut c_void)
 }
-unsafe fn web_contents(base: usize, window: HWND) -> Option<*mut c_void> {
-    let content = function::<Pointer>(base, bv().content_window_for_hwnd)(window);
+/// The browser view of `window`, through the row's two functions.
+unsafe fn view_of(base: usize, window: HWND) -> Option<*mut c_void> {
+    let content = function::<Pointer>(base, bv().content_window_for_hwnd)(window as *const c_void);
     if content.is_null() {
         return None;
     }
     let view = function::<Pointer>(base, bv().browser_view_for_window)(content);
-    if view.is_null() {
-        return None;
-    }
-    let result = function::<Pointer>(base, bv().active_web_contents)(view);
-    (!result.is_null()).then_some(result)
+    (!view.is_null()).then_some(view)
 }
+
+/// Learns where this build keeps a window's browser, tab strip model and active tab, from the live
+/// objects of the browser view at `view`, until that is settled for the process. Not while the
+/// browser's new-tab command runs, which changes the model.
+unsafe fn learn_from(base: usize, view: *mut c_void) {
+    if opening_tab() || !checked() {
+        return;
+    }
+    let page_at =
+        |model: usize, index: i32| contents_at(base, model as *mut c_void, index) as usize;
+    let agrees =
+        |learned: &tab_fields::Learned, count: usize| row_agrees(base, view, learned, count);
+    let row_decides = recorded(bv().browser_in_view).is_some()
+        && recorded(bv().get_tab_model).is_some()
+        && recorded(bv().active_web_contents).is_some();
+    tab_fields::try_learn(
+        view as usize,
+        &tab_fields::Checks {
+            page_at: &page_at,
+            row_agrees: &agrees,
+            row_decides,
+        },
+    );
+}
+
+/// Whether the row's own values, where it has them, give what learning found: the browser view's
+/// browser field, the browser's model, the active page and the tab count.
+unsafe fn row_agrees(
+    base: usize,
+    view: *mut c_void,
+    learned: &tab_fields::Learned,
+    count: usize,
+) -> Result<(), String> {
+    let build = crate::builds::get();
+    let sidebar =
+        recorded(build.side_panel.browser_offset).filter(|_| build.side_panel.supported);
+    for (name, field) in [
+        ("tabs.browser_in_view", recorded(bv().browser_in_view)),
+        ("side_panel.browser_offset", sidebar),
+    ] {
+        if let Some(field) = field.filter(|field| !learned.browser_fields.contains(field)) {
+            return Err(format!(
+                "{name} is {field:#x} where the browser view holds its browser at {:x?}",
+                learned.browser_fields
+            ));
+        }
+    }
+    if let Some(rva) = recorded(bv().get_tab_model) {
+        let model = function::<Pointer>(base, rva)(learned.browser as *const c_void) as usize;
+        if model != learned.model {
+            return Err(format!(
+                "the row's tab strip model getter gives {model:#x} where the browser holds {:#x}",
+                learned.model
+            ));
+        }
+    }
+    if let Some(rva) = recorded(bv().active_web_contents) {
+        let page = function::<Pointer>(base, rva)(view) as usize;
+        if page != learned.page {
+            return Err(format!(
+                "the row's active page getter gives {page:#x} where the active tab holds {:#x}",
+                learned.page
+            ));
+        }
+    }
+    if let Some(rva) = recorded(bv().tab_count) {
+        let counted = function::<Count>(base, rva)(learned.model as *mut c_void);
+        if usize::try_from(counted).ok() != Some(count) {
+            return Err(format!(
+                "the row's tab count gives {counted} where the model gives {count} pages"
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// The browser view's field that holds the browser: the learned one, or the row's until learning
+/// has settled. `None` while neither is known, and when the two disagree.
+pub(crate) fn browser_field() -> Option<usize> {
+    match tab_fields::settled() {
+        Settled::Known(fields) => Some(fields.browser_in_view),
+        Settled::Refused => None,
+        Settled::Waiting | Settled::RowAlone => recorded(bv().browser_in_view),
+    }
+}
+
+/// The active page of the browser view at `view`: the learned path through its browser, its model
+/// and its active tab, or the row's `GetActiveWebContents` until learning has settled.
+unsafe fn active_page(base: usize, view: *mut c_void) -> Option<*mut c_void> {
+    let read = |address: usize| {
+        crate::chromium::memory::read_word(address).filter(|word| *word != 0)
+    };
+    let page = match tab_fields::settled() {
+        Settled::Known(fields) => {
+            let browser = read(view as usize + fields.browser_in_view)?;
+            let model = read(browser + fields.model_in_browser)?;
+            let tab = read(model + fields.active_in_model)?;
+            read(tab + fields.page_in_tab)? as *mut c_void
+        }
+        Settled::Refused => return None,
+        Settled::Waiting | Settled::RowAlone => {
+            function::<Pointer>(base, recorded(bv().active_web_contents)?)(view)
+        }
+    };
+    (!page.is_null()).then_some(page)
+}
+
+unsafe fn web_contents(base: usize, window: HWND) -> Option<*mut c_void> {
+    let view = view_of(base, window)?;
+    learn_from(base, view);
+    active_page(base, view)
+}
+
+/// The active page of `window`, for a feature that acts on it.
+pub(crate) unsafe fn active_contents(window: HWND) -> Option<*mut c_void> {
+    web_contents(base()?, window)
+}
+
 /// The browser view of a window, which also answers for the layout's own questions.
 pub(crate) unsafe fn browser_view(window: HWND) -> Option<*mut c_void> {
     let base = crate::chromium::image::recorded()?.base;
-    let tabs = &crate::builds::get().tabs;
     if !checked() {
         return None;
     }
-    let content = function::<Pointer>(base, tabs.content_window_for_hwnd)(window as *const c_void);
-    if content.is_null() {
-        return None;
-    }
-    let view = function::<Pointer>(base, tabs.browser_view_for_window)(content);
-    (!view.is_null()).then_some(view)
+    view_of(base, window)
 }
+
+/// The browser the browser view of `window` holds, as the pointer the view keeps.
 pub(crate) unsafe fn browser(base: usize, window: HWND) -> Option<*mut c_void> {
-    let content = function::<Pointer>(base, bv().content_window_for_hwnd)(window);
-    if content.is_null() {
-        return None;
-    }
-    let view = function::<Pointer>(base, bv().browser_view_for_window)(content);
-    if view.is_null() {
-        return None;
-    }
-    let holder = *(view.add(bv().browser_in_view) as *const *mut u8);
-    if holder.is_null() {
-        return None;
-    }
+    let view = view_of(base, window)?;
+    learn_from(base, view);
+    let holder = crate::chromium::memory::read_word(view as usize + browser_field()?)
+        .filter(|holder| *holder != 0)? as *mut u8;
     if crate::trace::tracing() && crate::feature::debug_switch("scan") {
-        scan_holder(holder.cast());
+        scan_holder(holder);
     }
     Some(holder.cast())
 }
@@ -174,9 +298,20 @@ unsafe fn scan_holder(holder: *mut u8) {
     }
 }
 
+/// The tab strip model of `window`: the learned field of its browser, or the row's
+/// `Browser::GetTabStripModel` until learning has settled.
 pub(crate) unsafe fn tab_model(base: usize, window: HWND) -> Option<*mut c_void> {
     let browser = browser(base, window)?;
-    let model = function::<Pointer>(base, bv().get_tab_model)(browser);
+    let model = match tab_fields::settled() {
+        Settled::Known(fields) => {
+            crate::chromium::memory::read_word(browser as usize + fields.model_in_browser)?
+                as *mut c_void
+        }
+        Settled::Refused => return None,
+        Settled::Waiting | Settled::RowAlone => {
+            function::<Pointer>(base, recorded(bv().get_tab_model)?)(browser)
+        }
+    };
     (!model.is_null()).then_some(model)
 }
 
@@ -202,7 +337,7 @@ fn chromium_string(value: *const u8) -> Option<String> {
 pub unsafe fn tabs(window: HWND) -> Option<Vec<crate::tab_rows::Tab>> {
     let base = base()?;
     let model = tab_model(base, window)?;
-    let count = function::<Count>(base, bv().tab_count)(model);
+    let count = count(base, model)?;
     if !(0..=128).contains(&count) {
         return None;
     }
@@ -389,7 +524,7 @@ pub unsafe fn activate_tab(window: HWND, index: usize) -> bool {
     let Some(model) = tab_model(base, window) else {
         return false;
     };
-    if index >= function::<Count>(base, bv().tab_count)(model).max(0) as usize {
+    if index >= count(base, model).unwrap_or(0).max(0) as usize {
         return false;
     }
     let selection = [0u8; 16];
@@ -402,7 +537,7 @@ pub unsafe fn close_tab(window: HWND, index: usize) -> bool {
     let Some(model) = tab_model(base, window) else {
         return false;
     };
-    if index >= function::<Count>(base, bv().tab_count)(model).max(0) as usize {
+    if index >= count(base, model).unwrap_or(0).max(0) as usize {
         return false;
     }
     function::<Close>(base, bv().close_tab)(model, index as i32, 0);
@@ -703,7 +838,7 @@ pub unsafe fn probe_group(window: HWND) {
     let Some(model) = tab_model(base, window) else {
         return;
     };
-    if function::<Count>(base, bv().tab_count)(model) != 1 {
+    if count(base, model) != Some(1) {
         crate::trace::trace("group probe: requires exactly one tab");
         return;
     }
@@ -716,7 +851,7 @@ pub unsafe fn probe_group(window: HWND) {
         return;
     }
     crate::trace::trace("group probe: before add");
-    let count = function::<Count>(base, bv().tab_count)(model);
+    let count = count(base, model).unwrap_or(0);
     crate::trace::trace(&format!("group probe: tab count {count}"));
     if count != 3 {
         return;

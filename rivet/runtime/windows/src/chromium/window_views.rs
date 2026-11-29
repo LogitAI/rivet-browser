@@ -238,6 +238,11 @@ fn live() -> Option<&'static Live> {
     .as_ref()
 }
 
+/// The code, read-only data and writable data of the browser's module, once its sections are known.
+pub(crate) fn module_ranges() -> Option<crate::chromium::reflect::Ranges> {
+    live().map(|live| live.ranges)
+}
+
 /// Where a view of this build keeps its parent.
 fn parent_field() -> Option<usize> {
     crate::builds::current()

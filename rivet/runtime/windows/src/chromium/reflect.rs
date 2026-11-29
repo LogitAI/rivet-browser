@@ -134,7 +134,7 @@ fn bytes(address: usize, length: usize) -> Option<Vec<u8>> {
 
 /// Whether `address` holds an object of the module: its first word is a vtable in read-only data
 /// whose first two slots lie in the code.
-fn is_object(ranges: &Ranges, address: usize) -> bool {
+pub(crate) fn is_object(ranges: &Ranges, address: usize) -> bool {
     let Some(table) = word(address) else {
         return false;
     };

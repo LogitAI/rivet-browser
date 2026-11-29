@@ -93,7 +93,7 @@ pub static WHALE: Build = Build {
         supported: true, // opening an address in a tab checked on Whale 5.39.412.57
         content_window_for_hwnd: 0x08F36620,
         browser_view_for_window: 0x0E6CB8A0,
-        active_web_contents: 0x0E6CC090,
+        active_web_contents: Some(0x0E6CC090),
         gurl_from_text: 0x03677F60,
         gurl_wide: false,
         gurl_empty: 0x037537F0,
@@ -146,11 +146,11 @@ pub static WHALE: Build = Build {
         supported: true, // list, switch and close checked on Whale 5.39.412.57; groups are not
         content_window_for_hwnd: 0x08F36620,
         browser_view_for_window: 0x0E6CB8A0,
-        active_web_contents: 0x0E6CC090,
-        browser_in_view: 0x5C0, // the field `GetActiveWebContents` reads first
+        active_web_contents: Some(0x0E6CC090),
+        browser_in_view: Some(0x5C0), // the field `GetActiveWebContents` reads first
         groups: false,
-        get_tab_model: 0x03E24F10, // `mov rax, [rcx + 0x228]; ret`, the holder's tab strip model
-        tab_count: 0x08181300,
+        get_tab_model: Some(0x03E24F10), // `mov rax, [rcx + 0x228]; ret`, the holder's tab strip model
+        tab_count: Some(0x08181300),
         tab_at: 0x0818A300,
         activate_tab: 0x08187360,
         close_tab: 0x0818BE60,
@@ -304,7 +304,7 @@ pub static WHALE: Build = Build {
     side_panel: SidePanel {
         supported: true,
         side_panel_vtable: 0x0FAA_BE20,
-        browser_offset: 0x5C0,
+        browser_offset: Some(0x5C0),
         features_offset: 0x98,
         features_coordinator: 0x130,
         browser_view_view_vtable: 0x0FAB_7000,

@@ -82,7 +82,15 @@ unsafe fn function<T: Copy>(base: usize, rva: usize) -> T {
     std::mem::transmute_copy(&(base + rva))
 }
 
+/// The active page of `window`: through the row's `GetActiveWebContents` where the row has it,
+/// else the page tab control learned from the window's live objects.
 unsafe fn web_contents(base: usize, window: HWND) -> Option<*mut c_void> {
+    let Some(getter) = bv()
+        .active_web_contents
+        .filter(|rva| *rva != 0 && *rva != crate::builds::ABSENT)
+    else {
+        return crate::features::tabs::active_contents(window);
+    };
     let content = function::<Pointer>(base, bv().content_window_for_hwnd)(window);
     if content.is_null() {
         return None;
@@ -91,7 +99,7 @@ unsafe fn web_contents(base: usize, window: HWND) -> Option<*mut c_void> {
     if view.is_null() {
         return None;
     }
-    let contents = function::<Pointer>(base, bv().active_web_contents)(view);
+    let contents = function::<Pointer>(base, getter)(view);
     (!contents.is_null()).then_some(contents)
 }
 
