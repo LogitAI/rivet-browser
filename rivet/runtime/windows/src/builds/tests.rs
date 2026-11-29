@@ -211,7 +211,7 @@ fn fr2_whale_records_chromium_s_frame_paint() {
     let layout = &WHALE.layout;
     assert_eq!(
         (layout.frame_vtable, layout.on_paint),
-        (0x0FB1_7440, 0x0253_D0E0)
+        (Some(0x0FB1_7440), 0x0253_D0E0)
     );
     assert_eq!(layout.on_paint_slot, 89);
     assert!(layout.on_paint_prologue.len() >= 12);
@@ -223,8 +223,11 @@ fn fr2_whale_records_chromium_s_frame_paint() {
         Some(layout.on_paint_prologue)
     );
     // The vtable slot holds the paint function.
-    let entry = file_bytes(&file, layout.frame_vtable + layout.on_paint_slot * 8, 8)
-        .expect("the vtable is in the file");
+    let table = layout
+        .frame_vtable
+        .expect("Whale's row records the frame table");
+    let entry =
+        file_bytes(&file, table + layout.on_paint_slot * 8, 8).expect("the vtable is in the file");
     let pointer = u64::from_le_bytes(entry.try_into().unwrap()) as usize;
     assert_eq!(pointer - 0x1_8000_0000, layout.on_paint);
 }
@@ -253,10 +256,16 @@ fn check_brave_frame_hooks(brave: &Build) {
     if brave.version == BRAVE.version {
         assert_eq!(
             (brave.layout.frame_vtable, brave.layout.on_paint),
-            (ABSENT, ABSENT)
+            (None, ABSENT)
         );
     } else {
-        assert!(brave.layout.frame_vtable != ABSENT && brave.layout.on_paint != ABSENT);
+        assert!(
+            brave
+                .layout
+                .frame_vtable
+                .is_some_and(|table| table != ABSENT)
+                && brave.layout.on_paint != ABSENT
+        );
     }
     let Some(file) = brave_dll(brave) else {
         return;
@@ -1103,7 +1112,7 @@ fn nfr3_recorded_addresses_lie_inside_a_plausible_image() {
     for build in all() {
         for rva in [
             build.toolbar.get_color,
-            build.layout.frame_vtable,
+            build.layout.frame_vtable.unwrap_or(ABSENT),
             build.tabs.tab_count.unwrap_or(ABSENT),
             build.split.add_to_new_split,
             build.side_panel.show,

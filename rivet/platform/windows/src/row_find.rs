@@ -1876,6 +1876,39 @@ mod tests {
     }
 
     #[test]
+    fn nfr6_the_frame_table_and_hwnd_for_view_do_not_stop_a_row() {
+        // The runtime reads the frame view's class table from the live frame view and tells a
+        // view's window by its widget, so a build where they are not found keeps its row.
+        let found = Found {
+            values: BTreeMap::from([("frame.client_view_bounds".to_owned(), 0x101050)]),
+            not_found: BTreeMap::from([(
+                "layout.frame_vtable".to_owned(),
+                "3 class tables: 0x1000, 0x2000, 0x3000".to_owned(),
+            )]),
+        };
+        let verified = json!({
+            "frame": {
+                "frame_view_vtable": 0x3000u64,
+                "client_view_bounds": 0x101050u64,
+                "hwnd_for_view": 0x2b70u64,
+                "hwnd_for_view_prologue": "4883ec28",
+            },
+            "build": {"layout": {"frame_vtable": "0x3000"}},
+        });
+        let window = &score(&found, &verified).groups[WINDOW];
+        assert_eq!(window.hit, 1);
+        assert!(window.not_found.is_empty(), "{:?}", window.not_found);
+        assert_eq!(
+            window.left_out,
+            [
+                "frame.frame_view_vtable: the runtime finds it in the browser's memory",
+                "frame.hwnd_for_view: the runtime finds it in the browser's memory",
+                "layout.frame_vtable: the runtime finds it in the browser's memory"
+            ]
+        );
+    }
+
+    #[test]
     fn nfr6_the_finder_is_scored_value_by_value_against_a_verified_row() {
         let found = Found {
             values: BTreeMap::from([

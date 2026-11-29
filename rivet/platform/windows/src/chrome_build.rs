@@ -18,16 +18,21 @@ pub struct ChromeBuild {
     pub version: String,
     /// The module that holds the browser UI, for example `chrome.dll`.
     pub module: String,
-    /// The primary vtable of `BrowserFrameViewWin`.
-    pub frame_view_vtable: u32,
+    /// The primary vtable of `BrowserFrameViewWin`. The runtime reads the class table of the
+    /// window's live frame view, so an entry may leave it out.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub frame_view_vtable: Option<u32>,
     /// The vtable slot of `BrowserFrameViewWin::GetBoundsForClientView`.
     pub client_view_slot: u32,
     /// `BrowserFrameViewWin::GetBoundsForClientView`.
     pub client_view_bounds: u32,
-    /// `views::HWNDForView`.
-    pub hwnd_for_view: u32,
+    /// `views::HWNDForView`. The runtime tells a view's window by the view's widget, so an entry
+    /// may leave it out.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hwnd_for_view: Option<u32>,
     /// The first bytes of `views::HWNDForView`, as lowercase hex.
-    pub hwnd_for_view_prologue: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hwnd_for_view_prologue: Option<String>,
 }
 
 /// Parses the table. The checked-in table is validated by a test, so the runtime treats a parse
@@ -370,9 +375,35 @@ mod tests {
         assert!(table
             .iter()
             .any(|build| build.module == "msedge.dll" && build.version == "156.0.4314.50"));
-        assert!(table
-            .iter()
-            .all(|build| hex(&build.hwnd_for_view_prologue).is_some()));
+        assert!(table.iter().all(|build| build
+            .hwnd_for_view_prologue
+            .as_deref()
+            .is_none_or(|prologue| hex(prologue).is_some())));
+    }
+
+    #[test]
+    fn nfr6_a_frame_entry_without_the_found_class_table_or_helper_still_reads() {
+        // The runtime reads the frame view's class table from the live frame view and tells a
+        // view's window by its widget, so an entry may leave both out.
+        let mut entry = serde_json::to_value(builds(TABLE).remove(0)).unwrap();
+        let object = entry.as_object_mut().unwrap();
+        for key in [
+            "frame_view_vtable",
+            "hwnd_for_view",
+            "hwnd_for_view_prologue",
+        ] {
+            object.remove(key);
+        }
+        let read: ChromeBuild = serde_json::from_value(entry).expect("an entry without them reads");
+        assert_eq!((read.frame_view_vtable, read.hwnd_for_view), (None, None));
+        assert!(read.hwnd_for_view_prologue.is_none());
+        // Written again, it still leaves them out.
+        let written = serde_json::to_value(&read).unwrap();
+        assert!(written.get("hwnd_for_view").is_none());
+        // The client view function is still required.
+        let mut entry = serde_json::to_value(builds(TABLE).remove(0)).unwrap();
+        entry.as_object_mut().unwrap().remove("client_view_bounds");
+        assert!(serde_json::from_value::<ChromeBuild>(entry).is_err());
     }
 
     #[test]

@@ -70,10 +70,9 @@ unsafe fn widget_by_row(window: HWND) -> usize {
 /// The widget that holds the window's browser view. Zero until the browser view and the fields of
 /// a view are known.
 unsafe fn widget_by_views(window: HWND) -> usize {
-    let view = crate::features::tabs::browser_view(window)
-        .map(|view| view as usize)
-        .or_else(|| crate::chromium::window_views::browser_view_of(window))
-        .unwrap_or(0);
+    // The `views::View` part of the browser view: the pointer the browser's own lookup gives is
+    // its `BrowserWindow` part, whose words are not a view's.
+    let view = crate::chromium::window_views::browser_view_of(window).unwrap_or(0);
     if view == 0 {
         return 0;
     }
@@ -156,6 +155,75 @@ pub(crate) fn rivet_widgets() -> Vec<usize> {
     all().iter().map(|(widget, _)| *widget).collect()
 }
 
+thread_local! {
+    /// The widget of each Rivet window as its views name it, as (window, widget), found once per
+    /// window. Unlike `WIDGETS` it needs none of the row's toolbar functions.
+    static VIEW_WIDGETS: std::cell::RefCell<Vec<(usize, usize)>> =
+        const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// The Rivet window whose widget holds `view`, which must point at a `views::View`: what
+/// `views::HWNDForView` gives for a view of a Rivet window, found without calling the browser. A
+/// window's widget owns its window for the widget's whole life, so the widget of each Rivet window
+/// is found once, through the window's browser view, and a view belongs to the window whose widget
+/// is the one the root of the view's tree names. Null for a view of any other window, and for a
+/// window whose views are not known yet. Runs on the browser's UI thread, which owns the windows.
+pub(crate) unsafe fn rivet_window_holding(view: *const c_void) -> HWND {
+    if view.is_null() {
+        return std::ptr::null_mut();
+    }
+    let windows: Vec<usize> = crate::frame::rivet_windows_now()
+        .into_iter()
+        .map(|window| window as usize)
+        .collect();
+    if windows.is_empty() {
+        return std::ptr::null_mut();
+    }
+    let widget = widget_holding(view as *mut c_void);
+    if widget == 0 {
+        return std::ptr::null_mut();
+    }
+    let window = VIEW_WIDGETS.with(|known| {
+        let Ok(mut known) = known.try_borrow_mut() else {
+            return 0;
+        };
+        window_of_widget(&mut known, &windows, widget, &mut |window: usize| unsafe {
+            widget_by_views(window as HWND)
+        })
+    });
+    window as HWND
+}
+
+/// The one window among `windows` whose widget is `widget`. `known` keeps each window's widget
+/// once found and drops windows that are gone; `find` finds the widget of a window not known yet,
+/// or zero while it cannot. Zero when no window, or more than one, has that widget.
+pub(crate) fn window_of_widget(
+    known: &mut Vec<(usize, usize)>,
+    windows: &[usize],
+    widget: usize,
+    find: &mut dyn FnMut(usize) -> usize,
+) -> usize {
+    known.retain(|(window, _)| windows.contains(window));
+    for window in windows {
+        // Each call looks only as far as it needs.
+        if known.iter().any(|(_, held)| *held == widget) {
+            break;
+        }
+        if known.iter().any(|(each, _)| each == window) {
+            continue;
+        }
+        let found = find(*window);
+        if found != 0 {
+            known.push((*window, found));
+        }
+    }
+    let mut holding = known.iter().filter(|(_, held)| *held == widget);
+    match (holding.next(), holding.next()) {
+        (Some((window, _)), None) => *window,
+        _ => 0,
+    }
+}
+
 /// The widget that holds `view`, which must point at a `views::View`: the widget the root of its
 /// view tree names, as `View::GetWidget` returns it. Where the row has `GetWidget`'s vtable slot,
 /// the slot confirms the path once.
@@ -185,6 +253,68 @@ mod tests {
         assert_eq!(agreed_widget(0x5000, 0), Some(0x5000));
         assert_eq!(agreed_widget(0, 0), Some(0));
         assert_eq!(agreed_widget(0x5000, 0x6000), None);
+    }
+
+    #[test]
+    fn fr12_a_views_window_is_the_rivet_window_whose_widget_holds_it() {
+        let mut known = Vec::new();
+        let widgets = |window: usize| match window {
+            0x10 => 0x5000,
+            0x20 => 0x6000,
+            _ => 0,
+        };
+        let mut asked = Vec::new();
+        let mut find = |window: usize| {
+            asked.push(window);
+            widgets(window)
+        };
+        // Each window's widget is found once and kept.
+        assert_eq!(
+            window_of_widget(&mut known, &[0x10, 0x20], 0x6000, &mut find),
+            0x20
+        );
+        assert_eq!(
+            window_of_widget(&mut known, &[0x10, 0x20], 0x5000, &mut find),
+            0x10
+        );
+        assert_eq!(
+            window_of_widget(&mut known, &[0x10, 0x20], 0x6000, &mut find),
+            0x20
+        );
+        drop(find);
+        assert_eq!(asked, [0x10, 0x20]);
+        // A widget of no Rivet window, such as a bubble's, names none.
+        assert_eq!(
+            window_of_widget(&mut known, &[0x10, 0x20], 0x7000, &mut |_: usize| 0),
+            0
+        );
+        // A window that went away is forgotten, and its widget names nothing.
+        assert_eq!(
+            window_of_widget(&mut known, &[0x20], 0x5000, &mut |_: usize| 0),
+            0
+        );
+        assert_eq!(known, [(0x20, 0x6000)]);
+    }
+
+    #[test]
+    fn nfr6_a_view_waits_for_its_windows_widget_and_two_windows_never_share_one() {
+        // Until a window's views are known, its views name no window, and it is asked again.
+        let mut known = Vec::new();
+        assert_eq!(
+            window_of_widget(&mut known, &[0x10], 0x5000, &mut |_: usize| 0),
+            0
+        );
+        assert!(known.is_empty());
+        assert_eq!(
+            window_of_widget(&mut known, &[0x10], 0x5000, &mut |_: usize| 0x5000),
+            0x10
+        );
+        // Two windows that give the same widget leave it unknown.
+        let mut known = vec![(0x10, 0x5000), (0x20, 0x5000)];
+        assert_eq!(
+            window_of_widget(&mut known, &[0x10, 0x20], 0x5000, &mut |_: usize| 0),
+            0
+        );
     }
 
     #[test]

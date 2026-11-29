@@ -276,7 +276,7 @@ pub static EDGE: Build = Build {
         caption_paint_slot: 127,
         caption_paint: 0x02D1ECF0, // ?PaintButtonContents@WindowsCaptionButton@@UEAAXPEAVCanvas@gfx@@@Z
         view_bounds_offset: Some(0x1C8), // views::View::bounds_, unchanged
-        frame_vtable: 0x11857718,  // the frame view vtable
+        frame_vtable: Some(0x11857718), // the frame view vtable
         on_paint_prologue: &[0x56, 0x57, 0x48, 0x83, 0xEC, 0x38, 0x48, 0x89],
         draw_color_prologue: &[0x56, 0x57, 0x48, 0x83, 0xEC, 0x38],
         get_color_provider_prologue: &[0x48, 0x83, 0xEC, 0x28, 0x48, 0x8B],
