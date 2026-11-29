@@ -1104,6 +1104,9 @@ pub const WINDOW: &str = "window";
 pub struct GroupReport {
     pub found: Vec<String>,
     pub not_found: Vec<String>,
+    /// Values the finder did not find that the runtime reads in the browser's memory itself, so
+    /// a row needs none of them.
+    pub left_out: Vec<String>,
 }
 
 /// The finder's report on one build, by group.
@@ -1121,11 +1124,12 @@ pub fn report(found: &Found) -> BTreeMap<String, GroupReport> {
         .iter()
         .filter(|(path, _)| !path.starts_with('_'))
     {
-        groups
-            .entry(group_of(path).to_owned())
-            .or_default()
-            .not_found
-            .push(format!("{path}: {reason}"));
+        let group = groups.entry(group_of(path).to_owned()).or_default();
+        if crate::row_features::is_reflected(path) {
+            group.left_out.push(format!("{path}: {reason}"));
+        } else {
+            group.not_found.push(format!("{path}: {reason}"));
+        }
     }
     groups
 }
@@ -1830,6 +1834,20 @@ mod tests {
         ];
         let found = find(&pe, &descriptions);
         assert_eq!(found.values["tabs.browser_in_view"], 0x558);
+    }
+
+    #[test]
+    fn nfr6_a_report_keeps_values_the_runtime_reads_itself_apart() {
+        let found = Found {
+            values: BTreeMap::new(),
+            not_found: BTreeMap::from([
+                ("tabs.get_tab_model".to_owned(), "no description".to_owned()),
+                ("navigation.open_url_params".to_owned(), "no description".to_owned()),
+            ]),
+        };
+        let window = &report(&found)["window"];
+        assert_eq!(window.left_out, ["tabs.get_tab_model: no description"]);
+        assert_eq!(window.not_found, ["navigation.open_url_params: no description"]);
     }
 
     #[test]
