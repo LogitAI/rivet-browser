@@ -38,7 +38,7 @@ const HAND_ROWS: [(&str, Version); 7] = [
 ];
 
 /// The rows the table job recorded in the repository, built into Rivet with the runtime.
-const CHECKED_IN_TABLE: &str = include_str!("../../../runtime/windows/rows/table.json");
+pub(crate) const CHECKED_IN_TABLE: &str = include_str!("../../../runtime/windows/rows/table.json");
 
 /// The launchers Rivet integrates with.
 const LAUNCHERS: [&str; 5] = [

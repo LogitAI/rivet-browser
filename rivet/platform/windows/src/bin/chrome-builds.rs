@@ -3,7 +3,9 @@
 //! at hand by the checked-in descriptions, written from public Chromium source.
 //!
 //! `chrome-builds find <module> <version> <report.json>` applies every description to one build and
-//! writes the values found and not found, by feature.
+//! writes the values found and not found, by feature. A value the checked-in verified rows record
+//! that has no description is listed as not found too, so the report names every value a new row
+//! still needs.
 //! `chrome-builds score <module> <verified-row.json> <score.json>` does the same for a build that
 //! has a verified row and compares the two value by value: per feature, hits, wrong values and
 //! values not found. It exits 5 when a value it found is wrong.
@@ -93,7 +95,7 @@ fn write_json(path: &Path, value: &serde_json::Value) -> Result<(), String> {
 /// Finds the values of one build and reports them by feature. Not finding a value is a result,
 /// not a failure.
 fn find(module: &Path, version: &str, report: &Path) -> Result<(), String> {
-    let found = find_in(module)?;
+    let found = row_find::with_undescribed(find_in(module)?, &row_find::checked_in_rows());
     let groups = row_find::report(&found);
     let values: serde_json::Map<String, serde_json::Value> = found
         .row_values()
