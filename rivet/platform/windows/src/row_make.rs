@@ -364,7 +364,7 @@ pub const FIELDS: &[Field] = &[
     f("layout.caption_vtable", A),
     f("layout.caption_paint_slot", V),
     f("layout.caption_paint", A),
-    f("layout.view_bounds_offset", R),
+    f("layout.view_bounds_offset", V),
     f("layout.frame_vtable", R),
     f("layout.on_paint_prologue", check("layout.on_paint")),
     f("layout.draw_color_prologue", check("layout.draw_color")),
@@ -1101,13 +1101,14 @@ mod tests {
             ("tabs", "browser_in_view"),
             ("navigation", "open_url_params"),
             ("navigation", "active_web_contents"),
-            ("layout", "view_bounds_offset"),
             ("toolbar", "widget_for_window"),
             ("app_window", "focus_behavior"),
         ] {
             assert!(build[section].get(key).is_none(), "{section}.{key}");
         }
         assert_eq!(build["app_window"]["focus_behavior_prologue"], "");
+        // Where a view keeps its bounds is read from the build, and the row keeps it.
+        assert_eq!(build["layout"]["view_bounds_offset"], "0x58");
         // A value only another value's absence would read holds zero.
         assert_eq!(build["tabs"]["tab_collection"], "0x0");
         // Tab control checks the functions it calls, and none of the tab groups.
@@ -1139,6 +1140,11 @@ mod tests {
         let error = assemble(&edge(), &found, &Fake { no_hook: vec![] }).unwrap_err();
         assert!(error.contains("tabs.close_tab: not found"), "{error}");
         assert!(error.contains("app_window.add_child: not found"), "{error}");
+        // Without where a view keeps its bounds, a page would be placed by a guessed offset.
+        let mut found = window_values();
+        found.values.remove("layout.view_bounds_offset");
+        let error = assemble(&edge(), &found, &Fake { no_hook: vec![] }).unwrap_err();
+        assert!(error.contains("layout.view_bounds_offset: not found"), "{error}");
         let mut found = window_values();
         found.values.remove("frame.client_view_bounds");
         let error = assemble(&edge(), &found, &Fake { no_hook: vec![] }).unwrap_err();

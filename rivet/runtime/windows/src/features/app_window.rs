@@ -22,6 +22,10 @@ pub(crate) fn recorded(name: &str) -> Option<usize> {
             let (parent, children) = view_fields(crate::builds::current()?)?;
             Some(if name == "vparent" { parent } else { children })
         }
+        "vbounds" => {
+            checked_row()?;
+            crate::builds::current()?.layout.view_bounds_offset
+        }
         _ => checked_row().and_then(|checked| value_of(checked.row, &checked.off, name)),
     })
 }
@@ -123,11 +127,11 @@ pub(crate) fn value_of(row: &AppWindow, off: &[Part], name: &str) -> Option<usiz
     row_value(row, name)
 }
 
-/// Where a view of `build` keeps its parent and its children. The view walk of `reflect` finds them
-/// at run time from the window's own views: each child of the browser view names it as its parent
-/// right before its list of children. They also follow from where the view keeps its bounds by the
-/// member order of `views::View`, which confirms the walk. So they are not values of the build's
-/// row.
+/// Where a view of `build` keeps its parent and its children. They follow from where the view
+/// keeps its bounds, which the row reads from the build's own `View::SetBoundsRect`, by the member
+/// order of `views::View`. So they are not values of the build's row. Only for a row without the
+/// bounds offset does the view walk of `reflect` give them, from the window's own views: each child
+/// of the browser view names it as its parent right before its list of children.
 pub(crate) fn view_fields(build: &crate::builds::Build) -> Option<(usize, usize)> {
     use crate::chromium::view::View;
     let by_bounds = build
@@ -135,21 +139,15 @@ pub(crate) fn view_fields(build: &crate::builds::Build) -> Option<(usize, usize)
         .view_bounds_offset
         .and_then(View::parent_offset)
         .map(|parent| (parent, View::children_offset(parent)));
-    agreed_view_fields(
-        crate::chromium::window_views::walked_view_fields(),
-        by_bounds,
-    )
+    chosen_view_fields(by_bounds, crate::chromium::window_views::walked_view_fields)
 }
 
-/// The view fields from the walk and from the bounds offset. Both must agree when both are known.
-pub(crate) fn agreed_view_fields(
-    walked: Option<(usize, usize)>,
+/// The view fields from the row's bounds offset, or from the walk when the row has none.
+pub(crate) fn chosen_view_fields(
     by_bounds: Option<(usize, usize)>,
+    walked: impl FnOnce() -> Option<(usize, usize)>,
 ) -> Option<(usize, usize)> {
-    match (walked, by_bounds) {
-        (Some(walked), Some(by_bounds)) => (walked == by_bounds).then_some(walked),
-        (walked, by_bounds) => walked.or(by_bounds),
-    }
+    by_bounds.or_else(walked)
 }
 
 /// A value named in the test profile's `rivet-spike.txt`.
@@ -849,27 +847,18 @@ mod tests {
     use super::*;
 
     #[test]
-    fn nfr6_the_view_walk_gives_the_view_fields_and_the_bounds_offset_confirms_them() {
-        // The walk and the bounds offset agree on Chromium 156 and later.
+    fn nfr6_the_rows_bounds_offset_gives_the_view_fields_before_the_view_walk() {
+        // A row with the bounds offset is used as it is, and the walk is not asked.
         assert_eq!(
-            agreed_view_fields(Some((0x198, 0x1A0)), Some((0x198, 0x1A0))),
+            chosen_view_fields(Some((0x198, 0x1A0)), || panic!("the walk was asked")),
             Some((0x198, 0x1A0))
         );
-        // A walk that disagrees with the bounds offset leaves the fields unknown.
+        // Only a row without it takes what the walk found, or nothing.
         assert_eq!(
-            agreed_view_fields(Some((0x190, 0x198)), Some((0x198, 0x1A0))),
-            None
-        );
-        // Either alone stands until the other is known.
-        assert_eq!(
-            agreed_view_fields(Some((0x190, 0x198)), None),
+            chosen_view_fields(None, || Some((0x190, 0x198))),
             Some((0x190, 0x198))
         );
-        assert_eq!(
-            agreed_view_fields(None, Some((0x198, 0x1A0))),
-            Some((0x198, 0x1A0))
-        );
-        assert_eq!(agreed_view_fields(None, None), None);
+        assert_eq!(chosen_view_fields(None, || None), None);
     }
 
     #[test]
