@@ -135,6 +135,8 @@ unsafe fn learn_from(base: usize, view: *mut c_void) {
     let row_decides = recorded(bv().browser_in_view).is_some()
         && recorded(bv().get_tab_model).is_some()
         && recorded(bv().active_web_contents).is_some();
+    let known = |settled| matches!(settled, tab_fields::Settled::Known(_));
+    let before = known(tab_fields::settled());
     tab_fields::try_learn(
         view as usize,
         &tab_fields::Checks {
@@ -143,6 +145,12 @@ unsafe fn learn_from(base: usize, view: *mut c_void) {
             row_decides,
         },
     );
+    // A window laid out before its active page was known could not open its page view; now it can.
+    if !before && known(tab_fields::settled()) {
+        for window in crate::frame::rivet_windows() {
+            crate::features::second_view::relayout_later(window);
+        }
+    }
 }
 
 /// Whether the row's own values, where it has them, give what learning found: the browser view's

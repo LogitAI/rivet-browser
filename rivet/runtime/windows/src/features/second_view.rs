@@ -869,6 +869,12 @@ unsafe fn place(split: &Split) -> bool {
     true
 }
 
+/// Asks the window to lay its views out again, outside the current message, as when something the
+/// layout needs became known.
+pub(crate) unsafe fn relayout_later(window: HWND) {
+    post_layout(window);
+}
+
 /// Asks the window to lay its views out again, outside the current message.
 unsafe fn post_layout(window: HWND) {
     use windows_sys::Win32::UI::WindowsAndMessaging::{PostMessageW, RegisterWindowMessageW};
@@ -1173,6 +1179,10 @@ unsafe fn new_view(window: HWND, parent: usize, source: usize) -> Option<usize> 
         active_page(window)
     };
     if source == 0 {
+        crate::trace::trace_changed(
+            "second view source",
+            "second view: the active page is not known yet",
+        );
         return None;
     }
     let context = if let Some(rva) = recorded("ctx") {
