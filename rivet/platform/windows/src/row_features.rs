@@ -289,20 +289,20 @@ pub const ROW_FEATURES: &[RowFeature] = &[
 /// the view tree, so a row needs none of them. Where a row has one, the runtime only compares it
 /// with what it found. A value no instruction of the new build gave is left out of the row rather
 /// than carried from the prior build, and does not stop the row: the frame view's field is the one
-/// that holds a view named `BrowserView`, a view's widget, also a window's, is the one the root of
-/// its view tree names, and a view's bounds lie 0x30 after the parent field the view walk finds.
-/// The browser view's browser, the browser's tab strip model and the model's active page are
-/// learned from the window's live objects: the one browser among the view's fields whose model
+/// that holds a view named `BrowserView`, and a view's widget, also a window's, is the one the root
+/// of its view tree names. The browser view's browser, the browser's tab strip model and the
+/// model's active page are learned from the window's live objects: the one browser among the
+/// view's fields whose model
 /// holds a delegate that holds the browser back and holds one tab, which holds its model and one
 /// page, confirmed by the model's own `GetWebContentsAt`. The frame view's class table is the first
 /// word of the window's live frame view, the child of the browser view's parent named as a frame
 /// view, confirmed by its client view slot holding `frame.client_view_bounds` and its paint slot
 /// holding `layout.on_paint`. A view's window is the Rivet window whose browser view is in the same
 /// widget, so `views::HWNDForView` is not needed. A runtime from before this cannot read a row
-/// without them, so it refuses the row and opens its held build instead of guessing.
+/// without them, so it refuses the row and opens its held build instead of guessing. Where a view
+/// keeps its bounds is not among them: it is read from `View::SetBoundsRect` in the build.
 pub const REFLECTED: &[&str] = &[
     "layout.frame_browser_window_offset",
-    "layout.view_bounds_offset",
     "toolbar.get_widget_slot",
     "toolbar.widget_for_window",
     "tabs.browser_in_view",
@@ -673,17 +673,20 @@ mod tests {
     #[test]
     fn nfr6_a_reflected_value_is_left_out_of_the_row() {
         let mut build = json!({
-            "layout": {"frame_browser_window_offset": "0x340", "view_bounds_offset": "0x1c8"},
+            "layout": {"frame_browser_window_offset": "0x340", "frame_vtable": "0x8d2b3c0"},
             "toolbar": {"get_widget_slot": "0xb"},
         });
         leave_out(&mut build, "layout.frame_browser_window_offset");
         leave_out(&mut build, "toolbar.get_widget_slot");
         assert_eq!(
             build,
-            json!({"layout": {"view_bounds_offset": "0x1c8"}, "toolbar": {}})
+            json!({"layout": {"frame_vtable": "0x8d2b3c0"}, "toolbar": {}})
         );
-        leave_out(&mut build, "layout.view_bounds_offset");
+        leave_out(&mut build, "layout.frame_vtable");
         assert_eq!(build, json!({"layout": {}, "toolbar": {}}));
+        // Where a view keeps its bounds is read from the build, so a made row keeps it.
+        assert!(!is_reflected("layout.view_bounds_offset"));
+        assert!(feature_of("layout.view_bounds_offset").is_none());
     }
 
     #[test]

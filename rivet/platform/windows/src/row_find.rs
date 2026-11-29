@@ -109,6 +109,9 @@ pub enum How {
     FirstLoad { function: String },
     /// The size every direct caller of a constructor another value found allocates it with.
     AllocationSize { constructor: String },
+    /// The member of `this` that a function another value found compares with the `gfx::Rect` its
+    /// argument points at. See `Finder::rect_member`.
+    RectMember { function: String },
     /// A function another value found, then the steps.
     From {
         function: String,
@@ -240,6 +243,7 @@ impl How {
             How::SlotOf { table, function } => vec![table, function],
             How::SlotIn { table, slot } => vec![table, slot],
             How::FirstLoad { function } => vec![function],
+            How::RectMember { function } => vec![function],
             How::AllocationSize { constructor } => vec![constructor],
             How::From { function, steps } => std::iter::once(function.as_str())
                 .chain(steps.iter().flat_map(Step::needs))
@@ -526,6 +530,309 @@ fn leader(mut counted: Vec<(usize, u32)>, lead: u32) -> Result<u32, Option<(usiz
     }
 }
 
+/// The register `this` comes in, `rcx`, by its number in an instruction.
+const THIS_REGISTER: u8 = 1;
+/// The register the first argument after `this` comes in, `rdx`.
+const ARGUMENT_REGISTER: u8 = 2;
+/// The size of a `gfx::Rect`: an origin of two ints, then a size of two ints.
+const RECT_BYTES: i64 = 16;
+
+/// What the rect reader needs of a VEX prefix: its register extensions and `pp`, the legacy
+/// prefix it stands for.
+#[derive(Debug, Clone, Copy)]
+struct Vex {
+    r: bool,
+    x: bool,
+    b: bool,
+    pp: u8,
+}
+
+/// The ModRM operand of an instruction. `base` is the register a memory operand is addressed
+/// from, or the register itself in mode 3, and `None` for an address relative to `rip` or one with
+/// an index register.
+#[derive(Debug, Clone, Copy)]
+struct Operand {
+    mode: u8,
+    reg: u8,
+    base: Option<u8>,
+    displacement: i64,
+}
+
+/// An instruction as the rect reader reads it: its prefixes, opcode map and opcode, and where its
+/// ModRM byte is when the opcode is one the reader follows.
+#[derive(Debug, Clone, Copy)]
+struct Coded {
+    /// The `0x66` prefix.
+    operand_16: bool,
+    /// The `0xF3` prefix.
+    repeat: bool,
+    /// The `0xF2` prefix.
+    repeat_not: bool,
+    rex: u8,
+    /// 0 for the one byte opcodes, 1 for `0F`, 2 for `0F 38` and 3 for `0F 3A`.
+    map: u8,
+    opcode: u8,
+    vex: Option<Vex>,
+    modrm: Option<usize>,
+}
+
+impl Coded {
+    fn read(bytes: &[u8]) -> Option<Coded> {
+        let mut code = Coded {
+            operand_16: false,
+            repeat: false,
+            repeat_not: false,
+            rex: 0,
+            map: 0,
+            opcode: 0,
+            vex: None,
+            modrm: None,
+        };
+        let mut at = 0;
+        loop {
+            match *bytes.get(at)? {
+                0x66 => code.operand_16 = true,
+                0xF3 => code.repeat = true,
+                0xF2 => code.repeat_not = true,
+                0xF0 | 0x26 | 0x2E | 0x36 | 0x3E | 0x64 | 0x65 | 0x67 => {}
+                _ => break,
+            }
+            at += 1;
+        }
+        if bytes.get(at)? & 0xF0 == 0x40 {
+            code.rex = bytes[at];
+            at += 1;
+        }
+        code.opcode = *bytes.get(at)?;
+        match code.opcode {
+            0x0F => {
+                code.map = 1;
+                code.opcode = *bytes.get(at + 1)?;
+                if matches!(
+                    code.opcode,
+                    0x10 | 0x12 | 0x16 | 0x28 | 0x40
+                        ..=0x4F | 0x50 | 0x6F | 0x7E | 0xAF | 0xB6 | 0xB7 | 0xBE | 0xBF | 0xD7
+                ) {
+                    code.modrm = Some(at + 2);
+                }
+            }
+            0xC5 => {
+                let payload = *bytes.get(at + 1)?;
+                code.map = 1;
+                code.opcode = *bytes.get(at + 2)?;
+                code.vex = Some(Vex {
+                    r: payload & 0x80 == 0,
+                    x: false,
+                    b: false,
+                    pp: payload & 3,
+                });
+                code.modrm = Some(at + 3);
+            }
+            0xC4 => {
+                let (first, second) = (*bytes.get(at + 1)?, *bytes.get(at + 2)?);
+                code.map = first & 0x1F;
+                code.opcode = *bytes.get(at + 3)?;
+                code.vex = Some(Vex {
+                    r: first & 0x80 == 0,
+                    x: first & 0x40 == 0,
+                    b: first & 0x20 == 0,
+                    pp: second & 3,
+                });
+                code.modrm = Some(at + 4);
+            }
+            0x00..=0x03
+            | 0x08..=0x0B
+            | 0x10..=0x13
+            | 0x18..=0x1B
+            | 0x20..=0x23
+            | 0x28..=0x2B
+            | 0x30..=0x33
+            | 0x38..=0x3B
+            | 0x63
+            | 0x80..=0x8B
+            | 0x8D
+            | 0xC0
+            | 0xC1
+            | 0xC6
+            | 0xC7
+            | 0xD0..=0xD3
+            | 0xF6
+            | 0xF7
+            | 0xFE
+            | 0xFF => code.modrm = Some(at + 1),
+            _ => {}
+        }
+        Some(code)
+    }
+
+    fn operand(&self, bytes: &[u8]) -> Option<Operand> {
+        let at = self.modrm?;
+        let modrm = *bytes.get(at)?;
+        let (mode, reg, rm) = (modrm >> 6, (modrm >> 3) & 7, modrm & 7);
+        let (r, x, b) = match self.vex {
+            Some(vex) => (vex.r, vex.x, vex.b),
+            None => (self.rex & 4 != 0, self.rex & 2 != 0, self.rex & 1 != 0),
+        };
+        let reg = reg | (u8::from(r) << 3);
+        let high = u8::from(b) << 3;
+        if mode == 3 {
+            return Some(Operand {
+                mode,
+                reg,
+                base: Some(rm | high),
+                displacement: 0,
+            });
+        }
+        let mut next = at + 1;
+        let base = if rm == 4 {
+            let sib = *bytes.get(next)?;
+            next += 1;
+            let indexed = (sib >> 3) & 7 != 4 || x;
+            (!indexed && !(mode == 0 && sib & 7 == 5)).then_some((sib & 7) | high)
+        } else {
+            (!(mode == 0 && rm == 5)).then_some(rm | high)
+        };
+        let displacement = match mode {
+            1 => i64::from(*bytes.get(next)? as i8),
+            2 => i64::from(i32::from_le_bytes(
+                bytes.get(next..next + 4)?.try_into().ok()?,
+            )),
+            _ => 0,
+        };
+        Some(Operand {
+            mode,
+            reg,
+            base,
+            displacement,
+        })
+    }
+
+    /// How many bytes the instruction loads from its memory operand, for the loads a comparison of
+    /// two rects is made of, or `None` for any other instruction.
+    fn load_width(&self) -> Option<i64> {
+        let scalar = if self.rex & 8 != 0 {
+            8
+        } else if self.operand_16 {
+            2
+        } else {
+            4
+        };
+        match (self.vex, self.map, self.opcode) {
+            (Some(vex), 1, 0x10) => Some(match vex.pp {
+                2 => 4,
+                3 => 8,
+                _ => 16,
+            }),
+            (Some(_), 1, 0x28) => Some(16),
+            (Some(vex), 1, 0x6F) if matches!(vex.pp, 1 | 2) => Some(16),
+            (Some(vex), 1, 0x7E) if vex.pp == 2 => Some(8),
+            (Some(_), ..) => None,
+            (None, 0, 0x03 | 0x2B | 0x33 | 0x39 | 0x3B | 0x8B) => Some(scalar),
+            (None, 1, 0x10) if self.repeat => Some(4),
+            (None, 1, 0x10) if self.repeat_not => Some(8),
+            (None, 1, 0x10 | 0x28) => Some(16),
+            (None, 1, 0x6F) if self.operand_16 || self.repeat => Some(16),
+            (None, 1, 0x6F | 0x12 | 0x16) => Some(8),
+            (None, 1, 0x7E) if self.repeat => Some(8),
+            _ => None,
+        }
+    }
+
+    /// The general registers the instruction writes, as far as the rect reader must know: a
+    /// register that held `this` or the argument holds it no longer once written.
+    fn written(&self, operand: Option<Operand>) -> [Option<u8>; 2] {
+        let reg = operand.map(|operand| operand.reg);
+        let register = operand
+            .filter(|operand| operand.mode == 3)
+            .and_then(|operand| operand.base);
+        let extension = reg.map(|reg| reg & 7);
+        let one = |written: Option<u8>| [written, None];
+        if let Some(vex) = self.vex {
+            return match (self.map, self.opcode) {
+                (1, 0x50 | 0xD7) => one(reg),
+                (1, 0x7E) if vex.pp == 1 => one(register),
+                _ => [None, None],
+            };
+        }
+        let low = (self.opcode & 7) | ((self.rex & 1) << 3);
+        match (self.map, self.opcode) {
+            (0, 0x58..=0x5F | 0xB8..=0xBF) => one(Some(low)),
+            (0, 0x86 | 0x87) => [reg, register],
+            (
+                0,
+                0x02 | 0x03 | 0x0A | 0x0B | 0x12 | 0x13 | 0x1A | 0x1B | 0x22 | 0x23 | 0x2A | 0x2B
+                | 0x32 | 0x33 | 0x63 | 0x8A | 0x8B | 0x8D,
+            ) => one(reg),
+            (
+                0,
+                0x00
+                | 0x01
+                | 0x08
+                | 0x09
+                | 0x10
+                | 0x11
+                | 0x18
+                | 0x19
+                | 0x20
+                | 0x21
+                | 0x28
+                | 0x29
+                | 0x30
+                | 0x31
+                | 0x88
+                | 0x89
+                | 0xC0
+                | 0xC1
+                | 0xC6
+                | 0xC7
+                | 0xD0..=0xD3,
+            ) => one(register),
+            (0, 0x80..=0x83) if extension != Some(7) => one(register),
+            (0, 0xF6 | 0xF7 | 0xFE | 0xFF) if extension.is_some_and(|extension| extension <= 3) => {
+                one(register)
+            }
+            (1, 0x40..=0x4F | 0x50 | 0xAF | 0xB6 | 0xB7 | 0xBE | 0xBF | 0xD7) => one(reg),
+            (1, 0x7E) if self.operand_16 => one(register),
+            _ => [None, None],
+        }
+    }
+
+    /// The registers a 64-bit `mov` from one register to another copies from and to.
+    fn copied(&self, operand: Option<Operand>) -> Option<(u8, u8)> {
+        let operand = operand.filter(|operand| operand.mode == 3)?;
+        let base = operand.base?;
+        if self.vex.is_some() || self.map != 0 || self.rex & 8 == 0 {
+            return None;
+        }
+        match self.opcode {
+            0x89 => Some((operand.reg, base)),
+            0x8B => Some((base, operand.reg)),
+            _ => None,
+        }
+    }
+
+    /// Whether the instruction leaves the straight code: a call, a jump or a return.
+    fn leaves(&self, operand: Option<Operand>) -> bool {
+        if self.vex.is_some() || self.map != 0 {
+            return false;
+        }
+        match self.opcode {
+            0xC2 | 0xC3 | 0xE8 | 0xE9 | 0xEB => true,
+            0xFF => operand.is_some_and(|operand| (2..=5).contains(&(operand.reg & 7))),
+            _ => false,
+        }
+    }
+}
+
+/// Whether the loads, each `(displacement, width)`, read every byte of a rect from `from` on.
+fn covers(loads: &[(i64, i64)], from: i64) -> bool {
+    (from..from + RECT_BYTES).all(|byte| {
+        loads
+            .iter()
+            .any(|&(at, width)| (at..at + width).contains(&byte))
+    })
+}
+
 impl Finder<'_, '_, '_> {
     fn value(&mut self, path: &str) -> Result<u64, String> {
         if let Some(done) = self.done.get(path) {
@@ -695,6 +1002,10 @@ impl Finder<'_, '_, '_> {
             How::FirstLoad { function } => {
                 let at = self.need(function)?;
                 row_recipe::member_read_by(pe, (function.as_str(), at))
+            }
+            How::RectMember { function } => {
+                let at = self.need(function)?;
+                self.rect_member(at)
             }
             How::AllocationSize { constructor } => {
                 let at = self.need(constructor)?;
@@ -1182,6 +1493,70 @@ impl Finder<'_, '_, '_> {
             true
         })?;
         Ok(slots)
+    }
+
+    /// The member of `this` that `function` compares with the `gfx::Rect` its argument points at,
+    /// read in its straight code from its start to its first call, jump or return. `this` comes in
+    /// `rcx` and the argument in `rdx`, and a 64-bit `mov` may copy either to another register
+    /// first. The member is where the first load from `this` reads. Its check: from there the
+    /// loads from `this` cover a whole rect, its origin and its size, and the loads from the
+    /// argument cover the whole rect it points at.
+    fn rect_member(&self, function: u32) -> Result<u64, String> {
+        let mut this = BTreeSet::from([THIS_REGISTER]);
+        let mut argument = BTreeSet::from([ARGUMENT_REGISTER]);
+        let (mut from_this, mut from_argument) = (Vec::new(), Vec::new());
+        self.walk(function, WALK_MOST, false, |op| {
+            let Some(code) = Coded::read(op.bytes) else {
+                return false;
+            };
+            let operand = code.operand(op.bytes);
+            if code.leaves(operand) {
+                return false;
+            }
+            if let (Some(width), Some(operand)) = (code.load_width(), operand) {
+                match operand.base.filter(|_| operand.mode != 3) {
+                    Some(base) if this.contains(&base) => {
+                        from_this.push((operand.displacement, width));
+                    }
+                    Some(base) if argument.contains(&base) => {
+                        from_argument.push((operand.displacement, width));
+                    }
+                    _ => {}
+                }
+            }
+            match code.copied(operand) {
+                Some((from, to)) => {
+                    for held in [&mut this, &mut argument] {
+                        if held.contains(&from) {
+                            held.insert(to);
+                        } else {
+                            held.remove(&to);
+                        }
+                    }
+                }
+                None => {
+                    for register in code.written(operand).into_iter().flatten() {
+                        this.remove(&register);
+                        argument.remove(&register);
+                    }
+                }
+            }
+            true
+        })?;
+        let &(first, _) = from_this.first().ok_or_else(|| {
+            format!("{function:#x} reads no member of this before it calls, jumps or returns")
+        })?;
+        if !covers(&from_this, first) {
+            return Err(format!(
+                "the loads from this from {first:#x} do not cover a rect: {from_this:x?}"
+            ));
+        }
+        if !covers(&from_argument, 0) {
+            return Err(format!(
+                "the loads from the argument do not cover a rect: {from_argument:x?}"
+            ));
+        }
+        u64::try_from(first).map_err(|_| format!("{first:#x} is no member offset"))
     }
 
     /// The function `function` calls next after the code at `site`, before it returns or jumps
@@ -2234,6 +2609,110 @@ mod tests {
         ];
         let found = find(&pe, &descriptions);
         assert_eq!(found.values["tabs.browser_in_view"], 0x558);
+    }
+
+    /// How `View::SetBoundsRect` starts on Chromium 156 and Edge 157: it copies the argument to
+    /// r14 and `this` to rsi, compares the origins of the new rect and `bounds_` at 0x1c8, then
+    /// their sizes, overwriting rcx and rdx on the way.
+    const SET_BOUNDS_START: &[u8] = &[
+        0x41, 0x57, // push r15
+        0x56, // push rsi
+        0x48, 0x83, 0xEC, 0x28, // sub rsp, 0x28
+        0x49, 0x89, 0xD6, // mov r14, rdx
+        0x48, 0x89, 0xCE, // mov rsi, rcx
+        0xF3, 0x0F, 0x7E, 0x02, // movq xmm0, [rdx]
+        0xF3, 0x0F, 0x7E, 0x89, 0xC8, 0x01, 0x00, 0x00, // movq xmm1, [rcx + 0x1c8]
+        0x66, 0x0F, 0x76, 0xC8, // pcmpeqd xmm1, xmm0
+        0x66, 0x0F, 0x70, 0xC1, 0x50, // pshufd xmm0, xmm1, 0x50
+        0x66, 0x0F, 0x50, 0xC0, // movmskpd eax, xmm0
+        0x83, 0xF8, 0x03, // cmp eax, 3
+        0x75, 0x20, // jne
+        0x41, 0x8B, 0x46, 0x08, // mov eax, [r14 + 8]
+        0x41, 0x8B, 0x4E, 0x0C, // mov ecx, [r14 + 0xc]
+        0x8B, 0x96, 0xD0, 0x01, 0x00, 0x00, // mov edx, [rsi + 0x1d0]
+        0x44, 0x8B, 0x86, 0xD4, 0x01, 0x00, 0x00, // mov r8d, [rsi + 0x1d4]
+        0x39, 0xD0, // cmp eax, edx
+    ];
+    /// `add rsp, 0x28; pop rsi; pop r15; ret`.
+    const SET_BOUNDS_END: &[u8] = &[0x48, 0x83, 0xC4, 0x28, 0x5E, 0x41, 0x5F, 0xC3];
+
+    /// A function at `at` that starts with `start`, then uses the text at `text_at`, then returns.
+    fn rect_function(at: u32, start: &[u8], text_at: u32) -> Vec<u8> {
+        let mut bytes = start.to_vec();
+        bytes.extend(lea(at + start.len() as u32, 1, text_at));
+        bytes.extend_from_slice(SET_BOUNDS_END);
+        bytes
+    }
+
+    #[test]
+    fn nfr6_a_views_bounds_offset_is_read_where_set_bounds_rect_compares_the_rects() {
+        let (at, text_at) = (0x101000, 0x201000);
+        let bytes = listed(
+            vec![(at, rect_function(at, SET_BOUNDS_START, text_at))],
+            vec![(text_at, text("View::Layout(set_bounds)"))],
+        );
+        let pe = PeFile::parse(&bytes).unwrap();
+        let read = parse(
+            &json!({"schema": 1, "values": [
+                {"path": "app_window.set_bounds", "source": ["ui/views/view.cc"],
+                 "tag": "156.0.8078.80", "kind": "trace", "texts": ["View::Layout(set_bounds)"],
+                 "steps": [{"sole_caller": 3}]},
+                {"path": "layout.view_bounds_offset", "source": ["ui/views/view.cc"],
+                 "tag": "156.0.8078.80", "kind": "rect_member",
+                 "function": "app_window.set_bounds"}
+            ]})
+            .to_string(),
+        )
+        .unwrap();
+        assert_eq!(
+            read[1].how,
+            How::RectMember {
+                function: "app_window.set_bounds".into()
+            }
+        );
+        assert_eq!(read[1].how.needs(), ["app_window.set_bounds"]);
+        let found = find(&pe, &read);
+        assert_eq!(found.values["app_window.set_bounds"], u64::from(at));
+        assert_eq!(found.values["layout.view_bounds_offset"], 0x1C8);
+    }
+
+    #[test]
+    fn nfr6_a_views_bounds_offset_is_refused_unless_the_loads_compare_two_rects() {
+        // `mov eax, [rcx + 0x10]` first: the first member read is no rect.
+        let other_first = [&[0x8B, 0x41, 0x10][..], SET_BOUNDS_START].concat();
+        // `movups xmm1, [rcx + 0x1c8]` alone: nothing is compared with it.
+        let no_argument: [u8; 7] = [0x0F, 0x10, 0x89, 0xC8, 0x01, 0x00, 0x00];
+        // `mov rcx, [rip]` first: rcx no longer holds `this`.
+        let overwritten = [&[0x48, 0x8B, 0x0D, 0, 0, 0, 0][..], SET_BOUNDS_START].concat();
+        let cases: [(&str, &[u8], &str); 3] = [
+            ("One", &other_first, "from 0x10 do not cover a rect"),
+            ("Two", &no_argument, "the argument do not cover a rect"),
+            ("Three", &overwritten, "reads no member of this"),
+        ];
+        let mut functions = Vec::new();
+        let mut data = Vec::new();
+        let mut descriptions = Vec::new();
+        for (index, (name, start, _)) in cases.iter().enumerate() {
+            let at = 0x101000 + 0x400 * index as u32;
+            let text_at = 0x201000 + 0x100 * index as u32;
+            functions.push((at, rect_function(at, start, text_at)));
+            data.push((text_at, text(name)));
+            descriptions.push(describe(&format!("_{name}"), trace(&[*name], &[])));
+            descriptions.push(describe(
+                &format!("rect.{name}"),
+                How::RectMember {
+                    function: format!("_{name}"),
+                },
+            ));
+        }
+        let bytes = listed(functions, data);
+        let pe = PeFile::parse(&bytes).unwrap();
+        let found = find(&pe, &descriptions);
+        for (name, _, reason) in cases {
+            assert!(found.values.contains_key(&format!("_{name}")), "{name}");
+            let why = &found.not_found[&format!("rect.{name}")];
+            assert!(why.contains(reason), "{name}: {why}");
+        }
     }
 
     #[test]
