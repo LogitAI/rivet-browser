@@ -263,6 +263,13 @@ pub const REFLECTED_WHEN: &[(&str, When, &str)] = &[
         When::AllRecorded(OWN_WAYS_TO_OPEN),
         OPENS_WITHOUT_PARAMS,
     ),
+    (
+        // `WebView::SetWebContents` ends in `UpdateCrashedOverlayView`, which sets the focus
+        // behaviour to ALWAYS for a live page. Rivet gives every view it makes its page that way.
+        "app_window.focus_behavior",
+        When::Recorded("app_window.set_contents"),
+        "SetWebContents gives a view with a page the focus behaviour ALWAYS itself",
+    ),
 ];
 
 /// The functions the runtime opens an address with in place of `OpenURLParams`: the page's
@@ -677,6 +684,25 @@ mod tests {
             left_out_why(&own, "tabs.get_tab_model"),
             Some("the runtime finds it in the browser's memory")
         );
+    }
+
+    #[test]
+    fn nfr6_the_focus_behaviour_is_left_out_once_the_row_gives_pages_through_set_web_contents() {
+        let with = json!({"app_window": {"set_contents": "0x1148b60", "focus_behavior": null}});
+        let without = json!({"app_window": {"set_contents": "0x7fff0000"}});
+        let path = "app_window.focus_behavior";
+        assert!(is_reflected_in(&with, path));
+        assert_eq!(
+            left_out_why(&with, path),
+            Some("SetWebContents gives a view with a page the focus behaviour ALWAYS itself")
+        );
+        assert!(!is_reflected_in(&without, path));
+        assert!(!is_reflected_in(&json!({}), path));
+        // It is left out, not zeroed, and still belongs to the app window.
+        assert!(unused(&with, path).is_none());
+        assert_eq!(feature_of(path).unwrap().name, "app window");
+        // The function that gives the page stays a value of the row.
+        assert!(!is_reflected_in(&with, "app_window.set_contents"));
     }
 
     #[test]
