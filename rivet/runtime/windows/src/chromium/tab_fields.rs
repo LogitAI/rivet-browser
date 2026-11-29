@@ -153,19 +153,8 @@ fn page_of<M: Memory>(memory: &M, tab: usize, model: usize) -> Option<(usize, us
     only_one(candidates).map(|(fields, page, ())| (fields[0], page))
 }
 
-/// The tab a model holds: the fields of `model` that hold it, the tab, and its page as (field,
-/// page). A tab is an object that holds the model back and one page.
-fn tab_of<M: Memory>(memory: &M, model: usize) -> Option<(Vec<usize>, usize, (usize, usize))> {
-    let mut candidates = Vec::new();
-    for (field, tab) in pointers(memory, model, MODEL_REACH, &mut |word: usize| {
-        memory.is_object(word)
-    }) {
-        if let Some(page) = page_of(memory, tab, model) {
-            candidates.push((field, tab, page));
-        }
-    }
-    active_of(candidates)
-}
+/// What a model gave: the fields that hold its tab, the tab, and its page as (field, page).
+type TabFound = (Vec<usize>, usize, (usize, usize));
 
 /// The active tab among the tabs a model's fields hold. One tab, held at one or more fields, is
 /// the active tab. Two tabs are the active and the anchor tab of the selection only when each is
@@ -188,42 +177,126 @@ pub(crate) fn active_of<T>(candidates: Vec<(usize, usize, T)>) -> Option<(Vec<us
     Some((vec![field], object, with))
 }
 
-/// Whether `model` holds an object other than the browser that holds `browser` back, as the
-/// model's delegate does.
-fn has_delegate<M: Memory>(memory: &M, model: usize, browser: usize) -> bool {
-    pointers(memory, model, MODEL_REACH, &mut |word: usize| {
-        word != browser && memory.is_object(word)
-    })
-    .into_iter()
-    .any(|(_, delegate)| holds(memory, delegate, DELEGATE_REACH, browser))
+/// What a browser's model gave: the fields that hold it, the model, and its tab.
+type ModelFound = (Vec<usize>, usize, TabFound);
+
+/// One search over a window's objects. The same object is reached along many paths: the view
+/// holds its browser and many other objects, and each of them holds the profile, the widget and
+/// more. What one object gave is kept for the rest of the search, so it is read once. Keeping it
+/// changes no answer, since every step depends only on the object it reads.
+struct Search<'a, M: Memory> {
+    memory: &'a M,
+    /// The objects an object holds within the model reach, as (field, object).
+    objects: RefCell<HashMap<usize, Vec<(usize, usize)>>>,
+    /// The words of an object within the delegate reach, up to where its memory stops.
+    words: RefCell<HashMap<usize, Vec<usize>>>,
+    /// What each model gave as its tab.
+    tabs: RefCell<HashMap<usize, Option<TabFound>>>,
+    /// What each browser gave as its model.
+    models: RefCell<HashMap<usize, Option<ModelFound>>>,
 }
 
-/// What a browser's model gave: the fields that hold it, the model, and its tab.
-type ModelFound = (Vec<usize>, usize, (Vec<usize>, usize, (usize, usize)));
-
-/// The model a browser holds: an object whose delegate holds the browser back and which holds one
-/// tab.
-fn model_of<M: Memory>(memory: &M, browser: usize) -> Option<ModelFound> {
-    let mut candidates = Vec::new();
-    for (field, model) in pointers(memory, browser, BROWSER_REACH, &mut |_: usize| true) {
-        if !has_delegate(memory, model, browser) {
-            continue;
-        }
-        if let Some(tab) = tab_of(memory, model) {
-            candidates.push((field, model, tab));
+impl<'a, M: Memory> Search<'a, M> {
+    fn new(memory: &'a M) -> Self {
+        Self {
+            memory,
+            objects: RefCell::new(HashMap::new()),
+            words: RefCell::new(HashMap::new()),
+            tabs: RefCell::new(HashMap::new()),
+            models: RefCell::new(HashMap::new()),
         }
     }
-    only_one(candidates)
+
+    /// The objects `object` holds within the model reach.
+    fn objects_in(&self, object: usize) -> Vec<(usize, usize)> {
+        let known = self.objects.borrow().get(&object).cloned();
+        if let Some(known) = known {
+            return known;
+        }
+        let memory = self.memory;
+        let found = pointers(memory, object, MODEL_REACH, &mut |word: usize| {
+            memory.is_object(word)
+        });
+        self.objects.borrow_mut().insert(object, found.clone());
+        found
+    }
+
+    /// Whether `delegate` holds `browser` within the delegate reach.
+    fn holds_browser(&self, delegate: usize, browser: usize) -> bool {
+        let known = self.words.borrow().get(&delegate).cloned();
+        let words = match known {
+            Some(words) => words,
+            None => {
+                let words: Vec<usize> = (0..DELEGATE_REACH)
+                    .step_by(8)
+                    .map_while(|field| self.memory.word(delegate + field))
+                    .collect();
+                self.words.borrow_mut().insert(delegate, words.clone());
+                words
+            }
+        };
+        browser != 0 && words.contains(&browser)
+    }
+
+    /// Whether `model` holds an object other than the browser that holds `browser` back, as the
+    /// model's delegate does.
+    fn has_delegate(&self, model: usize, browser: usize) -> bool {
+        self.objects_in(model)
+            .into_iter()
+            .filter(|(_, delegate)| *delegate != browser)
+            .any(|(_, delegate)| self.holds_browser(delegate, browser))
+    }
+
+    /// The tab a model holds: the fields of `model` that hold it, the tab, and its page as (field,
+    /// page). A tab is an object that holds the model back and one page.
+    fn tab_of(&self, model: usize) -> Option<TabFound> {
+        let known = self.tabs.borrow().get(&model).cloned();
+        if let Some(known) = known {
+            return known;
+        }
+        let mut candidates = Vec::new();
+        for (field, tab) in self.objects_in(model) {
+            if let Some(page) = page_of(self.memory, tab, model) {
+                candidates.push((field, tab, page));
+            }
+        }
+        let found = active_of(candidates);
+        self.tabs.borrow_mut().insert(model, found.clone());
+        found
+    }
+
+    /// The model a browser holds: an object whose delegate holds the browser back and which holds
+    /// one tab.
+    fn model_of(&self, browser: usize) -> Option<ModelFound> {
+        let known = self.models.borrow().get(&browser).cloned();
+        if let Some(known) = known {
+            return known;
+        }
+        let memory = self.memory;
+        let mut candidates = Vec::new();
+        for (field, model) in pointers(memory, browser, BROWSER_REACH, &mut |_: usize| true) {
+            if !self.has_delegate(model, browser) {
+                continue;
+            }
+            if let Some(tab) = self.tab_of(model) {
+                candidates.push((field, model, tab));
+            }
+        }
+        let found = only_one(candidates);
+        self.models.borrow_mut().insert(browser, found.clone());
+        found
+    }
 }
 
 /// Learns the tab fields from the browser view at `view`: the one object among its fields whose
 /// model is found, that model, the model's tab and the tab's page.
 pub(crate) fn learn<M: Memory>(memory: &M, view: usize) -> Option<Learned> {
+    let search = Search::new(memory);
     let mut candidates = Vec::new();
     for (field, browser) in pointers(memory, view, VIEW_REACH, &mut |word: usize| {
         memory.is_object(word)
     }) {
-        if let Some(model) = model_of(memory, browser) {
+        if let Some(model) = search.model_of(browser) {
             candidates.push((field, browser, model));
         }
     }
@@ -708,6 +781,47 @@ mod tests {
         memory.set(TOOLBAR + 0x48, MODEL);
         memory.set(DELEGATE + 0x10, TOOLBAR);
         assert_eq!(learn(&memory, VIEW), None);
+    }
+
+    /// `Words` that counts what is read.
+    struct Counted<'a> {
+        inner: &'a Words,
+        reads: Cell<usize>,
+    }
+
+    impl Memory for Counted<'_> {
+        fn word(&self, address: usize) -> Option<usize> {
+            self.reads.set(self.reads.get() + 1);
+            self.inner.word(address)
+        }
+        fn is_object(&self, address: usize) -> bool {
+            self.inner.is_object(address)
+        }
+        fn is_page(&self, address: usize) -> bool {
+            self.inner.is_page(address)
+        }
+    }
+
+    fn reads_to_learn(memory: &Words) -> (Option<Learned>, usize) {
+        let counted = Counted {
+            inner: memory,
+            reads: Cell::new(0),
+        };
+        (learn(&counted, VIEW), counted.reads.get())
+    }
+
+    #[test]
+    fn nfr6_an_object_reached_again_is_not_read_again() {
+        let (once, reads_once) = reads_to_learn(&window());
+        // The view holds its browser at a second field: the same answer, with both fields, and
+        // the browser and everything behind it are not read again.
+        let mut memory = window();
+        memory.set(VIEW + 0x568, BROWSER);
+        let (twice, reads_twice) = reads_to_learn(&memory);
+        let (once, twice) = (once.expect("learned"), twice.expect("learned"));
+        assert_eq!(twice.fields, once.fields);
+        assert_eq!(twice.browser_fields, [0x560, 0x568]);
+        assert_eq!(reads_twice, reads_once);
     }
 
     #[test]
