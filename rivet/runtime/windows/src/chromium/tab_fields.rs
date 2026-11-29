@@ -268,7 +268,7 @@ const TRIES: u32 = 20;
 /// values, which has to keep waiting for them.
 const PAUSE: Duration = Duration::from_millis(500);
 const LONG_PAUSE: Duration = Duration::from_secs(5);
-/// How many words one try may read, so a try stays short on the browser's UI thread.
+/// How many words one search may read.
 const MOST_READS: usize = 4_000_000;
 /// How many tabs the model's pages are read for at most.
 pub(crate) const MOST_TABS: i32 = 4096;
@@ -371,10 +371,29 @@ fn recorded(value: usize) -> Option<usize> {
     (value != 0 && value != crate::builds::ABSENT).then_some(value)
 }
 
+/// The search a worker thread ran last, waiting for the UI thread to confirm it: the view it
+/// started from and what it found.
+static FOUND: std::sync::Mutex<Option<(usize, Option<Learned>)>> = std::sync::Mutex::new(None);
+/// Whether a search is running on a worker thread.
+static SEARCHING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
 /// Tries once to learn the tab fields from the browser view at `view`, unless they are settled or
-/// the last try was too recent. Runs on the browser's UI thread, where the window's objects
-/// change, and only reads memory until the confirming calls.
+/// the last try was too recent. The search reads many words, so it runs on a worker thread and
+/// only reads memory; the browser's UI thread then confirms what it found with the model's own
+/// calls on a later try, since only that thread may call into the browser's objects.
 pub(crate) fn try_learn(view: usize, checks: &Checks) {
+    let found = FOUND
+        .lock()
+        .unwrap_or_else(|error| error.into_inner())
+        .take();
+    if let Some((searched, learned)) = found {
+        let outcome = match learned {
+            Some(learned) if searched == view => confirm_now(&learned, checks),
+            _ => Ok(None),
+        };
+        settle(outcome, checks);
+        return;
+    }
     {
         let mut state = state();
         let pause = if state.tries < TRIES {
@@ -387,17 +406,32 @@ pub(crate) fn try_learn(view: usize, checks: &Checks) {
         {
             return;
         }
+        if SEARCHING.swap(true, std::sync::atomic::Ordering::AcqRel) {
+            return;
+        }
         state.last = Some(Instant::now());
         state.tries += 1;
     }
-    let began = Instant::now();
-    let outcome = learn_now(view, checks);
+    let spawned = std::thread::Builder::new()
+        .name("rivet-tab-fields".into())
+        .spawn(move || {
+            let began = Instant::now();
+            let learned = search(view);
+            crate::trace::trace(&format!(
+                "tab fields: search took {} us on a worker thread",
+                began.elapsed().as_micros()
+            ));
+            *FOUND.lock().unwrap_or_else(|error| error.into_inner()) = Some((view, learned));
+            SEARCHING.store(false, std::sync::atomic::Ordering::Release);
+        });
+    if spawned.is_err() {
+        SEARCHING.store(false, std::sync::atomic::Ordering::Release);
+    }
+}
+
+/// Records what one try gave.
+fn settle(outcome: Result<Option<TabFields>, String>, checks: &Checks) {
     let mut state = state();
-    crate::trace::trace(&format!(
-        "tab fields: try {} took {} us",
-        state.tries,
-        began.elapsed().as_micros()
-    ));
     match outcome {
         Ok(Some(fields)) => {
             crate::trace::trace(&format!("tab fields: learned {fields:x?}"));
@@ -417,32 +451,42 @@ pub(crate) fn try_learn(view: usize, checks: &Checks) {
     }
 }
 
-/// One try: `Ok(None)` when nothing certain was found yet.
-fn learn_now(view: usize, checks: &Checks) -> Result<Option<TabFields>, String> {
+/// The browser's memory as the build lets it be read, or `None` before the module is known.
+fn live() -> Option<Live> {
     let (Some(image), Some(ranges)) = (
         crate::chromium::image::recorded(),
         crate::chromium::window_views::module_ranges(),
     ) else {
-        return Ok(None);
+        return None;
     };
     let tabs = &crate::builds::get().tabs;
     let (Some(title), Some(committed)) = (recorded(tabs.title), recorded(tabs.last_committed_url))
     else {
-        return Ok(None);
+        return None;
     };
-    let live = Live {
+    Some(Live {
         ranges,
         title: image.base + title,
         committed: image.base + committed,
         tables: RefCell::new(HashMap::new()),
         reads: Cell::new(0),
-    };
+    })
+}
+
+/// The search of one try, which only reads memory.
+fn search(view: usize) -> Option<Learned> {
+    let live = live()?;
     let learned = learn(&live, view);
     if live.exhausted() {
         crate::trace::trace("tab fields: a try read too much and was dropped");
-        return Ok(None);
+        return None;
     }
-    let Some(learned) = learned else {
+    learned
+}
+
+/// Confirms on the UI thread what a search found: `Ok(None)` when it does not hold.
+fn confirm_now(learned: &Learned, checks: &Checks) -> Result<Option<TabFields>, String> {
+    let Some(live) = live() else {
         return Ok(None);
     };
     let mut page_at = |index: i32| (checks.page_at)(learned.model, index);
@@ -456,10 +500,9 @@ fn learn_now(view: usize, checks: &Checks) -> Result<Option<TabFields>, String> 
         ));
         return Ok(None);
     }
-    (checks.row_agrees)(&learned, pages.len())?;
+    (checks.row_agrees)(learned, pages.len())?;
     crate::trace::trace(&format!(
-        "tab fields: browser {:#x} at {:x?} of the view, model {:#x}, active tab {:#x}, page {:#x} \
-         among {} pages",
+        "tab fields: browser {:#x} at {:x?} of the view, model {:#x}, active tab {:#x}, page {:#x}          among {} pages",
         learned.browser,
         learned.browser_fields,
         learned.model,
