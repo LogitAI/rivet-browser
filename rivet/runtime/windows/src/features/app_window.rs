@@ -29,7 +29,10 @@ pub(crate) fn recorded(name: &str) -> Option<usize> {
 /// row.
 pub(crate) fn view_fields(build: &crate::builds::Build) -> Option<(usize, usize)> {
     use crate::chromium::view::View;
-    let by_bounds = View::parent_offset(build.layout.view_bounds_offset)
+    let by_bounds = build
+        .layout
+        .view_bounds_offset
+        .and_then(View::parent_offset)
         .map(|parent| (parent, View::children_offset(parent)));
     agreed_view_fields(
         crate::chromium::window_views::walked_view_fields(),

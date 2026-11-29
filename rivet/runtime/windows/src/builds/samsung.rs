@@ -343,7 +343,7 @@ pub static SAMSUNG: Build = Build {
         // answers, read from the parent of its children.
         browser_window_in_view: 0x1F8,
         // Where a view keeps its bounds.
-        view_bounds_offset: 0x1C0,
+        view_bounds_offset: Some(0x1C0),
         ..UNCHECKED_LAYOUT
     },
 };

@@ -184,9 +184,10 @@ pub struct Toolbar {
     /// for it, so one that was never asked for is asked for before its value is replaced.
     pub get_color: usize,
     /// `views::DesktopWindowTreeHostWin::GetContentWindowForHWND` and
-    /// `views::Widget::GetWidgetForNativeWindow`.
+    /// `views::Widget::GetWidgetForNativeWindow`. The widget is also found in the window's own
+    /// views, so a row may leave the second out; where it has one, the two must agree.
     pub content_window_for_hwnd: usize,
-    pub widget_for_window: usize,
+    pub widget_for_window: Option<usize>,
     /// Features this build leaves alone: "toolbar" (the whole top row), "address", "icon" and "updateicon".
     pub skip: &'static str,
     /// The toolbar view's own `Layout`, when the browser lays the toolbar out outside the window's
@@ -451,8 +452,9 @@ pub struct Layout {
     pub caption_vtable: usize,
     pub caption_paint_slot: usize,
     pub caption_paint: usize,
-    /// Where a view keeps its bounds.
-    pub view_bounds_offset: usize,
+    /// Where a view keeps its bounds. The runtime also finds it in the window's own views: it lies
+    /// 0x30 after the parent field the view walk finds. `None` when the row leaves it out.
+    pub view_bounds_offset: Option<usize>,
     /// The `views::View` vtable of the frame view the browser window uses.
     pub frame_vtable: usize,
     pub on_paint_prologue: &'static [u8],
@@ -496,7 +498,7 @@ const UNCHECKED_TOOLBAR: Toolbar = Toolbar {
     get_widget_slot: None,
     dev: UNCHECKED_DEV,
     content_window_for_hwnd: ABSENT,
-    widget_for_window: ABSENT,
+    widget_for_window: None,
     skip: "",
     toolbar_layout: ABSENT,
     get_color: ABSENT,
@@ -638,7 +640,7 @@ const UNCHECKED_LAYOUT: Layout = Layout {
     caption_vtable: ABSENT,
     caption_paint_slot: 0,
     caption_paint: ABSENT,
-    view_bounds_offset: 0,
+    view_bounds_offset: None,
     frame_vtable: ABSENT,
     on_paint_prologue: &[0],
     draw_color_prologue: &[0],

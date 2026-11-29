@@ -45,7 +45,7 @@ pub static CHROME: Build = Build {
         dev: DEV_CHROME_156,
         get_color: 0x04AA24F0,
         content_window_for_hwnd: 0x00D5_64A0, // ?GetContentWindowForHWND@DesktopWindowTreeHostWin@views@@SAPEAVWindow@aura@@PEAUHWND__@@@Z
-        widget_for_window: 0x0315_C7C0, // ?GetWidgetForNativeView@Widget@views@@SAPEAV12@PEAVWindow@aura@@@Z
+        widget_for_window: Some(0x0315_C7C0), // ?GetWidgetForNativeView@Widget@views@@SAPEAV12@PEAVWindow@aura@@@Z
         skip: "",
         toolbar_layout: ABSENT,
     },
@@ -271,7 +271,7 @@ pub static CHROME: Build = Build {
         caption_vtable: 0x0FF0_25C8, // .weak.??_7WindowsCaptionButton@@6BLayerDelegate@ui@@@.default.?RejectPromiseOnDestruction@?$CdmPromi
         caption_paint_slot: 114,
         caption_paint: 0x0313_32A0, // ?PaintButtonContents@WindowsCaptionButton@@UEAAXPEAVCanvas@gfx@@@Z
-        view_bounds_offset: 0x1C8,
+        view_bounds_offset: Some(0x1C8),
         frame_vtable: 0x0FE7_3E28, // .weak.??_7BrowserFrameViewWin@@6BLayerDelegate@ui@@@.default.?RejectPromiseOnDestruction@?$CdmPromis
         on_paint_prologue: &[0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54],
         draw_color_prologue: &[0x48, 0x83, 0xec, 0x38, 0x48, 0x8b],
@@ -361,7 +361,7 @@ pub static CHROME_156_74: Build = Build {
         dev: DEV_CHROME_156,
         get_color: 0x0535_9A80,
         content_window_for_hwnd: 0x02F4_6B00, // ?GetContentWindowForHWND@DesktopWindowTreeHostWin@views@@SAPEAVWindow@aura@@PEAUHWND__@@@Z
-        widget_for_window: 0x02F4_8CE0, // ?GetWidgetForNativeView@Widget@views@@SAPEAV12@PEAVWindow@aura@@@Z
+        widget_for_window: Some(0x02F4_8CE0), // ?GetWidgetForNativeView@Widget@views@@SAPEAV12@PEAVWindow@aura@@@Z
         skip: "",
         toolbar_layout: 0x011C_98D0, // ?Layout@ToolbarView@@UEAAXVPassKey@@@Z
     },
@@ -587,7 +587,7 @@ pub static CHROME_156_74: Build = Build {
         caption_vtable: 0x0FD7_48D0, // .weak.??_7WindowsCaptionButton@@6BLayerDelegate@ui@@@.default.?RejectPromiseOnDestruction@?$CdmPromi
         caption_paint_slot: 114,
         caption_paint: 0x02F2_0040, // ?PaintButtonContents@WindowsCaptionButton@@UEAAXPEAVCanvas@gfx@@@Z
-        view_bounds_offset: 0x1C8,
+        view_bounds_offset: Some(0x1C8),
         frame_vtable: 0x0FCE_6130, // .weak.??_7BrowserFrameViewWin@@6BLayerDelegate@ui@@@.default.?RejectPromiseOnDestruction@?$CdmPromis
         on_paint_prologue: &[0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54],
         draw_color_prologue: &[0x48, 0x83, 0xec, 0x38, 0x48, 0x8b],
@@ -680,7 +680,7 @@ pub static CHROME_156_80: Build = Build {
         dev: DEV_CHROME_156,
         get_color: 0x052B_06D0,
         content_window_for_hwnd: 0x02F9_C1F0, // ?GetContentWindowForHWND@DesktopWindowTreeHostWin@views@@SAPEAVWindow@aura@@PEAUHWND__@@@Z
-        widget_for_window: 0x02F9_E210, // ?GetWidgetForNativeView@Widget@views@@SAPEAV12@PEAVWindow@aura@@@Z
+        widget_for_window: Some(0x02F9_E210), // ?GetWidgetForNativeView@Widget@views@@SAPEAV12@PEAVWindow@aura@@@Z
         skip: "",
         toolbar_layout: 0x0130_94D0, // ?Layout@ToolbarView@@UEAAXVPassKey@@@Z
     },
@@ -906,7 +906,7 @@ pub static CHROME_156_80: Build = Build {
         caption_vtable: 0x0FD6_F810, // .weak.??_7WindowsCaptionButton@@6BLayerDelegate@ui@@@.default.?RejectPromiseOnDestruction@?$CdmPromi
         caption_paint_slot: 114,
         caption_paint: 0x0216_2380, // ?PaintButtonContents@WindowsCaptionButton@@UEAAXPEAVCanvas@gfx@@@Z
-        view_bounds_offset: 0x1C8,
+        view_bounds_offset: Some(0x1C8),
         frame_vtable: 0x0FCE_1070, // .weak.??_7BrowserFrameViewWin@@6BLayerDelegate@ui@@@.default.?RejectPromiseOnDestruction@?$CdmPromis
         on_paint_prologue: &[0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54],
         draw_color_prologue: &[0x48, 0x83, 0xec, 0x38, 0x48, 0x8b],
@@ -1031,7 +1031,7 @@ pub static CHROME_157_38: Build = Build {
         dev: DEV_CHROME_157_38,
         get_color: 0x0454_F050,
         content_window_for_hwnd: 0x00E1_3BC0, // ?GetContentWindowForHWND@DesktopWindowTreeHostWin@views@@SAPEAVWindow@aura@@PEAUHWND__@@@Z
-        widget_for_window: 0x0321_2390, // ?GetWidgetForNativeView@Widget@views@@SAPEAV12@PEAVWindow@aura@@@Z
+        widget_for_window: Some(0x0321_2390), // ?GetWidgetForNativeView@Widget@views@@SAPEAV12@PEAVWindow@aura@@@Z
         skip: "",
         toolbar_layout: 0x0119_5EC0, // ?Layout@ToolbarView@@UEAAXVPassKey@@@Z
     },
@@ -1257,7 +1257,7 @@ pub static CHROME_157_38: Build = Build {
         caption_vtable: 0x101E_13F0, // .weak.??_7WindowsCaptionButton@@6BLayerDelegate@ui@@@.default.?RejectPromiseOnDestruction@?$CdmPromi
         caption_paint_slot: 113,
         caption_paint: 0x01E3_7DF0, // ?PaintButtonContents@WindowsCaptionButton@@UEAAXPEAVCanvas@gfx@@@Z
-        view_bounds_offset: 0x1C8,
+        view_bounds_offset: Some(0x1C8),
         frame_vtable: 0x1017_4650, // .weak.??_7BrowserFrameViewWin@@6BLayerDelegate@ui@@@.default.?RejectPromiseOnDestruction@?$CdmPromis
         on_paint_prologue: &[0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54],
         draw_color_prologue: &[0x48, 0x83, 0xEC, 0x38, 0x48, 0x8B],
@@ -1301,7 +1301,7 @@ pub static CHROME_150: Build = Build {
         caption_vtable: 0xef54f58,
         caption_paint_slot: 114,
         caption_paint: 0x1d823e0,
-        view_bounds_offset: 0x1c0,
+        view_bounds_offset: Some(0x1c0),
         frame_vtable: 0xef32f18,
         on_paint_prologue: &[0x56, 0x57, 0x48, 0x83, 0xEC, 0x28, 0x48, 0x89],
         draw_color_prologue: &[0x48, 0x83, 0xEC, 0x38, 0x48, 0x8B],
