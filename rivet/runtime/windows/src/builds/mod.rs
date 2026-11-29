@@ -113,6 +113,17 @@ pub struct Omnibox {
 }
 
 row_struct! {
+/// `WindowFeatureController::SupportsWindowFeature(this, feature)` of a build that keeps
+/// `SupportsWindowFeatureImpl` inside it, and where the controller keeps its browser type.
+pub struct FeatureOuter {
+    pub function: usize,
+    /// Exactly the bytes the detour copies.
+    pub prologue: &'static [u8],
+    pub browser_type: usize,
+}
+}
+
+row_struct! {
 /// What a Rivet app window calls in Chromium: the window feature answer that keeps new tabs in the
 /// app window's own tab strip model, the tab moves into it, and the second `views::WebView` that
 /// shows a split or sidebar page. Every function is Chromium's. An address the build does not
@@ -126,6 +137,9 @@ pub struct AppWindow {
     pub feature_impl_prologue: &'static [u8],
     /// Where the object the feature function is called on keeps its browser type.
     pub browser_type: usize,
+    /// `WindowFeatureController::SupportsWindowFeature(this, feature)`, for a build that keeps the
+    /// Impl inside it and so has no Impl to answer. `None` where the Impl answers.
+    pub feature_outer: Option<FeatureOuter>,
     /// `TabStripModel::DetachTabAtForInsertion(this, out, index, reason)` and
     /// `TabStripModel::InsertDetachedTabAt(this, index, tab, flags, group)`.
     pub detach: Option<usize>,

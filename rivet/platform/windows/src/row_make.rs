@@ -390,6 +390,13 @@ pub const FIELDS: &[Field] = &[
         hook("app_window.feature_impl"),
     ),
     f("app_window.browser_type", V),
+    // `SupportsWindowFeature`, which answers in place of an Impl the build keeps inside it.
+    f("app_window.feature_outer.function", A),
+    f(
+        "app_window.feature_outer.prologue",
+        hook("app_window.feature_outer.function"),
+    ),
+    f("app_window.feature_outer.browser_type", V),
     f("app_window.detach", A),
     f("app_window.detach_prologue", check("app_window.detach")),
     f("app_window.insert", A),
@@ -742,6 +749,11 @@ pub fn assemble(identity: &Identity, found: &Found, code: &dyn Code) -> Result<M
     let found_row = found.as_row();
     let left_out = |path: &str| row_features::left_out_why(&found_row, path).is_some();
     let unused = |path: &str| row_features::unused(&found_row, path).is_some();
+    // A feature the build answers another way is left off, and its values stop nothing.
+    let not_needed = row_features::not_needed(&found_row);
+    let needed = |path: &str| {
+        row_features::feature_of(path).is_none_or(|feature| !not_needed.contains(&feature.name))
+    };
     let mut off: BTreeMap<&'static str, Vec<String>> = BTreeMap::new();
     let mut missing: Vec<String> = FRAME
         .iter()
@@ -758,7 +770,7 @@ pub fn assemble(identity: &Identity, found: &Found, code: &dyn Code) -> Result<M
         let Some(why) = unreadable(field, found, code) else {
             continue;
         };
-        if left_out(field.path) || unused(field.path) {
+        if left_out(field.path) || unused(field.path) || !needed(field.path) {
             continue;
         }
         match row_features::feature_of(field.path) {
@@ -812,7 +824,7 @@ pub fn assemble(identity: &Identity, found: &Found, code: &dyn Code) -> Result<M
             put(&mut build, field.path, written);
         }
     }
-    for name in off.keys() {
+    for name in off.keys().chain(&not_needed) {
         row_features::turn_off(&mut build, name);
     }
 
@@ -1180,6 +1192,9 @@ mod tests {
         assert_eq!(part["browser_type"], "0x10");
         assert_eq!(part["detach"], "0x4000100");
         assert!(!part["feature_impl_prologue"].as_str().unwrap().is_empty());
+        // The Impl answers, so the outer answer is not needed and not named as off.
+        assert!(part["feature_outer"].is_null());
+        assert!(!made.off.contains_key("window feature outer"));
         // A window feature whose start a detour cannot copy is off, and the rest stays.
         let made = assemble(
             &edge(),
@@ -1205,6 +1220,70 @@ mod tests {
         .unwrap();
         assert_eq!(made.row["build"]["tabs"]["new_tab_prologue"], "");
         assert_eq!(made.notes.len(), 1);
+    }
+
+    #[test]
+    fn nfr6_a_build_that_keeps_the_impl_inside_answers_through_supports_window_feature() {
+        // As on Chrome 158: the first branch of SupportsWindowFeature reads no browser type, and
+        // SupportsWindowFeature reads it itself.
+        let mut found = window_values();
+        found
+            .values
+            .insert("app_window.feature_impl".into(), 0x0400_0000);
+        found
+            .values
+            .insert("app_window.feature_outer.function".into(), 0x0400_0400);
+        found
+            .values
+            .insert("app_window.feature_outer.browser_type".into(), 0x10);
+        let made = assemble(&edge(), &found, &Fake { no_hook: vec![] }).unwrap();
+        assert!(made.off["window feature"]
+            .iter()
+            .any(|why| why.starts_with("app_window.browser_type")));
+        assert!(!made.off.contains_key("window feature outer"));
+        let part = &made.row["build"]["app_window"];
+        assert!(part["feature_impl"].is_null());
+        assert_eq!(part["browser_type"], "0x0");
+        let outer = &part["feature_outer"];
+        assert_eq!(outer["function"], "0x4000400");
+        assert_eq!(outer["browser_type"], "0x10");
+        let mut expected = vec![0x56, 0x57];
+        expected.extend(0x0400_0400u32.to_le_bytes());
+        assert_eq!(outer["prologue"], hex_bytes(&expected));
+        // Without the browser type, or with a start a detour cannot copy, it is off and named.
+        let mut untyped = found.clone();
+        untyped
+            .values
+            .remove("app_window.feature_outer.browser_type");
+        let made = assemble(&edge(), &untyped, &Fake { no_hook: vec![] }).unwrap();
+        assert!(made.off.contains_key("window feature outer"));
+        assert!(made.row["build"]["app_window"]["feature_outer"].is_null());
+        let made = assemble(
+            &edge(),
+            &found,
+            &Fake {
+                no_hook: vec![0x0400_0400],
+            },
+        )
+        .unwrap();
+        assert!(made.off["window feature outer"][0].contains("a detour cannot copy"));
+        assert!(made.row["build"]["app_window"]["feature_outer"].is_null());
+        // A build whose Impl gives the browser type keeps the Impl, even where the outer one was
+        // found too, and its wrapper's start need not be one a detour can copy.
+        found.values.insert("app_window.browser_type".into(), 0x10);
+        let made = assemble(
+            &edge(),
+            &found,
+            &Fake {
+                no_hook: vec![0x0400_0400],
+            },
+        )
+        .unwrap();
+        assert!(!made.off.contains_key("window feature"));
+        assert!(!made.off.contains_key("window feature outer"));
+        let part = &made.row["build"]["app_window"];
+        assert_eq!(part["feature_impl"], "0x4000000");
+        assert!(part["feature_outer"].is_null());
     }
 
     #[test]

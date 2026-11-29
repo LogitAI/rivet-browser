@@ -608,7 +608,16 @@ pub(crate) unsafe extern "system" fn new_tab_hook(
     IN_NEW_TAB.with(|depth| depth.set(depth.get() + 1));
     let contents = new_tab_scoped(browser, kind, url);
     IN_NEW_TAB.with(|depth| depth.set(depth.get() - 1));
+    end_new_tab();
     contents
+}
+
+/// Once no new-tab command runs any more, an app window that read as a normal window for the
+/// command reads as an app window again.
+fn end_new_tab() {
+    if !opening_tab() {
+        crate::features::app_window::new_tab_ended();
+    }
 }
 
 unsafe fn new_tab_scoped(browser: *mut c_void, kind: i32, url: *const c_void) -> *mut c_void {
@@ -783,6 +792,7 @@ pub unsafe fn new_tab(window: HWND) -> bool {
     OWN_NEW_TAB.with(|own| own.set(true));
     let opened = open_new_tab(window);
     OWN_NEW_TAB.with(|own| own.set(false));
+    end_new_tab();
     opened
 }
 
