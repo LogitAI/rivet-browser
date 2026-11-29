@@ -469,11 +469,18 @@ mod tests {
         // The frame view's class table is read from the window's live frame view and a view's
         // window is told by its widget, so a row and its frame entry may leave them out.
         let mut row = builds::EDGE.to_row();
-        row["layout"].as_object_mut().unwrap().remove("frame_vtable");
+        row["layout"]
+            .as_object_mut()
+            .unwrap()
+            .remove("frame_vtable");
         let build = builds::Build::from_row(&row).expect("a row without the frame table reads");
         assert_eq!(build.layout.frame_vtable, None);
         let mut frame = frame();
-        for key in ["frame_view_vtable", "hwnd_for_view", "hwnd_for_view_prologue"] {
+        for key in [
+            "frame_view_vtable",
+            "hwnd_for_view",
+            "hwnd_for_view_prologue",
+        ] {
             frame.as_object_mut().unwrap().remove(key);
         }
         let rows = table_rows(&json!({"rows": [{"frame": frame, "build": row}]}));

@@ -118,10 +118,7 @@ fn frame_table() -> usize {
     };
     let live = live_tables::found().frame;
     let confirmed = live.is_some_and(|table| unsafe {
-        image.points_to(
-            table + hook.client_view_slot * 8,
-            hook.client_view_bounds,
-        )
+        image.points_to(table + hook.client_view_slot * 8, hook.client_view_bounds)
     });
     let row = bv()
         .frame_vtable
@@ -585,9 +582,9 @@ unsafe fn find() -> Result<Hook, String> {
         build.browser, build.version
     ));
     Ok(Hook {
-        hwnd_for_view: build.hwnd_for_view.map(|helper| {
-            std::mem::transmute::<usize, HwndForView>(image.base + helper as usize)
-        }),
+        hwnd_for_view: build
+            .hwnd_for_view
+            .map(|helper| std::mem::transmute::<usize, HwndForView>(image.base + helper as usize)),
         frame_view_vtable: build.frame_view_vtable.map(|table| table as usize),
         client_view_slot: build.client_view_slot as usize,
         client_view_bounds: build.client_view_bounds as usize,
@@ -610,7 +607,9 @@ fn log(message: &str) {
 unsafe fn matches(image: &Image, build: &ChromeBuild) -> bool {
     let bounds = build.client_view_bounds as usize;
     let table = match build.frame_view_vtable {
-        Some(table) => image.points_to(table as usize + build.client_view_slot as usize * 8, bounds),
+        Some(table) => {
+            image.points_to(table as usize + build.client_view_slot as usize * 8, bounds)
+        }
         None => bounds != 0 && image.at(bounds, 1).is_some(),
     };
     let helper = match build.hwnd_for_view {

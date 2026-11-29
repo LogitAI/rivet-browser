@@ -387,14 +387,15 @@ mod tests {
         // view's window by its widget, so an entry may leave both out.
         let mut entry = serde_json::to_value(builds(TABLE).remove(0)).unwrap();
         let object = entry.as_object_mut().unwrap();
-        for key in ["frame_view_vtable", "hwnd_for_view", "hwnd_for_view_prologue"] {
+        for key in [
+            "frame_view_vtable",
+            "hwnd_for_view",
+            "hwnd_for_view_prologue",
+        ] {
             object.remove(key);
         }
         let read: ChromeBuild = serde_json::from_value(entry).expect("an entry without them reads");
-        assert_eq!(
-            (read.frame_view_vtable, read.hwnd_for_view),
-            (None, None)
-        );
+        assert_eq!((read.frame_view_vtable, read.hwnd_for_view), (None, None));
         assert!(read.hwnd_for_view_prologue.is_none());
         // Written again, it still leaves them out.
         let written = serde_json::to_value(&read).unwrap();

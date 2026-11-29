@@ -270,15 +270,30 @@ mod tests {
             widgets(window)
         };
         // Each window's widget is found once and kept.
-        assert_eq!(window_of_widget(&mut known, &[0x10, 0x20], 0x6000, &mut find), 0x20);
-        assert_eq!(window_of_widget(&mut known, &[0x10, 0x20], 0x5000, &mut find), 0x10);
-        assert_eq!(window_of_widget(&mut known, &[0x10, 0x20], 0x6000, &mut find), 0x20);
+        assert_eq!(
+            window_of_widget(&mut known, &[0x10, 0x20], 0x6000, &mut find),
+            0x20
+        );
+        assert_eq!(
+            window_of_widget(&mut known, &[0x10, 0x20], 0x5000, &mut find),
+            0x10
+        );
+        assert_eq!(
+            window_of_widget(&mut known, &[0x10, 0x20], 0x6000, &mut find),
+            0x20
+        );
         drop(find);
         assert_eq!(asked, [0x10, 0x20]);
         // A widget of no Rivet window, such as a bubble's, names none.
-        assert_eq!(window_of_widget(&mut known, &[0x10, 0x20], 0x7000, &mut |_: usize| 0), 0);
+        assert_eq!(
+            window_of_widget(&mut known, &[0x10, 0x20], 0x7000, &mut |_: usize| 0),
+            0
+        );
         // A window that went away is forgotten, and its widget names nothing.
-        assert_eq!(window_of_widget(&mut known, &[0x20], 0x5000, &mut |_: usize| 0), 0);
+        assert_eq!(
+            window_of_widget(&mut known, &[0x20], 0x5000, &mut |_: usize| 0),
+            0
+        );
         assert_eq!(known, [(0x20, 0x6000)]);
     }
 
@@ -286,12 +301,21 @@ mod tests {
     fn nfr6_a_view_waits_for_its_windows_widget_and_two_windows_never_share_one() {
         // Until a window's views are known, its views name no window, and it is asked again.
         let mut known = Vec::new();
-        assert_eq!(window_of_widget(&mut known, &[0x10], 0x5000, &mut |_: usize| 0), 0);
+        assert_eq!(
+            window_of_widget(&mut known, &[0x10], 0x5000, &mut |_: usize| 0),
+            0
+        );
         assert!(known.is_empty());
-        assert_eq!(window_of_widget(&mut known, &[0x10], 0x5000, &mut |_: usize| 0x5000), 0x10);
+        assert_eq!(
+            window_of_widget(&mut known, &[0x10], 0x5000, &mut |_: usize| 0x5000),
+            0x10
+        );
         // Two windows that give the same widget leave it unknown.
         let mut known = vec![(0x10, 0x5000), (0x20, 0x5000)];
-        assert_eq!(window_of_widget(&mut known, &[0x10, 0x20], 0x5000, &mut |_: usize| 0), 0);
+        assert_eq!(
+            window_of_widget(&mut known, &[0x10, 0x20], 0x5000, &mut |_: usize| 0),
+            0
+        );
     }
 
     #[test]

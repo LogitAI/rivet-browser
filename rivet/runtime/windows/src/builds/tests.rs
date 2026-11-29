@@ -223,9 +223,11 @@ fn fr2_whale_records_chromium_s_frame_paint() {
         Some(layout.on_paint_prologue)
     );
     // The vtable slot holds the paint function.
-    let table = layout.frame_vtable.expect("Whale's row records the frame table");
-    let entry = file_bytes(&file, table + layout.on_paint_slot * 8, 8)
-        .expect("the vtable is in the file");
+    let table = layout
+        .frame_vtable
+        .expect("Whale's row records the frame table");
+    let entry =
+        file_bytes(&file, table + layout.on_paint_slot * 8, 8).expect("the vtable is in the file");
     let pointer = u64::from_le_bytes(entry.try_into().unwrap()) as usize;
     assert_eq!(pointer - 0x1_8000_0000, layout.on_paint);
 }
@@ -258,7 +260,10 @@ fn check_brave_frame_hooks(brave: &Build) {
         );
     } else {
         assert!(
-            brave.layout.frame_vtable.is_some_and(|table| table != ABSENT)
+            brave
+                .layout
+                .frame_vtable
+                .is_some_and(|table| table != ABSENT)
                 && brave.layout.on_paint != ABSENT
         );
     }
