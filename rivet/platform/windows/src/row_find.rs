@@ -72,6 +72,23 @@ pub enum How {
     /// The function that uses one of the texts, such as a `TRACE_EVENT` name, then the steps.
     Trace {
         texts: Vec<String>,
+        /// Texts the function must use as well, such as a histogram beside a user action.
+        #[serde(default)]
+        also: Vec<String>,
+        /// Where a static keeps a pointer to its name, such as the second word of a
+        /// `ui::ClassProperty` key. With it, the function uses the static that names one of the
+        /// texts, not the text itself.
+        #[serde(default)]
+        named_static: Option<u32>,
+        /// Leaves out every function a class table holds, so an override that uses the text too
+        /// does not count.
+        #[serde(default)]
+        outside_tables: bool,
+        /// When more than one function is left, takes the smallest when every other one is at
+        /// least this many times its size: a function that only does what the text marks is
+        /// smaller than the ones that inline it and do more.
+        #[serde(default)]
+        smallest_lead: Option<u32>,
         #[serde(default)]
         steps: Vec<Step>,
     },
@@ -81,6 +98,9 @@ pub enum How {
     TableSlot { table: String, slot: u32 },
     /// The slot of a function in a class table, both found by other values.
     SlotOf { table: String, function: String },
+    /// The function at a slot another value found, in a class table another value found. Two
+    /// classes whose first base is the same class keep that base's virtuals in the same slots.
+    SlotIn { table: String, slot: String },
     /// The member an accessor another value found reads from `this` with its first instruction.
     FirstLoad { function: String },
     /// The size every direct caller of a constructor another value found allocates it with.
@@ -123,6 +143,7 @@ impl How {
             How::TableOf { function, .. } => vec![function],
             How::TableSlot { table, .. } => vec![table],
             How::SlotOf { table, function } => vec![table, function],
+            How::SlotIn { table, slot } => vec![table, slot],
             How::FirstLoad { function } => vec![function],
             How::AllocationSize { constructor } => vec![constructor],
         }
@@ -287,8 +308,16 @@ impl Finder<'_, '_, '_> {
                     Some(slot) => self.slot_function(table, *slot).map(u64::from),
                 }
             }
-            How::Trace { texts, steps } => {
-                let mut function = self.holder(texts)?;
+            How::Trace {
+                texts,
+                also,
+                named_static,
+                outside_tables,
+                smallest_lead,
+                steps,
+            } => {
+                let mut function =
+                    self.holder(texts, also, *named_static, *outside_tables, *smallest_lead)?;
                 for step in steps {
                     function = self.step(function, *step)?;
                 }
@@ -330,6 +359,13 @@ impl Finder<'_, '_, '_> {
                         false => Err(format!("the recipe reads slot {recipe}, not {slot}")),
                     })
             }
+            How::SlotIn { table, slot } => {
+                let (table_at, slot) = (self.need(table)?, self.need(slot)?);
+                if slot >= TABLE_SLOTS {
+                    return Err(format!("slot {slot} is past the {TABLE_SLOTS} slots read"));
+                }
+                self.slot_function(table_at, slot).map(u64::from)
+            }
             How::FirstLoad { function } => {
                 let at = self.need(function)?;
                 row_recipe::member_read_by(pe, (function.as_str(), at))
@@ -361,14 +397,30 @@ impl Finder<'_, '_, '_> {
         row_class::enclosing(&self.ranges, rva).map(|part| self.pe.primary_part(part))
     }
 
-    /// The one function that loads the address of one of the texts.
-    fn holder(&self, texts: &[String]) -> Result<u32, String> {
+    /// The functions that load the address of one of the texts, or with `named_static`, of a
+    /// static that keeps a pointer to one of them that many bytes in.
+    fn users_of(
+        &self,
+        texts: &[String],
+        named_static: Option<u32>,
+    ) -> Result<BTreeSet<u32>, String> {
         let mut places = BTreeSet::new();
         for text in texts {
             places.extend(row_class::texts(self.pe, text));
         }
         if places.is_empty() {
             return Err("the build holds none of the texts".into());
+        }
+        if let Some(at) = named_static {
+            let statics: BTreeSet<u32> = places
+                .iter()
+                .flat_map(|place| self.words_holding(*place))
+                .filter_map(|word| word.checked_sub(at))
+                .collect();
+            if statics.is_empty() {
+                return Err("no static names the text".into());
+            }
+            places = statics;
         }
         let mut holders = BTreeSet::new();
         for each in row_class::rip_uses(self.pe, &places) {
@@ -382,6 +434,42 @@ impl Finder<'_, '_, '_> {
                 )
             })?;
             holders.insert(function);
+        }
+        Ok(holders)
+    }
+
+    /// The one function that uses one of the texts and every text of `also`, as the options of a
+    /// trace description narrow them.
+    fn holder(
+        &self,
+        texts: &[String],
+        also: &[String],
+        named_static: Option<u32>,
+        outside_tables: bool,
+        smallest_lead: Option<u32>,
+    ) -> Result<u32, String> {
+        let mut holders = self.users_of(texts, named_static)?;
+        for text in also {
+            let users = self.users_of(std::slice::from_ref(text), None)?;
+            holders.retain(|function| users.contains(function));
+        }
+        if outside_tables {
+            holders.retain(|function| self.words_holding(*function).is_empty());
+        }
+        if let (Some(lead), true) = (smallest_lead, holders.len() > 1) {
+            let mut sized: Vec<(u32, u32)> = holders
+                .iter()
+                .map(|function| (self.size(*function), *function))
+                .collect();
+            sized.sort_unstable();
+            let ((least, smallest), (next, _)) = (sized[0], sized[1]);
+            if least == 0 || u64::from(least) * u64::from(lead) > u64::from(next) {
+                return Err(format!(
+                    "no function that uses the text is {lead} times smaller than the others: \
+                     {least} bytes against {next}"
+                ));
+            }
+            holders = BTreeSet::from([smallest]);
         }
         one(&holders, "functions that use the text")
     }
@@ -502,9 +590,10 @@ impl Finder<'_, '_, '_> {
         Ok(calls)
     }
 
-    /// Every pointer-sized word outside the code that holds the address of `function`.
-    fn words_holding(&self, function: u32) -> BTreeSet<u32> {
-        let wanted = self.pe.image_base() + u64::from(function);
+    /// Every pointer-sized word outside the code that holds the address `rva`, a function's or a
+    /// text's.
+    fn words_holding(&self, rva: u32) -> BTreeSet<u32> {
+        let wanted = self.pe.image_base() + u64::from(rva);
         let mut found = BTreeSet::new();
         for (base, bytes, is_code) in self.pe.sections() {
             if is_code {
@@ -570,6 +659,9 @@ pub struct GroupScore {
     pub not_found: Vec<String>,
     /// Values found that the verified row does not hold, so nothing checks them.
     pub unchecked: Vec<String>,
+    /// Values of the verified row that were not found and that a row may leave out, with why:
+    /// the runtime finds them in the browser's memory, or does not read them in this row.
+    pub left_out: Vec<String>,
 }
 
 /// The finder's score on a build with a verified row.
@@ -644,6 +736,13 @@ pub fn score(found: &Found, verified: &Value) -> Score {
                 .wrong
                 .push(format!("{path}: found {made:#x}, verified {value:#x}")),
             None if nothing => {}
+            None if crate::row_features::is_reflected(path) => group
+                .left_out
+                .push(format!("{path}: the runtime finds it in the browser's memory")),
+            None if crate::row_features::unused(&verified["build"], path).is_some() => {
+                let why = crate::row_features::unused(&verified["build"], path).unwrap_or_default();
+                group.left_out.push(format!("{path}: unused, {why}"));
+            }
             None => group.not_found.push(match found.not_found.get(path) {
                 Some(reason) => format!("{path}: {reason}"),
                 None => format!("{path}: no description"),
@@ -682,6 +781,10 @@ mod tests {
     fn trace(texts: &[&str], steps: &[Step]) -> How {
         How::Trace {
             texts: texts.iter().map(|text| (*text).to_owned()).collect(),
+            also: Vec::new(),
+            named_static: None,
+            outside_tables: false,
+            smallest_lead: None,
             steps: steps.to_vec(),
         }
     }
@@ -910,6 +1013,157 @@ mod tests {
         assert!(lead(11).not_found["omnibox.classifier_for_profile"].starts_with("no caller leads"));
     }
 
+    fn holders(
+        texts: &[&str],
+        also: &[&str],
+        named_static: Option<u32>,
+        outside_tables: bool,
+        smallest_lead: Option<u32>,
+    ) -> How {
+        How::Trace {
+            texts: texts.iter().map(|text| (*text).to_owned()).collect(),
+            also: also.iter().map(|text| (*text).to_owned()).collect(),
+            named_static,
+            outside_tables,
+            smallest_lead,
+            steps: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn nfr6_a_second_text_leaves_the_function_that_uses_both() {
+        // chrome::NewTab at 0x101000 uses the action and the histogram. The tab strip's menu at
+        // 0x101100 uses only the histogram, and 0x101200 only the action.
+        let mut both = lea(0x101000, 1, 0x201000);
+        both.extend(lea(0x101007, 2, 0x201100));
+        both.push(0xC3);
+        let bytes = module(
+            &[
+                (0x101000, both),
+                (0x101100, user(0x101100, 0x201100)),
+                (0x101200, user(0x101200, 0x201000)),
+                (0x201000, text("NewTab")),
+                (0x201100, text("Tab.NewTab")),
+            ],
+            &[(0x101000, 0x10100f), (0x101100, 0x101108), (0x101200, 0x101208)],
+        );
+        let pe = PeFile::parse(&bytes).unwrap();
+        let how = holders(&["NewTab"], &["Tab.NewTab"], None, false, None);
+        let found = find(&pe, &[describe("tabs.new_tab", how)]);
+        assert_eq!(found.values["tabs.new_tab"], 0x101000);
+        // The action alone has two users, so it gives nothing.
+        let found = find(&pe, &[describe("tabs.new_tab", trace(&["NewTab"], &[]))]);
+        assert!(found.not_found["tabs.new_tab"].starts_with("2 functions"));
+        // A second text the build does not hold gives nothing.
+        let how = holders(&["NewTab"], &["Tab.Other"], None, false, None);
+        let found = find(&pe, &[describe("tabs.new_tab", how)]);
+        assert!(found.not_found["tabs.new_tab"].contains("none of the texts"));
+    }
+
+    #[test]
+    fn nfr6_a_named_static_is_followed_to_the_smallest_function_outside_the_tables() {
+        // The key at 0x202000 keeps its default value, then a pointer to its name. The lookup at
+        // 0x101000 (16 bytes), a larger function at 0x101100 (64 bytes) and an override at
+        // 0x101400 (8 bytes), which the class table at 0x203000 holds, all use the key.
+        let mut key = vec![0u8; 8];
+        key.extend(table(&[0x201000]));
+        let bytes = module(
+            &[
+                (0x101000, user(0x101000, 0x202000)),
+                (0x101100, user(0x101100, 0x202000)),
+                (0x101400, user(0x101400, 0x202000)),
+                (0x201000, text("kContentWindowForRootWindow")),
+                (0x201100, text("kOther")),
+                (0x202000, key),
+                (0x203000, table(&[0x101400])),
+            ],
+            &[(0x101000, 0x101010), (0x101100, 0x101140), (0x101400, 0x101408)],
+        );
+        let pe = PeFile::parse(&bytes).unwrap();
+        let name = ["kContentWindowForRootWindow"];
+        let path = "navigation.content_window_for_hwnd";
+        let run = |how| find(&pe, &[describe(path, how)]);
+        let reason = |how| run(how).not_found[path].clone();
+        assert_eq!(run(holders(&name, &[], Some(8), true, Some(2))).values[path], 0x101000);
+        // Without leaving out the override, the smallest is the override.
+        assert_eq!(run(holders(&name, &[], Some(8), false, Some(2))).values[path], 0x101400);
+        // A lead the sizes do not show gives nothing.
+        assert!(reason(holders(&name, &[], Some(8), true, Some(5))).contains("5 times smaller"));
+        // Without a size rule two functions are left.
+        assert!(reason(holders(&name, &[], Some(8), true, None)).starts_with("2 functions"));
+        // The text itself is used by no code, only named by the key.
+        assert!(reason(holders(&name, &[], None, false, None)).starts_with("no functions"));
+        // A name no static points at gives nothing.
+        assert!(reason(holders(&["kOther"], &[], Some(8), false, None)).contains("no static"));
+    }
+
+    #[test]
+    fn nfr6_a_slot_found_in_one_table_reads_the_same_slot_of_another() {
+        // The frame view's OnPaint at 0x101020 is slot 2 of its table at 0x203000. The corner's
+        // table at 0x203100 starts with 0x101040, which only it holds, and keeps its own OnPaint,
+        // 0x101030, in slot 2.
+        let frame: [u32; 3] = [0x101000, 0x101010, 0x101020];
+        let corner: [u32; 3] = [0x101040, 0x101010, 0x101030];
+        let mut parts = vec![
+            (0x101020, user(0x101020, 0x201000)),
+            (0x101040, user(0x101040, 0x201100)),
+            (0x201000, text("BrowserFrameViewWin::OnPaint")),
+            (0x201100, text("CustomFloatingCorner")),
+            (0x203000, table(&frame)),
+            (0x203100, table(&corner)),
+        ];
+        let mut ranges = vec![(0x101020, 0x101028), (0x101040, 0x101048)];
+        for function in [0x101000, 0x101010, 0x101030] {
+            parts.push((function, vec![0xC3]));
+            ranges.push((function, function + 1));
+        }
+        let bytes = module(&parts, &ranges);
+        let pe = PeFile::parse(&bytes).unwrap();
+        let descriptions = [
+            describe("layout.on_paint", trace(&["BrowserFrameViewWin::OnPaint"], &[])),
+            describe(
+                "layout.frame_vtable",
+                How::TableOf {
+                    function: "layout.on_paint".into(),
+                    slot: 2,
+                },
+            ),
+            describe("_corner_first", trace(&["CustomFloatingCorner"], &[])),
+            describe(
+                "layout.corner_vtable",
+                How::TableOf {
+                    function: "_corner_first".into(),
+                    slot: 0,
+                },
+            ),
+            describe(
+                "layout.on_paint_slot",
+                How::SlotOf {
+                    table: "layout.frame_vtable".into(),
+                    function: "layout.on_paint".into(),
+                },
+            ),
+            describe(
+                "layout.corner_paint",
+                How::SlotIn {
+                    table: "layout.corner_vtable".into(),
+                    slot: "layout.on_paint_slot".into(),
+                },
+            ),
+            describe(
+                "x",
+                How::SlotIn {
+                    table: "layout.corner_vtable".into(),
+                    slot: "layout.missing_slot".into(),
+                },
+            ),
+        ];
+        let found = find(&pe, &descriptions);
+        assert_eq!(found.values["layout.on_paint_slot"], 2);
+        assert_eq!(found.values["layout.corner_paint"], 0x101030);
+        assert_eq!(found.not_found["x"], "needs layout.missing_slot, which has no description");
+    }
+
     #[test]
     fn nfr6_a_slot_from_a_public_header_reads_the_table_the_found_function_is_in() {
         // OpenURL is slot 1 of the table at 0x203000. Slot 7 and slot 13 are other functions.
@@ -1012,6 +1266,37 @@ mod tests {
     }
 
     #[test]
+    fn nfr6_a_value_the_runtime_finds_or_does_not_read_is_left_out_of_the_score() {
+        let found = Found {
+            values: BTreeMap::from([("toolbar.get_widget_slot".to_owned(), 0xc)]),
+            not_found: BTreeMap::new(),
+        };
+        let verified = json!({
+            "frame": {},
+            "build": {
+                "layout": {"frame_browser_window_offset": "0x340"},
+                "toolbar": {"get_widget_slot": "0xb"},
+                "tabs": {"tab_at": "0x458950", "tab_collection": "0x30", "close_tab": "0x9fb4c90"},
+            }
+        });
+        let score = score(&found, &verified);
+        let window = &score.groups[WINDOW];
+        // A reflected value that was found is still checked.
+        assert_eq!(window.wrong, ["toolbar.get_widget_slot: found 0xc, verified 0xb"]);
+        assert_eq!(
+            window.not_found,
+            ["tabs.close_tab: no description", "tabs.tab_at: no description"]
+        );
+        assert_eq!(
+            window.left_out,
+            [
+                "layout.frame_browser_window_offset: the runtime finds it in the browser's memory",
+                "tabs.tab_collection: unused, the build has its own GetWebContentsAt"
+            ]
+        );
+    }
+
+    #[test]
     fn nfr6_the_finder_is_scored_value_by_value_against_a_verified_row() {
         let found = Found {
             values: BTreeMap::from([
@@ -1051,6 +1336,7 @@ mod tests {
             ]
         );
         assert_eq!(score.groups[WINDOW].unchecked, ["layout.layout: 0x1234"]);
+        assert!(score.groups.values().all(|group| group.left_out.is_empty()));
         let groups = report(&found);
         assert_eq!(groups["sidebar"].not_found.len(), 1);
         assert!(groups.values().all(|group| group.found.iter().all(|line| !line.starts_with('_'))));
