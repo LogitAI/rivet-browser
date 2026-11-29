@@ -123,11 +123,12 @@ pub(crate) fn value_of(row: &AppWindow, off: &[Part], name: &str) -> Option<usiz
     row_value(row, name)
 }
 
-/// Where a view of `build` keeps its parent and its children. The view walk of `reflect` finds them
-/// at run time from the window's own views: each child of the browser view names it as its parent
-/// right before its list of children. They also follow from where the view keeps its bounds by the
-/// member order of `views::View`, which confirms the walk. So they are not values of the build's
-/// row.
+/// Where a view of `build` keeps its parent and its children. They are found at run time from the
+/// window's own views: by the view walk of `reflect`, and from the browser view the browser's own
+/// function names, each child of which names it as its parent right before its list of children,
+/// confirmed by the views Rivet adds itself. They also follow from where the view keeps its bounds
+/// by the member order of `views::View`, where the row records that. So they are not values of the
+/// build's row, and no field is assumed while none of these is known.
 pub(crate) fn view_fields(build: &crate::builds::Build) -> Option<(usize, usize)> {
     use crate::chromium::view::View;
     let by_bounds = build
@@ -135,21 +136,24 @@ pub(crate) fn view_fields(build: &crate::builds::Build) -> Option<(usize, usize)
         .view_bounds_offset
         .and_then(View::parent_offset)
         .map(|parent| (parent, View::children_offset(parent)));
-    agreed_view_fields(
+    let learned = crate::chromium::window_views::learned_view_fields();
+    // Two live facts that disagreed leave the fields unknown, whatever else is known.
+    if learned == Some(None) {
+        return None;
+    }
+    agreed_view_fields(&[
         crate::chromium::window_views::walked_view_fields(),
+        learned.flatten(),
         by_bounds,
-    )
+    ])
 }
 
-/// The view fields from the walk and from the bounds offset. Both must agree when both are known.
-pub(crate) fn agreed_view_fields(
-    walked: Option<(usize, usize)>,
-    by_bounds: Option<(usize, usize)>,
-) -> Option<(usize, usize)> {
-    match (walked, by_bounds) {
-        (Some(walked), Some(by_bounds)) => (walked == by_bounds).then_some(walked),
-        (walked, by_bounds) => walked.or(by_bounds),
-    }
+/// The view fields every known source gives. All must agree; one alone stands until another is
+/// known.
+pub(crate) fn agreed_view_fields(sources: &[Option<(usize, usize)>]) -> Option<(usize, usize)> {
+    let mut known = sources.iter().flatten();
+    let first = *known.next()?;
+    known.all(|fields| *fields == first).then_some(first)
 }
 
 /// A value named in the test profile's `rivet-spike.txt`.
@@ -852,24 +856,44 @@ mod tests {
     fn nfr6_the_view_walk_gives_the_view_fields_and_the_bounds_offset_confirms_them() {
         // The walk and the bounds offset agree on Chromium 156 and later.
         assert_eq!(
-            agreed_view_fields(Some((0x198, 0x1A0)), Some((0x198, 0x1A0))),
+            agreed_view_fields(&[Some((0x198, 0x1A0)), Some((0x198, 0x1A0))]),
             Some((0x198, 0x1A0))
         );
         // A walk that disagrees with the bounds offset leaves the fields unknown.
         assert_eq!(
-            agreed_view_fields(Some((0x190, 0x198)), Some((0x198, 0x1A0))),
+            agreed_view_fields(&[Some((0x190, 0x198)), Some((0x198, 0x1A0))]),
             None
         );
         // Either alone stands until the other is known.
         assert_eq!(
-            agreed_view_fields(Some((0x190, 0x198)), None),
+            agreed_view_fields(&[Some((0x190, 0x198)), None]),
             Some((0x190, 0x198))
         );
         assert_eq!(
-            agreed_view_fields(None, Some((0x198, 0x1A0))),
+            agreed_view_fields(&[None, Some((0x198, 0x1A0))]),
             Some((0x198, 0x1A0))
         );
-        assert_eq!(agreed_view_fields(None, None), None);
+        assert_eq!(agreed_view_fields(&[None, None]), None);
+    }
+
+    #[test]
+    fn nfr6_a_made_row_takes_the_view_fields_from_the_live_routes_that_agree() {
+        // A row made from the build alone records no bounds offset: the walk and the browser
+        // view part give the fields, and both must agree.
+        assert_eq!(
+            agreed_view_fields(&[Some((0x198, 0x1A0)), Some((0x198, 0x1A0)), None]),
+            Some((0x198, 0x1A0))
+        );
+        assert_eq!(
+            agreed_view_fields(&[None, Some((0x198, 0x1A0)), None]),
+            Some((0x198, 0x1A0))
+        );
+        assert_eq!(
+            agreed_view_fields(&[Some((0x190, 0x198)), Some((0x198, 0x1A0)), None]),
+            None
+        );
+        // Nothing known yet gives no fields, not a guess.
+        assert_eq!(agreed_view_fields(&[None, None, None]), None);
     }
 
     #[test]

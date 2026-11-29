@@ -435,6 +435,131 @@ pub(crate) fn walked_view_fields() -> Option<(usize, usize)> {
     crate::chromium::reflect::walked_fields(fingerprint()?)
 }
 
+/// How far after a `BrowserView` pointer its `views::View` part may begin. `BrowserView` lists
+/// `views::ClientView` after six other bases, so the part follows the pointer the browser's own
+/// `GetBrowserViewForNativeWindow` returns.
+const VIEW_PART_REACH: usize = 0x1000;
+
+/// Where a view keeps its parent and its children, as the live routes below learned them: not yet
+/// (`None`), the fields, or `Some(None)` once two facts disagreed, which keeps them unknown for the
+/// rest of the process.
+static LEARNED: std::sync::Mutex<Option<Option<(usize, usize)>>> = std::sync::Mutex::new(None);
+
+/// The learned state after one more fact: the first fact sets the fields, an agreeing fact keeps
+/// them and a disagreeing fact leaves them unknown for good.
+pub(crate) fn learned_after(
+    state: Option<Option<(usize, usize)>>,
+    fact: (usize, usize),
+) -> Option<Option<(usize, usize)>> {
+    match state {
+        None => Some(Some(fact)),
+        Some(Some(known)) if known == fact => state,
+        Some(_) => Some(None),
+    }
+}
+
+/// Adds one fact about the view fields. Returns whether the fields now stand as `fact`.
+fn note_fields(fact: (usize, usize), how: &str) -> bool {
+    let mut state = LEARNED.lock().unwrap_or_else(|error| error.into_inner());
+    let before = *state;
+    *state = learned_after(before, fact);
+    if *state != before {
+        crate::trace::trace(&format!(
+            "window views: {how} gives the parent at {:#x} and the view list at {:#x}; the view \
+             fields are now {:x?}",
+            fact.0, fact.1, *state
+        ));
+    }
+    *state == Some(Some(fact))
+}
+
+/// What the live routes learned of the view fields: `None` before any fact, `Some(None)` once two
+/// facts disagreed.
+pub(crate) fn learned_view_fields() -> Option<Option<(usize, usize)>> {
+    *LEARNED.lock().unwrap_or_else(|error| error.into_inner())
+}
+
+/// The `views::View` part of the `BrowserView` at `browser_view`, a pointer the browser's own
+/// function gave. It is the one view part within reach after the pointer whose children all name
+/// it and whose parent lists it, and its bounds, where it is laid out, lie inside its parent's.
+/// The fields it shows are learned, and the part is given only while every source of the view
+/// fields agrees with them. Reads memory only.
+pub(crate) fn browser_view_part(browser_view: usize) -> Option<usize> {
+    use crate::chromium::reflect;
+    let live = live()?;
+    let read = |address: usize| live.word(address);
+    let end = browser_view + VIEW_PART_REACH;
+    // Once the fields are learned, later windows are searched at that field alone, which keeps the
+    // search short on the window's thread. The rules for one part stay the same.
+    let parts: Vec<reflect::ViewPart> = match learned_view_fields().flatten() {
+        Some((_, children)) => (browser_view..=end)
+            .step_by(8)
+            .filter_map(|view| reflect::view_part_at(&read, view, children))
+            .take(2)
+            .collect(),
+        None => reflect::view_parts(&read, browser_view, end, 2),
+    };
+    let &[part] = parts.as_slice() else {
+        crate::trace::trace_changed(
+            "browser view part",
+            &format!(
+                "window views: {} view parts after the browser view, not one: {parts:x?}",
+                parts.len()
+            ),
+        );
+        return None;
+    };
+    let fit = reflect::bounds_fit(&read, &part);
+    if fit == Some(false) {
+        crate::trace::trace_changed(
+            "browser view part",
+            &format!("window views: the view part {part:x?} lies outside its parent's bounds"),
+        );
+        return None;
+    }
+    note_fields(
+        (part.parent, part.children),
+        &format!(
+            "the browser view part {:+#x} from the browser view, bounds confirmed {fit:?},",
+            part.view - browser_view
+        ),
+    );
+    let agreed = crate::builds::current()
+        .and_then(crate::features::app_window::view_fields);
+    (agreed == Some((part.parent, part.children))).then_some(part.view)
+}
+
+/// Confirms the view fields with a view Rivet just added to `parent` through Chromium's own
+/// `View::AddChildViewAt`: the child must name the parent at exactly one field, and the parent's
+/// vector right after that field must list the child. Returns whether the fields stand. Reads
+/// memory only.
+pub(crate) fn confirm_child(parent: usize, child: usize) -> bool {
+    let Some(live) = live() else {
+        return false;
+    };
+    let read = |address: usize| live.word(address);
+    let fields = crate::chromium::reflect::fields_from_child(&read, parent, child);
+    match *fields.as_slice() {
+        [fact] => note_fields(fact, "the view Rivet added"),
+        [] => {
+            // A child Chromium added that names its parent nowhere refutes any fields known.
+            let mut state = LEARNED.lock().unwrap_or_else(|error| error.into_inner());
+            *state = Some(None);
+            crate::trace::trace(
+                "window views: the view Rivet added names its parent at no field whose list holds \
+                 it, so the view fields are unknown",
+            );
+            false
+        }
+        _ => {
+            crate::trace::trace(&format!(
+                "window views: the view Rivet added names its parent at {fields:x?}, not one field"
+            ));
+            false
+        }
+    }
+}
+
 /// What the widget path became: the fields found, or that it gave nothing.
 static WIDGET: std::sync::Mutex<(Option<Option<WidgetFields>>, u32)> =
     std::sync::Mutex::new((None, 0));
@@ -609,6 +734,18 @@ mod tests {
         assert_eq!(widget_of(&loose, CONTENTS, PARENT, fields), 0);
         // Only a root view gives the fields.
         assert_eq!(widget_fields(&memory, BROWSER, PARENT), None);
+    }
+
+    #[test]
+    fn nfr6_live_view_field_facts_must_agree_or_leave_the_fields_unknown() {
+        let first = learned_after(None, (0x198, 0x1A0));
+        assert_eq!(first, Some(Some((0x198, 0x1A0))));
+        // A second route that agrees keeps the fields.
+        assert_eq!(learned_after(first, (0x198, 0x1A0)), first);
+        // One that disagrees leaves them unknown, and no later fact brings them back.
+        let refuted = learned_after(first, (0x190, 0x198));
+        assert_eq!(refuted, Some(None));
+        assert_eq!(learned_after(refuted, (0x198, 0x1A0)), Some(None));
     }
 
     #[test]
