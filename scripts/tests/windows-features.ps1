@@ -1875,8 +1875,15 @@ function Invoke-OpenLink($Name, $shots, [string]$Mode) {
     if ($ctx.Hwnd -and $ctx.Hwnd -ne [IntPtr]::Zero) { $dpi = Get-LayoutDpi $ctx; if ($dpi) { $ctx.Dpi = $dpi } }
     if ($null -eq $code) { return @('FAIL', $null, 'the launcher did not finish') }
     if ($code -ne 0) { return @('FAIL', $null, "the launcher exited $code") }
-    if (-not (Send-Flag $ctx 'rivet-tab.txt' 'list')) { return @('NOT_DRIVEN', $null, 'list was not taken') }
-    $urls = @(Get-TabUrls)
+    # A build whose row has no tab getters knows its tabs about a second after the window appears,
+    # so an empty list is asked for again for a few seconds.
+    $urls = @()
+    foreach ($try in 1..10) {
+      if (-not (Send-Flag $ctx 'rivet-tab.txt' 'list')) { return @('NOT_DRIVEN', $null, 'list was not taken') }
+      $urls = @(Get-TabUrls)
+      if ($urls.Count) { break }
+      Start-Sleep -Milliseconds 500
+    }
     $shot = if ($ctx.Hwnd -and $ctx.Hwnd -ne [IntPtr]::Zero) { Get-Capture $ctx (Join-Path $shots "$feature.png") } else { $null }
     $path = if ($shot) { $shot.Path } else { $null }
     if (-not ($urls | Where-Object { $_ -match [regex]::Escape($link) })) { return @('FAIL', $path, "the link is not a tab of the started window: $($urls -join ' ')") }
