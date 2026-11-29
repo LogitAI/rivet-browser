@@ -790,7 +790,11 @@ impl Finder<'_, '_, '_> {
         }
         let (destructors, constructors): (BTreeSet<u32>, BTreeSet<u32>) =
             writers.into_iter().partition(|writer| {
-                self.held(*writer) || self.callers(*writer).iter().any(|caller| self.held(*caller))
+                self.held(*writer)
+                    || self
+                        .callers(*writer)
+                        .iter()
+                        .any(|caller| self.held(*caller))
             });
         Ok((constructors, destructors))
     }
@@ -1939,7 +1943,9 @@ mod tests {
              "names": []}
         ]})
         .to_string();
-        assert!(parse(&nameless).unwrap_err().contains("nothing to look for"));
+        assert!(parse(&nameless)
+            .unwrap_err()
+            .contains("nothing to look for"));
         // A module without the class names gives no tables, so nothing is taken.
         let bytes = shared_name_module();
         let pe = PeFile::parse(&bytes).unwrap();
