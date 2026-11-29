@@ -538,7 +538,10 @@ mod tests {
     fn fr12_a_security_chip_function_is_called_only_after_its_first_bytes_match() {
         let code = [0x56u8, 0x57, 0x53, 0x48];
         let read = |rva: usize, length: usize| code.get(rva..rva + length);
-        assert!(first_bytes_match(&[(0, &code[..2]), (1, &code[1..3])], read));
+        assert!(first_bytes_match(
+            &[(0, &code[..2]), (1, &code[1..3])],
+            read
+        ));
         // A part that was cleared keeps no bytes, and nothing is checked against no bytes.
         assert!(!first_bytes_match(&[(0, &code[..2]), (2, &[][..])], read));
         assert!(!first_bytes_match(&[(0, &[0x41u8][..])], read));
