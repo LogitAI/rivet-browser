@@ -515,24 +515,35 @@ fn base() -> Option<usize> {
     crate::features::tabs::base()
 }
 
-/// Where a View keeps its parent, its children and its bounds in this build.
-fn offsets() -> (usize, usize, usize) {
-    let parent = recorded("vparent").unwrap_or(0x198);
-    let children = recorded("vchildren").unwrap_or(0x1A0);
-    (
+/// Where a View keeps its parent, its children and its bounds in this build, once they are known
+/// from the live views or the row. `None` before that: no view is read or moved on a guess.
+fn offsets() -> Option<(usize, usize, usize)> {
+    let parent = recorded("vparent")?;
+    let children = recorded("vchildren")?;
+    Some((
         parent,
         children,
-        recorded("vbounds").unwrap_or(parent + 0x30),
-    )
+        recorded("vbounds").unwrap_or(crate::chromium::view::View::bounds_offset(parent)),
+    ))
+}
+
+/// The parent of a view, or `None` while the view fields are unknown.
+unsafe fn parent_of(view: usize) -> Option<usize> {
+    word(view + offsets()?.0)
 }
 
 unsafe fn bounds_of(view: usize) -> [i32; 4] {
-    *((view + offsets().2) as *const [i32; 4])
+    match offsets() {
+        Some((_, _, bounds)) => *((view + bounds) as *const [i32; 4]),
+        None => [0; 4],
+    }
 }
 
 /// The children of a view. The list is (begin, end, capacity) or (begin, count, capacity), by build.
 unsafe fn children_of(view: usize) -> Vec<usize> {
-    let offset = offsets().1;
+    let Some((_, offset, _)) = offsets() else {
+        return Vec::new();
+    };
     let begin = word(view + offset).unwrap_or(0);
     let second = word(view + offset + 8).unwrap_or(0);
     let capacity = word(view + offset + 16).unwrap_or(0);
@@ -583,26 +594,13 @@ unsafe fn holds(view: usize, page: usize, size: usize) -> bool {
         .any(|offset| word(view + offset) == Some(page))
 }
 
-/// The browser view's `views::View` of a window.
+/// The browser view's `views::View` of a window: the one view part after the `BrowserView` the
+/// browser's own function names, whose children name it and whose parent lists it. Finding it
+/// also learns where a view keeps its parent and children, and the part is given only while that
+/// agrees with every other source of the fields.
 unsafe fn browser_view(window: HWND) -> Option<usize> {
-    let base = base()?;
-    let end = base + crate::chromium::image::recorded().map_or(0, |image| image.size);
-    let part = crate::features::tabs::browser_view(window)? as usize;
-    for step in (0..0x2000usize).step_by(8) {
-        let q = part.wrapping_sub(0x1000).wrapping_add(step);
-        if !word(q).is_some_and(|vptr| vptr > base && vptr < end) {
-            continue;
-        }
-        let children = children_of(q);
-        if (3..=64).contains(&children.len())
-            && children
-                .iter()
-                .all(|child| word(*child).is_some_and(|vptr| vptr > base && vptr < end))
-        {
-            return Some(q);
-        }
-    }
-    None
+    let object = crate::features::tabs::browser_view(window)? as usize;
+    crate::chromium::window_views::browser_view_part(object)
 }
 
 /// `ContentsWebView::SetWebContents`, a function of the class or a slot of its vtable, by build.
@@ -634,11 +632,14 @@ unsafe fn set_bounds(view: usize, rect: [i32; 4]) {
         )(view, &rect);
         return;
     }
+    let Some((_, _, bounds)) = offsets() else {
+        return;
+    };
     let previous = bounds_of(view);
     if previous == rect {
         return;
     }
-    *((view + offsets().2) as *mut [i32; 4]) = rect;
+    *((view + bounds) as *mut [i32; 4]) = rect;
     if let Some(slot) = recorded("bounds_slot") {
         let function = *((*(view as *const usize) + slot * 8) as *const usize);
         std::mem::transmute::<usize, unsafe extern "system" fn(usize, *const [i32; 4])>(function)(
@@ -721,9 +722,8 @@ pub(crate) fn grid_bounds(grid: &Grid, full: [i32; 4], rail: i32) -> Vec<(usize,
 
 /// The offset of a view's parent from `ancestor`, summing the bounds of the views between them.
 unsafe fn offset_in(view: usize, ancestor: usize) -> [i32; 2] {
-    let parent_offset = offsets().0;
     let (mut x, mut y) = (0, 0);
-    let mut at = word(view + parent_offset).unwrap_or(0);
+    let mut at = parent_of(view).unwrap_or(0);
     for _ in 0..16 {
         if at == 0 || at == ancestor {
             break;
@@ -731,7 +731,7 @@ unsafe fn offset_in(view: usize, ancestor: usize) -> [i32; 2] {
         let bounds = bounds_of(at);
         x += bounds[0];
         y += bounds[1];
-        at = word(at + parent_offset).unwrap_or(0);
+        at = parent_of(at).unwrap_or(0);
     }
     [x, y]
 }
@@ -739,7 +739,7 @@ unsafe fn offset_in(view: usize, ancestor: usize) -> [i32; 2] {
 /// The page area `full` of the page view `main` over a small inset of its container, which
 /// otherwise shows as a band around the page.
 unsafe fn fitted(main: usize, full: [i32; 4]) -> [i32; 4] {
-    let container = word(main + offsets().0)
+    let container = parent_of(main)
         .filter(|parent| *parent != 0)
         .map(|parent| bounds_of(parent));
     container.map_or(full, |container| {
@@ -765,7 +765,7 @@ unsafe fn area_of(split: &Split) -> Option<[i32; 4]> {
         let parent = [ox - now[0], oy - now[1]];
         let full = crate::features::page_view::page_view_rect(panel, parent, 0);
         *FULL.lock().unwrap_or_else(|error| error.into_inner()) = full;
-        let container = word(split.main + offsets().0)
+        let container = parent_of(split.main)
             .filter(|parent| *parent != 0)
             .map(|parent| bounds_of(parent));
         // The page view's parent spans the window, so its width is the browser's own.
@@ -849,7 +849,7 @@ unsafe fn place(split: &Split) -> bool {
                     .into_iter()
                     .map(|child| bounds_of(child))
                     .collect::<Vec<_>>(),
-                word(view + offsets().0).filter(|p| *p != 0).map(|p| bounds_of(p))
+                parent_of(view).filter(|p| *p != 0).map(|p| bounds_of(p))
             ),
         );
         // Bounds that are already right are not set again, so a layout does not ask for another one.
@@ -1196,6 +1196,13 @@ unsafe fn new_view(window: HWND, parent: usize, source: usize) -> Option<usize> 
     crate::features::tabs::function::<unsafe extern "system" fn(usize, usize, usize) -> usize>(
         base, add,
     )(parent, view, children);
+    // Rivet knows both ends of this parent and child, so the view fields are confirmed once more
+    // by the view's own memory. A view whose memory disagrees is taken out again.
+    if !crate::chromium::window_views::confirm_child(parent, view) {
+        crate::trace::trace("second view: the added view does not confirm the view fields");
+        destroy_view(parent, view);
+        return None;
+    }
     if let Some(behaviour) = recorded("focus_behavior") {
         // `FocusBehavior::ALWAYS`: a click or `RequestFocus` may give this view the keyboard.
         crate::features::tabs::function::<unsafe extern "system" fn(usize, i32)>(base, behaviour)(
@@ -1744,7 +1751,6 @@ pub(crate) unsafe fn set_share(window: HWND, share: u32) -> bool {
 
 /// The window position of a view's origin in DIPs, summing the bounds of it and its ancestors.
 unsafe fn window_origin(view: usize) -> [i32; 2] {
-    let parent_offset = offsets().0;
     let (mut x, mut y, mut at) = (0, 0, view);
     for _ in 0..16 {
         if at == 0 {
@@ -1753,7 +1759,7 @@ unsafe fn window_origin(view: usize) -> [i32; 2] {
         let bounds = bounds_of(at);
         x += bounds[0];
         y += bounds[1];
-        at = word(at + parent_offset).unwrap_or(0);
+        at = parent_of(at).unwrap_or(0);
     }
     [x, y]
 }
