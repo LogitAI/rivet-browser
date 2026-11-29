@@ -4378,8 +4378,10 @@ unsafe fn handle(window: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> 
             timed(Counter::ListMicros, || {
                 crate::features::tab_list::tick(window)
             });
-            // An address opened before the window's active page was known opens once it is.
+            // An address opened before the window's active page was known opens once it is, and a
+            // Mini Window link's tab pops out once the tab list is known.
             crate::features::navigation::open_waiting(window);
+            crate::features::link_rules::pop_out_waiting(window);
             timed(Counter::FollowMicros, || {
                 crate::features::command_bar::tick(window);
                 // An extension page may load into the browser's side panel some time after the
