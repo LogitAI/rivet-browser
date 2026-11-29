@@ -2,14 +2,16 @@
 //!
 //! Rivet leaves Chromium's own frame layout alone. It works out the page panel of each window from
 //! the window's client area and the appbar's width, and records it here for every surface that
-//! sits on the panel. The frame view's functions are only found, so a view's window can be told,
-//! and the frame paint takes the window's colours.
+//! sits on the panel. The frame view's functions are only found, so the frame paint takes the
+//! window's colours. A view's window is the Rivet window whose widget holds the view.
 //!
 //! The vtable layout is private to each Chromium build. Rivet only attaches to builds whose module
-//! contents match an entry of the supported-build table exactly, and leaves every other build
-//! untouched.
+//! matches an entry of the supported-build table, and leaves every other build untouched. The frame
+//! view's class table is the one the window's live frame view has, and it must keep the entry's
+//! client view function.
 
 use std::ffi::c_void;
+use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::OnceLock;
 
 use rivet_platform_windows::chrome_build::{self, ChromeBuild};
@@ -35,16 +37,29 @@ pub(crate) fn needs_layout(build: &Build) -> Needs {
     });
     match entry {
         Some(entry) => {
-            let prologue: &'static [u8] = Box::leak(
-                chrome_build::hex(&entry.hwnd_for_view_prologue)
-                    .unwrap_or_default()
-                    .into_boxed_slice(),
-            );
-            Needs::targets(vec![
-                Target::new("frame view vtable", entry.frame_view_vtable as usize, &[]),
-                Target::new("client view bounds", entry.client_view_bounds as usize, &[]),
-                Target::new("hwnd for view", entry.hwnd_for_view as usize, prologue),
-            ])
+            let mut targets = Vec::new();
+            // The class table is read from the live frame view where the entry leaves it out.
+            if let Some(table) = entry.frame_view_vtable {
+                targets.push(Target::new("frame view vtable", table as usize, &[]));
+            }
+            targets.push(Target::new(
+                "client view bounds",
+                entry.client_view_bounds as usize,
+                &[],
+            ));
+            // A view's window is told by its widget where the entry leaves the helper out.
+            if let Some(helper) = entry.hwnd_for_view {
+                let prologue: &'static [u8] = Box::leak(
+                    entry
+                        .hwnd_for_view_prologue
+                        .as_deref()
+                        .and_then(chrome_build::hex)
+                        .unwrap_or_default()
+                        .into_boxed_slice(),
+                );
+                targets.push(Target::new("hwnd for view", helper as usize, prologue));
+            }
+            Needs::targets(targets)
         }
         None => Needs {
             policy: Err("the frame table has no entry for this build"),
@@ -92,10 +107,42 @@ pub(crate) fn needs_caption_paint(build: &Build) -> Needs {
     )
 }
 
-/// The frame view's class table: the row's, read again from the window's live frame view.
+/// The frame view's class table: the one the window's live frame view begins with, settled with
+/// the row's and the frame entry's. The live table counts only when its client view slot holds the
+/// frame entry's `GetBoundsForClientView`, so the table of a view that only carries a frame view's
+/// name is never patched. The paint slot is checked against `layout.on_paint` where it is patched.
 fn frame_table() -> usize {
     use crate::chromium::live_tables;
-    live_tables::table(bv().frame_vtable, live_tables::found().frame)
+    let (Some(Ok(hook)), Some(image)) = (HOOK.get(), image::recorded()) else {
+        return crate::builds::ABSENT;
+    };
+    let live = live_tables::found().frame;
+    let confirmed = live.is_some_and(|table| unsafe {
+        image.points_to(
+            table + hook.client_view_slot * 8,
+            hook.client_view_bounds,
+        )
+    });
+    let row = bv()
+        .frame_vtable
+        .filter(|table| *table != crate::builds::ABSENT)
+        .or(hook.frame_view_vtable);
+    settle_frame_table(live, confirmed, row).unwrap_or(crate::builds::ABSENT)
+}
+
+/// One frame view class table from the live frame view's, whether that one keeps the frame
+/// entry's client view function, and the row's. A live table that does not is used by no one, and
+/// neither is the row's then. Otherwise both must agree when both are known; a row without one
+/// takes the live table, and a build where no live view gave one keeps the row's.
+pub(crate) fn settle_frame_table(
+    live: Option<usize>,
+    confirmed: bool,
+    row: Option<usize>,
+) -> Option<usize> {
+    match live {
+        Some(_) if !confirmed => None,
+        live => crate::chromium::live_tables::settle_table(live, row),
+    }
 }
 
 /// The caption buttons' class table, settled with the live buttons' as `frame_table` is.
@@ -188,11 +235,76 @@ fn lifted_client(bounds: Rect) -> Rect {
 
 type HwndForView = unsafe extern "system" fn(*const c_void) -> HWND;
 
+/// What the frame entry of the loaded build gives.
 struct Hook {
-    hwnd_for_view: HwndForView,
+    /// `views::HWNDForView`, where the entry has it.
+    hwnd_for_view: Option<HwndForView>,
+    /// The frame view's class table, where the entry has it, as an offset in the module.
+    frame_view_vtable: Option<usize>,
+    /// The slot of `GetBoundsForClientView` in the frame view's class table, and that function as
+    /// an offset in the module.
+    client_view_slot: usize,
+    client_view_bounds: usize,
 }
 
 static HOOK: OnceLock<Result<Hook, String>> = OnceLock::new();
+
+/// What the widget route and the entry's `views::HWNDForView` have shown of each other.
+static WINDOW_ROUTES: AtomicU8 = AtomicU8::new(ROUTES_UNKNOWN);
+const ROUTES_UNKNOWN: u8 = 0;
+const ROUTES_AGREE: u8 = 1;
+const ROUTES_DISAGREE: u8 = 2;
+
+/// One window for a view from the widget route, which knows only Rivet's windows, and the frame
+/// entry's `views::HWNDForView`, which knows every window, both as handles with zero for none.
+/// Where both name a window they must name the same one. Once they have not, neither is used again
+/// and no view has a window, so nothing is painted or placed for a window that may be the wrong
+/// one. `None` for a view of no window.
+pub(crate) fn settle_window(
+    by_widget: usize,
+    by_helper: Option<usize>,
+    routes: &AtomicU8,
+) -> Option<usize> {
+    if routes.load(Ordering::Relaxed) == ROUTES_DISAGREE {
+        return None;
+    }
+    let by_widget = (by_widget != 0).then_some(by_widget);
+    let by_helper = by_helper.filter(|window| *window != 0);
+    match (by_widget, by_helper) {
+        (Some(widget), Some(helper)) if widget != helper => {
+            routes.store(ROUTES_DISAGREE, Ordering::Relaxed);
+            None
+        }
+        (Some(widget), Some(_)) => {
+            routes.store(ROUTES_AGREE, Ordering::Relaxed);
+            Some(widget)
+        }
+        (widget, helper) => widget.or(helper),
+    }
+}
+
+/// The window `view` belongs to, once the frame entry is matched: the Rivet window whose widget
+/// holds the view, settled with the entry's `views::HWNDForView` where it has one. `None` for a
+/// view of no window, and, without that helper, for a view of a window that is not Rivet's.
+unsafe fn window_of(view: *const c_void) -> Option<HWND> {
+    let Some(Ok(hook)) = HOOK.get() else {
+        return None;
+    };
+    if view.is_null() {
+        return None;
+    }
+    let by_widget = crate::features::widgets::rivet_window_holding(view) as usize;
+    let by_helper = hook.hwnd_for_view.map(|helper| helper(view) as usize);
+    let before = WINDOW_ROUTES.load(Ordering::Relaxed);
+    let window = settle_window(by_widget, by_helper, &WINDOW_ROUTES);
+    if before != ROUTES_DISAGREE && WINDOW_ROUTES.load(Ordering::Relaxed) == ROUTES_DISAGREE {
+        crate::trace::trace(&format!(
+            "frame: the view's widget names window {by_widget:#x} where HWNDForView gives \
+             {by_helper:x?}, so neither is used"
+        ));
+    }
+    window.map(|window| window as HWND)
+}
 
 type OnPaint = unsafe extern "system" fn(*const c_void, *const c_void);
 type GetProvider = unsafe extern "system" fn(*const c_void) -> *const u8;
@@ -297,10 +409,7 @@ unsafe fn frame_slots(provider: *const u8) -> Vec<(*mut u32, u32)> {
 unsafe extern "system" fn on_paint(view: *const c_void, canvas: *const c_void) {
     let (original, provider_of, draw_color, paint) =
         PAINT.get().expect("patched after it is stored");
-    let colour = match HOOK.get() {
-        Some(Ok(hook)) => paint((hook.hwnd_for_view)(view)),
-        _ => None,
-    };
+    let colour = window_of(view).and_then(|window| paint(window));
     let provider = provider_of(view);
     let Some(colour) = colour.filter(|_| !provider.is_null()) else {
         return original(view, canvas);
@@ -321,11 +430,11 @@ static CORNER_ORIGINAL: std::sync::atomic::AtomicUsize = std::sync::atomic::Atom
 unsafe extern "system" fn corner_paint(view: *const c_void, canvas: *const c_void) {
     let original: OnPaint =
         std::mem::transmute(CORNER_ORIGINAL.load(std::sync::atomic::Ordering::Relaxed));
-    let colour = match (HOOK.get(), PAINT.get()) {
-        (Some(Ok(hook)), Some((_, provider_of, _, paint))) => {
-            paint((hook.hwnd_for_view)(view)).map(|colour| (colour, provider_of(view)))
-        }
-        _ => None,
+    let colour = match PAINT.get() {
+        Some((_, provider_of, _, paint)) => window_of(view)
+            .and_then(|window| paint(window))
+            .map(|colour| (colour, provider_of(view))),
+        None => None,
     };
     let Some((colour, provider)) = colour.filter(|(_, provider)| !provider.is_null()) else {
         return original(view, canvas);
@@ -476,9 +585,12 @@ unsafe fn find() -> Result<Hook, String> {
         build.browser, build.version
     ));
     Ok(Hook {
-        hwnd_for_view: std::mem::transmute::<usize, HwndForView>(
-            image.base + build.hwnd_for_view as usize,
-        ),
+        hwnd_for_view: build.hwnd_for_view.map(|helper| {
+            std::mem::transmute::<usize, HwndForView>(image.base + helper as usize)
+        }),
+        frame_view_vtable: build.frame_view_vtable.map(|table| table as usize),
+        client_view_slot: build.client_view_slot as usize,
+        client_view_bounds: build.client_view_bounds as usize,
     })
 }
 
@@ -491,16 +603,25 @@ fn log(message: &str) {
     unsafe { windows_sys::Win32::System::Diagnostics::Debug::OutputDebugStringW(text.as_ptr()) };
 }
 
-/// Checks that the loaded module is the recorded build: the frame view's client view slot must
-/// still point at the recorded function, and the helper must start with the recorded
-/// instructions.
+/// Checks that the loaded module is the recorded build. Where the entry has the frame view's class
+/// table, its client view slot must still point at the recorded function; without it the function
+/// must lie in the module, and the live frame view's table is checked against it once it is read.
+/// Where the entry has the helper, it must start with the recorded instructions.
 unsafe fn matches(image: &Image, build: &ChromeBuild) -> bool {
-    let Some(expected) = chrome_build::hex(&build.hwnd_for_view_prologue) else {
-        return false;
+    let bounds = build.client_view_bounds as usize;
+    let table = match build.frame_view_vtable {
+        Some(table) => image.points_to(table as usize + build.client_view_slot as usize * 8, bounds),
+        None => bounds != 0 && image.at(bounds, 1).is_some(),
     };
-    let slot = build.frame_view_vtable as usize + build.client_view_slot as usize * 8;
-    image.points_to(slot, build.client_view_bounds as usize)
-        && image.has(build.hwnd_for_view as usize, &expected)
+    let helper = match build.hwnd_for_view {
+        Some(helper) => build
+            .hwnd_for_view_prologue
+            .as_deref()
+            .and_then(chrome_build::hex)
+            .is_some_and(|expected| image.has(helper as usize, &expected)),
+        None => true,
+    };
+    table && helper
 }
 
 /// `156.0.8078.48` as the four numbers of a file version.
@@ -572,6 +693,82 @@ mod tests {
     }
 
     #[test]
+    fn nfr6_a_views_window_from_its_widget_must_agree_with_hwnd_for_view() {
+        let routes = AtomicU8::new(ROUTES_UNKNOWN);
+        // Without the helper, only the views of a Rivet window have a window.
+        assert_eq!(settle_window(0x77, None, &routes), Some(0x77));
+        assert_eq!(settle_window(0, None, &routes), None);
+        // The helper alone still names any window, before the widget route knows one.
+        assert_eq!(settle_window(0, Some(0x88), &routes), Some(0x88));
+        assert_eq!(settle_window(0, Some(0), &routes), None);
+        assert_eq!(settle_window(0x77, Some(0x77), &routes), Some(0x77));
+        assert_eq!(routes.load(Ordering::Relaxed), ROUTES_AGREE);
+        // Once they disagree, no view has a window again.
+        assert_eq!(settle_window(0x77, Some(0x88), &routes), None);
+        assert_eq!(settle_window(0x77, Some(0x77), &routes), None);
+        assert_eq!(settle_window(0x77, None, &routes), None);
+    }
+
+    #[test]
+    fn nfr6_the_frame_table_is_the_live_frame_views_once_its_client_view_slot_confirms_it() {
+        let (live, other) = (0x10_8000, 0x10_9000);
+        assert_eq!(settle_frame_table(Some(live), true, None), Some(live));
+        assert_eq!(settle_frame_table(Some(live), true, Some(live)), Some(live));
+        assert_eq!(settle_frame_table(Some(live), true, Some(other)), None);
+        // A live table without the entry's client view function is used by no one.
+        assert_eq!(settle_frame_table(Some(other), false, None), None);
+        assert_eq!(settle_frame_table(Some(other), false, Some(other)), None);
+        // Before a live frame view is read, the row's table stands.
+        assert_eq!(settle_frame_table(None, false, Some(live)), Some(live));
+        assert_eq!(settle_frame_table(None, false, None), None);
+    }
+
+    #[test]
+    fn nfr6_a_frame_entry_without_its_table_or_helper_matches_by_its_client_view_function() {
+        let mut memory = vec![0u64; 0x400];
+        let base = memory.as_mut_ptr() as usize;
+        let image = Image {
+            base,
+            size: memory.len() * 8,
+        };
+        // The table at 0x100 keeps the client view function, at 0x1800, in slot 3.
+        memory[0x100 / 8 + 3] = (base + 0x1800) as u64;
+        memory[0x200 / 8] = u64::from_le_bytes([0x48, 0x83, 0xec, 0x28, 0, 0, 0, 0]);
+        let mut entry = ChromeBuild {
+            browser: "Browser".into(),
+            version: "1.2.3.4".into(),
+            module: "browser.dll".into(),
+            frame_view_vtable: None,
+            client_view_slot: 3,
+            client_view_bounds: 0x1800,
+            hwnd_for_view: None,
+            hwnd_for_view_prologue: None,
+        };
+        unsafe {
+            assert!(matches(&image, &entry));
+            // The function must lie in the module.
+            entry.client_view_bounds = 0x4000;
+            assert!(!matches(&image, &entry));
+            entry.client_view_bounds = 0x1800;
+            // An entry with the table still checks its slot.
+            entry.frame_view_vtable = Some(0x100);
+            assert!(matches(&image, &entry));
+            entry.frame_view_vtable = Some(0x108);
+            assert!(!matches(&image, &entry));
+            entry.frame_view_vtable = Some(0x100);
+            // An entry with the helper still checks its first bytes.
+            entry.hwnd_for_view = Some(0x200);
+            entry.hwnd_for_view_prologue = Some("4883ec28".into());
+            assert!(matches(&image, &entry));
+            entry.hwnd_for_view_prologue = Some("4883ec38".into());
+            assert!(!matches(&image, &entry));
+            entry.hwnd_for_view_prologue = None;
+            assert!(!matches(&image, &entry));
+        }
+        drop(memory);
+    }
+
+    #[test]
     fn fr12_caption_ink_is_independent_of_window_activation() {
         assert_eq!(caption_ink(), 0xff1a_1a1a);
     }
@@ -635,7 +832,8 @@ unsafe extern "system" fn caption_paint(button: *const c_void, canvas: *const c_
     let (original, provider_of) = CAPTION_PAINT_HOOK
         .get()
         .expect("patched after it is stored");
-    let rivet = matches!((HOOK.get(), PAINT.get()), (Some(Ok(hook)), Some((_, _, _, paint))) if paint((hook.hwnd_for_view)(button)).is_some());
+    let window = window_of(button);
+    let rivet = matches!((window, PAINT.get()), (Some(window), Some((_, _, _, paint))) if paint(window).is_some());
     if !rivet {
         return original(button, canvas);
     }
@@ -651,12 +849,8 @@ unsafe extern "system" fn caption_paint(button: *const c_void, canvas: *const c_
         .map(|slot| (slot, slot.read()))
         .collect();
     // The glyphs are white on the dark row of a page in developer mode.
-    let ink = match HOOK.get() {
-        Some(Ok(hook))
-            if crate::features::dev_page::window_in_dev_mode((hook.hwnd_for_view)(button)) =>
-        {
-            0xffff_ffff
-        }
+    let ink = match window {
+        Some(window) if crate::features::dev_page::window_in_dev_mode(window) => 0xffff_ffff,
         _ => caption_ink(),
     };
     for (slot, _) in &saved {
@@ -696,12 +890,10 @@ pub unsafe fn install_caption_paint() -> Result<(), String> {
     )
 }
 
-/// The window a view belongs to, once the frame view's functions are found.
+/// The window a view belongs to, once the frame view's functions are found. Every caller only acts
+/// on a Rivet window, and without the entry's `views::HWNDForView` only those are known.
 pub unsafe fn hwnd_of_view(view: *const c_void) -> Option<HWND> {
-    match HOOK.get() {
-        Some(Ok(hook)) => Some((hook.hwnd_for_view)(view)),
-        _ => None,
-    }
+    window_of(view)
 }
 
 /// Forgets a window that is going away, so its panel is never used again.

@@ -211,8 +211,12 @@ pub const ROW_FEATURES: &[RowFeature] = &[
 /// The browser view's browser, the browser's tab strip model and the model's active page are
 /// learned from the window's live objects: the one browser among the view's fields whose model
 /// holds a delegate that holds the browser back and holds one tab, which holds its model and one
-/// page, confirmed by the model's own `GetWebContentsAt`. A runtime from before this cannot read a
-/// row without them, so it refuses the row and opens its held build instead of guessing.
+/// page, confirmed by the model's own `GetWebContentsAt`. The frame view's class table is the first
+/// word of the window's live frame view, the child of the browser view's parent named as a frame
+/// view, confirmed by its client view slot holding `frame.client_view_bounds` and its paint slot
+/// holding `layout.on_paint`. A view's window is the Rivet window whose browser view is in the same
+/// widget, so `views::HWNDForView` is not needed. A runtime from before this cannot read a row
+/// without them, so it refuses the row and opens its held build instead of guessing.
 pub const REFLECTED: &[&str] = &[
     "layout.frame_browser_window_offset",
     "layout.view_bounds_offset",
@@ -223,6 +227,10 @@ pub const REFLECTED: &[&str] = &[
     "tabs.active_web_contents",
     "navigation.active_web_contents",
     "side_panel.browser_offset",
+    "layout.frame_vtable",
+    "frame.frame_view_vtable",
+    "frame.hwnd_for_view",
+    "frame.hwnd_for_view_prologue",
 ];
 
 /// Values the runtime finds itself only while another value of the row says so, and a row may
@@ -469,7 +477,7 @@ mod tests {
             "address suggestions"
         );
         // The frame has no switch: the window cannot do without it.
-        for core in ["layout.frame_vtable", "tabs.tab_count"] {
+        for core in ["frame.client_view_bounds", "tabs.tab_count"] {
             assert!(feature_of(core).is_none(), "{core}");
             assert!(!is_reflected(core), "{core}");
         }
@@ -563,6 +571,28 @@ mod tests {
         assert!(unused(&with, "tabs.tab_count").is_none());
         // Tab control still has no switch.
         assert!(!is_reflected_in(&with, "tabs.tab_at"));
+    }
+
+    #[test]
+    fn nfr6_the_frame_table_and_hwnd_for_view_are_found_live_so_a_row_may_leave_them_out() {
+        for path in [
+            "layout.frame_vtable",
+            "frame.frame_view_vtable",
+            "frame.hwnd_for_view",
+            "frame.hwnd_for_view_prologue",
+        ] {
+            assert!(is_reflected(path), "{path}");
+            assert!(feature_of(path).is_none(), "{path}");
+        }
+        // The values that confirm them stay values of the row.
+        for path in [
+            "frame.client_view_bounds",
+            "frame.client_view_slot",
+            "layout.on_paint",
+            "layout.on_paint_slot",
+        ] {
+            assert!(!is_reflected(path), "{path}");
+        }
     }
 
     #[test]
