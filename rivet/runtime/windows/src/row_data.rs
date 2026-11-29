@@ -465,6 +465,24 @@ mod tests {
     }
 
     #[test]
+    fn nfr6_a_row_without_the_frame_table_or_hwnd_for_view_is_not_blocked() {
+        // The frame view's class table is read from the window's live frame view and a view's
+        // window is told by its widget, so a row and its frame entry may leave them out.
+        let mut row = builds::EDGE.to_row();
+        row["layout"].as_object_mut().unwrap().remove("frame_vtable");
+        let build = builds::Build::from_row(&row).expect("a row without the frame table reads");
+        assert_eq!(build.layout.frame_vtable, None);
+        let mut frame = frame();
+        for key in ["frame_view_vtable", "hwnd_for_view", "hwnd_for_view_prologue"] {
+            frame.as_object_mut().unwrap().remove(key);
+        }
+        let rows = table_rows(&json!({"rows": [{"frame": frame, "build": row}]}));
+        assert!(rows.refused.is_empty(), "{:?}", rows.refused);
+        assert_eq!(rows.frames[0].frame_view_vtable, None);
+        assert_eq!(rows.frames[0].hwnd_for_view, None);
+    }
+
+    #[test]
     fn nfr6_a_field_this_runtime_does_not_know_is_ignored() {
         // A table written for a newer runtime still serves this one.
         let mut row = builds::CHROME.to_row();

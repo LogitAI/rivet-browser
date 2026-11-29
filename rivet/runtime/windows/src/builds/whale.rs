@@ -358,7 +358,7 @@ pub static WHALE: Build = Build {
         draw_color: 0x9bc45b0,
         draw_color_prologue: &[0x56, 0x57, 0x48, 0x83, 0xEC, 0x38],
         frame_ids: &[0x13C, 0x13D, 0x140, 321, 0x144],
-        frame_vtable: 0x0FB1_7440,
+        frame_vtable: Some(0x0FB1_7440),
         // Slot 74 of this caption vtable reads members Chromium's `WindowsCaptionButton` does not
         // have, so the caption buttons' size is the browser's own and stays out.
         caption_vtable: 0xfb15d60,

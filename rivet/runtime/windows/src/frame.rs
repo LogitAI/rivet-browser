@@ -2446,6 +2446,17 @@ pub(crate) fn rivet_windows() -> Vec<HWND> {
     })
 }
 
+/// `rivet_windows`, or none while the record of windows is being changed: the browser's paint and
+/// layout, which ask for it, may run inside such a change.
+pub(crate) fn rivet_windows_now() -> Vec<HWND> {
+    APPBARS.with(|appbars| {
+        appbars
+            .try_borrow()
+            .map(|appbars| appbars.keys().map(|window| *window as HWND).collect())
+            .unwrap_or_default()
+    })
+}
+
 /// Traces what kind of window `window` is, read only on a worker thread: its title, rect and the
 /// class names near its `HWNDMessageHandler`. For a new window that holds a page but is not a
 /// browser view's.
