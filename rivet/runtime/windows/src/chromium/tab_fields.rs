@@ -24,9 +24,13 @@
 //! objects leave the step unknown, and learning tries again later. What is learned is then
 //! confirmed by a second fact: the model's own `GetWebContentsAt` must give the active tab's page
 //! among its pages. Where the row still has the getters, they must give the same objects.
+//!
+//! A search that gives nothing says why: which step found nothing or found two, so a trace shows
+//! what the window holds differently.
 
 use std::cell::{Cell, RefCell};
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
+use std::fmt;
 use std::time::{Duration, Instant};
 
 /// Reads of the browser's memory that learning needs.
@@ -115,6 +119,158 @@ pub(crate) fn only_one<T>(candidates: Vec<(usize, usize, T)>) -> Option<(Vec<usi
     found
 }
 
+/// The first two different objects among candidates in field order, as their first fields and the
+/// objects, or `None` when there are not two.
+fn two_different<T>(candidates: &[(usize, usize, T)]) -> Option<([usize; 2], [usize; 2])> {
+    let (first_field, first, _) = candidates.first()?;
+    let (second_field, second, _) = candidates
+        .iter()
+        .find(|(_, object, _)| object != first)?;
+    Some(([*first_field, *second_field], [*first, *second]))
+}
+
+/// Why a model gave no tab.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum TabWhy {
+    /// No object the model holds holds the model back.
+    NoTab,
+    /// Objects hold the model back, but none holds exactly one page: the first of them and how
+    /// many different pages it holds.
+    Pages { tab: usize, pages: usize },
+    /// The model holds more than one tab, and not as the active and anchor tab of the selection
+    /// side by side: the fields that hold them and how many different tabs.
+    Tabs { fields: Vec<usize>, tabs: usize },
+}
+
+impl TabWhy {
+    /// How far the step got, so the reason of the object that got furthest is the one told.
+    fn depth(&self) -> u8 {
+        match self {
+            TabWhy::NoTab => 0,
+            TabWhy::Pages { .. } => 1,
+            TabWhy::Tabs { .. } => 2,
+        }
+    }
+}
+
+impl fmt::Display for TabWhy {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            TabWhy::NoTab => write!(f, "no object it holds holds it back as a tab"),
+            TabWhy::Pages { tab, pages } => write!(
+                f,
+                "its tab {tab:#x} holds {pages} different pages, not one"
+            ),
+            TabWhy::Tabs { fields, tabs } => write!(
+                f,
+                "it holds {tabs} different tabs at {fields:x?}, not one tab or an active and \
+                 anchor tab side by side"
+            ),
+        }
+    }
+}
+
+/// Why a browser gave no tab strip model.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum ModelWhy {
+    /// No word of the browser leads to an object holding a delegate that holds the browser back.
+    NoDelegate,
+    /// Objects with such a delegate hold no tab: how many fields lead to one, and the object that
+    /// got furthest with why.
+    NoTab {
+        fields: usize,
+        model: usize,
+        why: TabWhy,
+    },
+    /// Two different objects with such a delegate both hold a tab, at these fields.
+    TwoModels {
+        fields: [usize; 2],
+        models: [usize; 2],
+    },
+}
+
+impl ModelWhy {
+    fn depth(&self) -> u8 {
+        match self {
+            ModelWhy::NoDelegate => 0,
+            ModelWhy::NoTab { why, .. } => 1 + why.depth(),
+            ModelWhy::TwoModels { .. } => 4,
+        }
+    }
+}
+
+impl fmt::Display for ModelWhy {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            ModelWhy::NoDelegate => {
+                write!(f, "no object it holds has a delegate that holds it back")
+            }
+            ModelWhy::NoTab { fields, model, why } => write!(
+                f,
+                "{fields} of its fields lead to an object with its delegate and none holds a \
+                 tab; the model {model:#x}: {why}"
+            ),
+            ModelWhy::TwoModels { fields, models } => write!(
+                f,
+                "two objects at {:#x} and {:#x} ({:#x} and {:#x}) both hold its delegate and a tab",
+                fields[0], fields[1], models[0], models[1]
+            ),
+        }
+    }
+}
+
+/// Why learning from a browser view gave nothing.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Why {
+    /// No object among the view's fields leads to a model: how many object fields the view has,
+    /// and the one that got furthest as (field, object, why), unless none got past the delegate.
+    NoBrowser {
+        fields: usize,
+        best: Option<(usize, usize, ModelWhy)>,
+    },
+    /// Two different objects among the view's fields both lead to a model.
+    TwoBrowsers {
+        fields: [usize; 2],
+        browsers: [usize; 2],
+    },
+}
+
+impl fmt::Display for Why {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Why::NoBrowser { fields, best: None } => write!(
+                f,
+                "none of the browser view's {fields} object fields leads to a model with a \
+                 delegate that holds it back"
+            ),
+            Why::NoBrowser {
+                fields,
+                best: Some((field, browser, why)),
+            } => write!(
+                f,
+                "none of the browser view's {fields} object fields leads to one tab; the \
+                 furthest, {browser:#x} at {field:#x}: {why}"
+            ),
+            Why::TwoBrowsers { fields, browsers } => write!(
+                f,
+                "two objects of the browser view at {:#x} and {:#x} ({:#x} and {:#x}) both lead \
+                 to a tab",
+                fields[0], fields[1], browsers[0], browsers[1]
+            ),
+        }
+    }
+}
+
+/// Keeps `why` in `best` when it got further than what `best` holds.
+fn keep_furthest<K, W>(best: &mut Option<(K, W)>, key: K, why: W, depth: impl Fn(&W) -> u8) {
+    if best
+        .as_ref()
+        .is_none_or(|(_, known)| depth(&why) > depth(known))
+    {
+        *best = Some((key, why));
+    }
+}
+
 /// The pointer-like words of `object` within `reach`, as (field, word), that `accept` takes.
 fn pointers<M: Memory>(
     memory: &M,
@@ -137,20 +293,28 @@ fn pointers<M: Memory>(
     out
 }
 
-/// The page a tab holds, as (first field, page), when the object at `tab` holds `model` and exactly
-/// one page.
-fn page_of<M: Memory>(memory: &M, tab: usize, model: usize) -> Option<(usize, usize)> {
+/// What the object at `tab` is to `model`: `None` when it does not hold the model, else the page
+/// it holds as (first field, page), or how many different pages it holds when that is not one.
+fn page_of<M: Memory>(
+    memory: &M,
+    tab: usize,
+    model: usize,
+) -> Option<Result<(usize, usize), usize>> {
     if !holds(memory, tab, TAB_REACH, model) {
         return None;
     }
     let pages = pointers(memory, tab, TAB_REACH, &mut |word: usize| {
         memory.is_page(word)
     });
-    let candidates: Vec<_> = pages
-        .into_iter()
-        .map(|(field, page)| (field, page, ()))
-        .collect();
-    only_one(candidates).map(|(fields, page, ())| (fields[0], page))
+    let different = pages
+        .iter()
+        .map(|(_, page)| *page)
+        .collect::<BTreeSet<_>>()
+        .len();
+    Some(match pages.first() {
+        Some(first) if different == 1 => Ok(*first),
+        _ => Err(different),
+    })
 }
 
 /// What a model gave: the fields that hold its tab, the tab, and its page as (field, page).
@@ -162,8 +326,7 @@ type TabFound = (Vec<usize>, usize, (usize, usize));
 /// `active_tab_` right before `anchor_tab_`, so the first is the active one. Anything else gives
 /// nothing.
 pub(crate) fn active_of<T>(candidates: Vec<(usize, usize, T)>) -> Option<(Vec<usize>, usize, T)> {
-    let objects: std::collections::BTreeSet<usize> =
-        candidates.iter().map(|(_, object, _)| *object).collect();
+    let objects: BTreeSet<usize> = candidates.iter().map(|(_, object, _)| *object).collect();
     if objects.len() != 2 || candidates.len() != 2 {
         return only_one(candidates);
     }
@@ -191,9 +354,9 @@ struct Search<'a, M: Memory> {
     /// The words of an object within the delegate reach, up to where its memory stops.
     words: RefCell<HashMap<usize, Vec<usize>>>,
     /// What each model gave as its tab.
-    tabs: RefCell<HashMap<usize, Option<TabFound>>>,
+    tabs: RefCell<HashMap<usize, Result<TabFound, TabWhy>>>,
     /// What each browser gave as its model.
-    models: RefCell<HashMap<usize, Option<ModelFound>>>,
+    models: RefCell<HashMap<usize, Result<ModelFound, ModelWhy>>>,
 }
 
 impl<'a, M: Memory> Search<'a, M> {
@@ -249,60 +412,110 @@ impl<'a, M: Memory> Search<'a, M> {
 
     /// The tab a model holds: the fields of `model` that hold it, the tab, and its page as (field,
     /// page). A tab is an object that holds the model back and one page.
-    fn tab_of(&self, model: usize) -> Option<TabFound> {
+    fn tab_of(&self, model: usize) -> Result<TabFound, TabWhy> {
         let known = self.tabs.borrow().get(&model).cloned();
         if let Some(known) = known {
             return known;
         }
         let mut candidates = Vec::new();
+        let mut pages = None;
         for (field, tab) in self.objects_in(model) {
-            if let Some(page) = page_of(self.memory, tab, model) {
-                candidates.push((field, tab, page));
+            match page_of(self.memory, tab, model) {
+                Some(Ok(page)) => candidates.push((field, tab, page)),
+                Some(Err(count)) if pages.is_none() => {
+                    pages = Some(TabWhy::Pages { tab, pages: count })
+                }
+                _ => {}
             }
         }
-        let found = active_of(candidates);
+        let found = if candidates.is_empty() {
+            Err(pages.unwrap_or(TabWhy::NoTab))
+        } else {
+            let fields = candidates.iter().map(|(field, _, _)| *field).collect();
+            let tabs = candidates
+                .iter()
+                .map(|(_, tab, _)| *tab)
+                .collect::<BTreeSet<_>>()
+                .len();
+            active_of(candidates).ok_or(TabWhy::Tabs { fields, tabs })
+        };
         self.tabs.borrow_mut().insert(model, found.clone());
         found
     }
 
-    /// The model a browser holds: an object whose delegate holds the browser back and which holds
-    /// one tab.
-    fn model_of(&self, browser: usize) -> Option<ModelFound> {
+    /// The model a browser holds: an object that holds the browser's delegate and one tab.
+    fn model_of(&self, browser: usize) -> Result<ModelFound, ModelWhy> {
         let known = self.models.borrow().get(&browser).cloned();
         if let Some(known) = known {
             return known;
         }
         let memory = self.memory;
+        let words = pointers(memory, browser, BROWSER_REACH, &mut |_: usize| true);
         let mut candidates = Vec::new();
-        for (field, model) in pointers(memory, browser, BROWSER_REACH, &mut |_: usize| true) {
+        let mut with_delegate = 0;
+        let mut furthest = None;
+        for (field, model) in words {
             if !self.has_delegate(model, browser) {
                 continue;
             }
-            if let Some(tab) = self.tab_of(model) {
-                candidates.push((field, model, tab));
+            with_delegate += 1;
+            match self.tab_of(model) {
+                Ok(tab) => candidates.push((field, model, tab)),
+                Err(why) => keep_furthest(&mut furthest, model, why, TabWhy::depth),
             }
         }
-        let found = only_one(candidates);
+        let found = if let Some((fields, models)) = two_different(&candidates) {
+            Err(ModelWhy::TwoModels { fields, models })
+        } else if let Some(one) = only_one(candidates) {
+            Ok(one)
+        } else if let Some((model, why)) = furthest {
+            Err(ModelWhy::NoTab {
+                fields: with_delegate,
+                model,
+                why,
+            })
+        } else {
+            Err(ModelWhy::NoDelegate)
+        };
         self.models.borrow_mut().insert(browser, found.clone());
         found
     }
 }
 
 /// Learns the tab fields from the browser view at `view`: the one object among its fields whose
-/// model is found, that model, the model's tab and the tab's page.
-pub(crate) fn learn<M: Memory>(memory: &M, view: usize) -> Option<Learned> {
+/// model is found, that model, the model's tab and the tab's page. When there is not exactly one,
+/// says why.
+pub(crate) fn learn<M: Memory>(memory: &M, view: usize) -> Result<Learned, Why> {
     let search = Search::new(memory);
     let mut candidates = Vec::new();
+    let mut fields = 0;
+    let mut furthest = None;
     for (field, browser) in pointers(memory, view, VIEW_REACH, &mut |word: usize| {
         memory.is_object(word)
     }) {
-        if let Some(model) = search.model_of(browser) {
-            candidates.push((field, browser, model));
+        fields += 1;
+        match search.model_of(browser) {
+            Ok(model) => candidates.push((field, browser, model)),
+            // A browser that holds no delegate says little: almost every object is one.
+            Err(ModelWhy::NoDelegate) => {}
+            Err(why) => keep_furthest(&mut furthest, (field, browser), why, ModelWhy::depth),
         }
     }
-    let (browser_fields, browser, (model_fields, model, (tab_fields, tab, (page_field, page)))) =
-        only_one(candidates)?;
-    Some(Learned {
+    if let Some((fields, browsers)) = two_different(&candidates) {
+        return Err(Why::TwoBrowsers { fields, browsers });
+    }
+    let Some((
+        browser_fields,
+        browser,
+        (model_fields, model, (tab_fields, tab, (page_field, page))),
+    )) = only_one(candidates)
+    else {
+        return Err(Why::NoBrowser {
+            fields,
+            best: furthest.map(|((field, browser), why)| (field, browser, why)),
+        });
+    };
+    Ok(Learned {
         fields: TabFields {
             browser_in_view: browser_fields[0],
             model_in_browser: model_fields[0],
@@ -465,11 +678,55 @@ fn recorded(value: usize) -> Option<usize> {
     (value != 0 && value != crate::builds::ABSENT).then_some(value)
 }
 
-/// The search a worker thread ran last, waiting for the UI thread to confirm it: the view it
-/// started from and what it found.
-static FOUND: std::sync::Mutex<Option<(usize, Option<Learned>)>> = std::sync::Mutex::new(None);
+/// The search a worker thread ran last, waiting for the UI thread to confirm it.
+struct Found {
+    /// The browser view it started from.
+    view: usize,
+    /// When it ended.
+    at: Instant,
+    /// What it found, or why it found nothing.
+    learned: Result<Learned, String>,
+}
+
+static FOUND: std::sync::Mutex<Option<Found>> = std::sync::Mutex::new(None);
 /// Whether a search is running on a worker thread.
 static SEARCHING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// How long a search stays for the window it was for, when another window asks first. Every
+/// window asks on its tab tick, twice a second.
+const KEEP_FOR_ITS_VIEW: Duration = Duration::from_secs(2);
+
+/// What a try does with a search that ended.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Take {
+    /// It was for this view: confirm it.
+    Confirm,
+    /// It was for another window's view, which will ask soon: leave it for that one.
+    Keep,
+    /// It was for a view whose window did not ask in time: drop it and search again.
+    Drop,
+}
+
+/// What a try from the view at `view` does with a search from `searched` that ended `age` ago.
+fn take_for(searched: usize, view: usize, age: Duration) -> Take {
+    if searched == view {
+        Take::Confirm
+    } else if age < KEEP_FOR_ITS_VIEW {
+        Take::Keep
+    } else {
+        Take::Drop
+    }
+}
+
+/// What one try gave on the UI thread.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Outcome {
+    Learned(TabFields),
+    /// Nothing this time, and why.
+    Not(String),
+    /// Learning and the row's getters disagree, and how.
+    Refused(String),
+}
 
 /// Tries once to learn the tab fields from the browser view at `view`, unless they are settled or
 /// the last try was too recent. The search reads many words, so it runs on a worker thread and
@@ -480,10 +737,21 @@ pub(crate) fn try_learn(view: usize, checks: &Checks) {
         .lock()
         .unwrap_or_else(|error| error.into_inner())
         .take();
-    if let Some((searched, learned)) = found {
-        let outcome = match learned {
-            Some(learned) if searched == view => confirm_now(&learned, checks),
-            _ => Ok(None),
+    if let Some(found) = found {
+        let outcome = match take_for(found.view, view, found.at.elapsed()) {
+            Take::Keep => {
+                // No search runs while one waits, so nothing was written here meanwhile.
+                *FOUND.lock().unwrap_or_else(|error| error.into_inner()) = Some(found);
+                return;
+            }
+            Take::Drop => Outcome::Not(format!(
+                "the search from the browser view {:#x} was not taken by its window",
+                found.view
+            )),
+            Take::Confirm => match found.learned {
+                Ok(learned) => confirm_now(&learned, checks),
+                Err(why) => Outcome::Not(why),
+            },
         };
         settle(outcome, checks);
         return;
@@ -510,12 +778,16 @@ pub(crate) fn try_learn(view: usize, checks: &Checks) {
         .name("rivet-tab-fields".into())
         .spawn(move || {
             let began = Instant::now();
-            let learned = search(view);
+            let (learned, reads) = search(view);
             crate::trace::trace(&format!(
-                "tab fields: search took {} us on a worker thread",
+                "tab fields: search took {} us and {reads} reads on a worker thread",
                 began.elapsed().as_micros()
             ));
-            *FOUND.lock().unwrap_or_else(|error| error.into_inner()) = Some((view, learned));
+            *FOUND.lock().unwrap_or_else(|error| error.into_inner()) = Some(Found {
+                view,
+                at: Instant::now(),
+                learned,
+            });
             SEARCHING.store(false, std::sync::atomic::Ordering::Release);
         });
     if spawned.is_err() {
@@ -523,20 +795,23 @@ pub(crate) fn try_learn(view: usize, checks: &Checks) {
     }
 }
 
-/// Records what one try gave.
-fn settle(outcome: Result<Option<TabFields>, String>, checks: &Checks) {
+/// Records what one try gave. Why a try gave nothing is traced when it changes, so a window that
+/// never learns says why once, not twice a second.
+fn settle(outcome: Outcome, checks: &Checks) {
     let mut state = state();
     match outcome {
-        Ok(Some(fields)) => {
+        Outcome::Learned(fields) => {
             crate::trace::trace(&format!("tab fields: learned {fields:x?}"));
             state.settled = Settled::Known(fields);
         }
-        Ok(None) if state.tries >= TRIES && checks.row_decides => {
-            crate::trace::trace("tab fields: not learned after every try, so the row decides");
-            state.settled = Settled::RowAlone;
+        Outcome::Not(why) => {
+            crate::trace::trace_changed("tab fields", &format!("tab fields: not learned: {why}"));
+            if state.tries >= TRIES && checks.row_decides {
+                crate::trace::trace("tab fields: not learned after every try, so the row decides");
+                state.settled = Settled::RowAlone;
+            }
         }
-        Ok(None) => {}
-        Err(why) => {
+        Outcome::Refused(why) => {
             crate::trace::trace(&format!(
                 "tab fields: {why}, so neither they nor the row's getters are used"
             ));
@@ -567,34 +842,51 @@ fn live() -> Option<Live> {
     })
 }
 
-/// The search of one try, which only reads memory.
-fn search(view: usize) -> Option<Learned> {
-    let live = live()?;
+/// Why a search cannot read the browser's memory as the build lets it be read.
+const NO_LIVE: &str =
+    "the browser module, or the page's GetTitle and GetLastCommittedURL, are not known";
+
+/// The search of one try, which only reads memory, and how many words it read.
+fn search(view: usize) -> (Result<Learned, String>, usize) {
+    let Some(live) = live() else {
+        return (Err(NO_LIVE.to_owned()), 0);
+    };
     let learned = learn(&live, view);
+    let reads = live.reads.get();
+    // Past the budget every read gives nothing, so neither an answer nor a reason holds.
     if live.exhausted() {
-        crate::trace::trace("tab fields: a try read too much and was dropped");
-        return None;
+        return (
+            Err(format!(
+                "the search read more than {MOST_READS} words and was dropped"
+            )),
+            reads,
+        );
     }
-    learned
+    (learned.map_err(|why| why.to_string()), reads)
 }
 
-/// Confirms on the UI thread what a search found: `Ok(None)` when it does not hold.
-fn confirm_now(learned: &Learned, checks: &Checks) -> Result<Option<TabFields>, String> {
+/// Confirms on the UI thread what a search found.
+fn confirm_now(learned: &Learned, checks: &Checks) -> Outcome {
     let Some(live) = live() else {
-        return Ok(None);
+        return Outcome::Not(NO_LIVE.to_owned());
     };
     let mut page_at = |index: i32| (checks.page_at)(learned.model, index);
     let Some(pages) = pages_until_none(&mut page_at, MOST_TABS) else {
-        return Ok(None);
+        return Outcome::Not(format!(
+            "the model {:#x} gives more than {MOST_TABS} pages",
+            learned.model
+        ));
     };
     if !confirm(learned.page, &pages, &|page: usize| live.is_page(page)) {
-        crate::trace::trace(&format!(
-            "tab fields: the model's pages {pages:x?} do not confirm the active page {:#x}",
-            learned.page
+        return Outcome::Not(format!(
+            "the model {:#x} gives the pages {pages:x?}, which do not confirm the active page \
+             {:#x}",
+            learned.model, learned.page
         ));
-        return Ok(None);
     }
-    (checks.row_agrees)(learned, pages.len())?;
+    if let Err(why) = (checks.row_agrees)(learned, pages.len()) {
+        return Outcome::Refused(why);
+    }
     crate::trace::trace(&format!(
         "tab fields: browser {:#x} at {:x?} of the view, model {:#x}, active tab {:#x}, page {:#x}          among {} pages",
         learned.browser,
@@ -604,7 +896,7 @@ fn confirm_now(learned: &Learned, checks: &Checks) -> Result<Option<TabFields>, 
         learned.page,
         pages.len()
     ));
-    Ok(Some(learned.fields))
+    Outcome::Learned(learned.fields)
 }
 
 #[cfg(test)]
@@ -774,13 +1066,99 @@ mod tests {
     fn nfr6_learning_needs_the_delegate_that_holds_the_browser_back() {
         let mut memory = window();
         memory.set(DELEGATE + 8, 0);
-        assert_eq!(learn(&memory, VIEW), None);
-        // A second object in the view whose model is found leaves the browser unknown.
+        // Neither object of the view gets past the delegate, so no furthest one is named.
+        assert_eq!(
+            learn(&memory, VIEW),
+            Err(Why::NoBrowser {
+                fields: 2,
+                best: None
+            })
+        );
+        // A second object in the view that holds the model and its delegate, and that the
+        // delegate holds back, leaves the browser unknown.
         let mut memory = window();
-        memory.set(VIEW + 0x5A0, TOOLBAR);
         memory.set(TOOLBAR + 0x48, MODEL);
+        memory.set(TOOLBAR + 0x50, DELEGATE);
         memory.set(DELEGATE + 0x10, TOOLBAR);
-        assert_eq!(learn(&memory, VIEW), None);
+        assert_eq!(
+            learn(&memory, VIEW),
+            Err(Why::TwoBrowsers {
+                fields: [0x2A0, 0x560],
+                browsers: [TOOLBAR, BROWSER]
+            })
+        );
+    }
+
+    /// A second model of the browser at 0x1A8: an object that holds the browser's delegate and a
+    /// tab of its own with another page.
+    const SECOND_MODEL: usize = 0xC0_0000;
+    const SECOND_TAB: usize = 0xD0_0000;
+
+    #[test]
+    fn nfr6_a_browser_with_two_models_says_where_they_are() {
+        let mut memory = window();
+        memory.object(SECOND_TAB);
+        memory.set(BROWSER + 0x1A8, SECOND_MODEL);
+        memory.set(SECOND_MODEL + 0x10, DELEGATE);
+        memory.set(SECOND_MODEL + 0x70, SECOND_TAB);
+        memory.set(SECOND_TAB + 0x30, OTHER_PAGE);
+        memory.set(SECOND_TAB + 0x40, SECOND_MODEL);
+        let why = learn(&memory, VIEW).expect_err("two models");
+        assert_eq!(
+            why,
+            Why::NoBrowser {
+                fields: 2,
+                best: Some((
+                    0x560,
+                    BROWSER,
+                    ModelWhy::TwoModels {
+                        fields: [0x30, 0x1A8],
+                        models: [MODEL, SECOND_MODEL]
+                    }
+                ))
+            }
+        );
+        let text = why.to_string();
+        assert!(text.contains("at 0x30 and 0x1a8"), "{text}");
+    }
+
+    #[test]
+    fn nfr6_a_model_with_two_tabs_apart_says_where_they_are() {
+        // The selection's anchor is another tab, but held two fields after the active one.
+        let mut memory = window();
+        memory.set(MODEL + 0x88, OTHER_TAB);
+        assert_eq!(
+            learn(&memory, VIEW),
+            Err(Why::NoBrowser {
+                fields: 2,
+                best: Some((
+                    0x560,
+                    BROWSER,
+                    ModelWhy::NoTab {
+                        fields: 1,
+                        model: MODEL,
+                        why: TabWhy::Tabs {
+                            fields: vec![0x70, 0x78, 0x88],
+                            tabs: 2
+                        }
+                    }
+                ))
+            })
+        );
+        // Right after the active tab, it is the anchor, and the active tab is learned.
+        let mut memory = window();
+        memory.set(MODEL + 0x78, OTHER_TAB);
+        let learned = learn(&memory, VIEW).expect("the active tab beside its anchor");
+        assert_eq!((learned.tab, learned.fields.active_in_model), (TAB, 0x70));
+    }
+
+    #[test]
+    fn nfr6_a_search_from_another_window_waits_for_that_window() {
+        let soon = Duration::from_millis(500);
+        let late = KEEP_FOR_ITS_VIEW + Duration::from_millis(1);
+        assert_eq!(take_for(VIEW, VIEW, late), Take::Confirm);
+        assert_eq!(take_for(VIEW, VIEW + 0x10_0000, soon), Take::Keep);
+        assert_eq!(take_for(VIEW, VIEW + 0x10_0000, late), Take::Drop);
     }
 
     /// `Words` that counts what is read.
@@ -802,7 +1180,7 @@ mod tests {
         }
     }
 
-    fn reads_to_learn(memory: &Words) -> (Option<Learned>, usize) {
+    fn reads_to_learn(memory: &Words) -> (Result<Learned, Why>, usize) {
         let counted = Counted {
             inner: memory,
             reads: Cell::new(0),
@@ -826,12 +1204,29 @@ mod tests {
 
     #[test]
     fn nfr6_a_tab_holds_one_page_and_its_model() {
+        let no_tab = |why: TabWhy| -> Result<Learned, Why> {
+            Err(Why::NoBrowser {
+                fields: 2,
+                best: Some((
+                    0x560,
+                    BROWSER,
+                    ModelWhy::NoTab {
+                        fields: 1,
+                        model: MODEL,
+                        why,
+                    },
+                )),
+            })
+        };
         let mut memory = window();
         memory.set(TAB + 0x50, OTHER_PAGE);
-        assert_eq!(learn(&memory, VIEW), None);
+        let learned = learn(&memory, VIEW);
+        assert_eq!(learned, no_tab(TabWhy::Pages { tab: TAB, pages: 2 }));
+        let text = learned.expect_err("two pages").to_string();
+        assert!(text.contains("holds 2 different pages"), "{text}");
         let mut memory = window();
         memory.set(TAB + 0x40, 0);
-        assert_eq!(learn(&memory, VIEW), None);
+        assert_eq!(learn(&memory, VIEW), no_tab(TabWhy::NoTab));
     }
 
     #[test]
