@@ -67,6 +67,7 @@ pub struct PeFile<'a> {
     sections: Vec<(u32, u32, u32)>,
     code_sections: Vec<(u32, u32)>,
     exception_directory: (u32, u32),
+    load_config_directory: (u32, u32),
     /// What `row_class` reads from the whole code once, kept for its later questions.
     pub(crate) code_index: std::cell::OnceCell<crate::row_class::CodeIndex>,
 }
@@ -108,6 +109,11 @@ impl<'a> PeFile<'a> {
             u32_at(bytes, optional + 112 + 24)?,
             u32_at(bytes, optional + 116 + 24)?,
         );
+        // Data directory 10 is the load config, which names the stack cookie.
+        let load_config_directory = (
+            u32_at(bytes, optional + 112 + 80).unwrap_or(0),
+            u32_at(bytes, optional + 116 + 80).unwrap_or(0),
+        );
         let table = optional + optional_size;
         // IMAGE_SCN_MEM_EXECUTE.
         let code_sections = (0..sections)
@@ -138,8 +144,25 @@ impl<'a> PeFile<'a> {
             sections,
             code_sections,
             exception_directory,
+            load_config_directory,
             code_index: std::cell::OnceCell::new(),
         })
+    }
+
+    /// Where the module keeps its stack cookie, which every function with a guarded stack frame
+    /// checks through `__security_check_cookie`. The load config holds its address as
+    /// `SecurityCookie`, 0x58 bytes in, and starts with its own size.
+    pub fn security_cookie(&self) -> Option<u32> {
+        let (directory, size) = self.load_config_directory;
+        if directory == 0 || size == 0 {
+            return None;
+        }
+        let at = self.offset(directory)?;
+        if u32_at(self.bytes, at)? < 0x60 {
+            return None;
+        }
+        let cookie = u64_at(self.bytes, at + 0x58)?;
+        u32::try_from(cookie.checked_sub(self.image_base)?).ok()
     }
 
     fn offset(&self, rva: u32) -> Option<usize> {
