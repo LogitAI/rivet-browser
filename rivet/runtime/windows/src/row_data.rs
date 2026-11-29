@@ -391,7 +391,10 @@ mod tests {
             assert_eq!(read.to_row(), row, "{} {:?}", build.browser, build.version);
             assert_eq!(read.version, build.version);
             assert_eq!(read.toolbar.get_color, build.toolbar.get_color);
-            assert_eq!(read.layout.on_paint_prologue, build.layout.on_paint_prologue);
+            assert_eq!(
+                read.layout.on_paint_prologue,
+                build.layout.on_paint_prologue
+            );
             assert_eq!(read.layout.caption_ink_ids, build.layout.caption_ink_ids);
         }
     }

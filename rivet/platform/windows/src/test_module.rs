@@ -17,7 +17,10 @@ fn place(rva: u32) -> usize {
 /// long, holding the given bytes and an exception table that lists `ranges`. Code between
 /// functions is padding.
 pub fn module(parts: &[(u32, Vec<u8>)], ranges: &[(u32, u32)]) -> Vec<u8> {
-    let entries: Vec<(u32, u32, u32)> = ranges.iter().map(|(start, end)| (*start, *end, 0)).collect();
+    let entries: Vec<(u32, u32, u32)> = ranges
+        .iter()
+        .map(|(start, end)| (*start, *end, 0))
+        .collect();
     module_with_unwind(parts, &entries)
 }
 

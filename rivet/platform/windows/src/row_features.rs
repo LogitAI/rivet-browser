@@ -240,13 +240,11 @@ pub enum When {
     NotTrue(&'static str),
 }
 
-pub const UNUSED_WHEN: &[UnusedWhen] = &[
-    UnusedWhen {
-        paths: &["tabs.tab_collection", "tabs.tab_contents"],
-        when: When::Recorded("tabs.tab_at"),
-        why: "the build has its own GetWebContentsAt",
-    },
-];
+pub const UNUSED_WHEN: &[UnusedWhen] = &[UnusedWhen {
+    paths: &["tabs.tab_collection", "tabs.tab_contents"],
+    when: When::Recorded("tabs.tab_at"),
+    why: "the build has its own GetWebContentsAt",
+}];
 
 /// The field a value path names: `layout.frame_ids[2]` names `layout.frame_ids`.
 pub fn field_of(path: &str) -> &str {
@@ -407,7 +405,10 @@ mod tests {
 
     #[test]
     fn nfr6_every_row_value_of_a_feature_has_one_switch() {
-        assert_eq!(feature_of("split.flex_layout_host").unwrap().name, "split view");
+        assert_eq!(
+            feature_of("split.flex_layout_host").unwrap().name,
+            "split view"
+        );
         assert_eq!(
             feature_of("toolbar.dev.colours[3][0]").unwrap().name,
             "developer colours"
@@ -448,7 +449,11 @@ mod tests {
             ("layout.browser_window_in_view", "sidebar"),
             ("toolbar.toolbar_layout", "split view"),
         ] {
-            assert_eq!(feature_of(path).map(|feature| feature.name), Some(name), "{path}");
+            assert_eq!(
+                feature_of(path).map(|feature| feature.name),
+                Some(name),
+                "{path}"
+            );
         }
         let mut build = json!({
             "layout": {
@@ -505,7 +510,10 @@ mod tests {
             feature_of("page_tools.toggle_devtools[0]").unwrap().name,
             "page tools"
         );
-        assert_eq!(feature_of("bubble_anchor[1]").unwrap().name, "bubble anchor");
+        assert_eq!(
+            feature_of("bubble_anchor[1]").unwrap().name,
+            "bubble anchor"
+        );
         let mut build = json!({
             "page_tools": {"update_target_url": ["0x2f475d0", "41574156"]},
             "bubble_anchor": ["0xaa72dc0", "41574156"],
@@ -518,7 +526,10 @@ mod tests {
         assert_eq!(build["omnibox"]["match_size"], "0x1c8");
         let row = json!({"switched_off": [{"feature": "bubble anchor"}]});
         let excused = excused_checks(&row);
-        assert_eq!(excuses(&excused, "permission-bubble"), Some("bubble anchor"));
+        assert_eq!(
+            excuses(&excused, "permission-bubble"),
+            Some("bubble anchor")
+        );
         assert_eq!(excuses(&excused, "security-chip"), None);
     }
 

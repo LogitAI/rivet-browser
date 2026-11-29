@@ -152,8 +152,8 @@ impl How {
 
 /// Reads a description file and checks that every value is described once, from a named source.
 pub fn parse(text: &str) -> Result<Vec<Description>, String> {
-    let file: Descriptions =
-        serde_json::from_str(text).map_err(|error| format!("the descriptions are not valid: {error}"))?;
+    let file: Descriptions = serde_json::from_str(text)
+        .map_err(|error| format!("the descriptions are not valid: {error}"))?;
     if file.schema != SCHEMA {
         return Err(format!(
             "the descriptions are schema {}, and this finder reads {SCHEMA}",
@@ -202,7 +202,9 @@ pub struct Found {
 impl Found {
     /// The row values only: the steps whose path starts with `_` are left out.
     pub fn row_values(&self) -> impl Iterator<Item = (&String, &u64)> {
-        self.values.iter().filter(|(path, _)| !path.starts_with('_'))
+        self.values
+            .iter()
+            .filter(|(path, _)| !path.starts_with('_'))
     }
 }
 
@@ -353,11 +355,15 @@ impl Finder<'_, '_, '_> {
                 }
                 let slot = one(&slots, "slots that hold it")?;
                 // The recipe's own check, so the finder and a recipe agree on a slot.
-                row_recipe::slot_in(pe, (table.as_str(), table_at), (function.as_str(), function_at))
-                    .and_then(|recipe| match recipe == u64::from(slot) {
-                        true => Ok(recipe),
-                        false => Err(format!("the recipe reads slot {recipe}, not {slot}")),
-                    })
+                row_recipe::slot_in(
+                    pe,
+                    (table.as_str(), table_at),
+                    (function.as_str(), function_at),
+                )
+                .and_then(|recipe| match recipe == u64::from(slot) {
+                    true => Ok(recipe),
+                    false => Err(format!("the recipe reads slot {recipe}, not {slot}")),
+                })
             }
             How::SlotIn { table, slot } => {
                 let (table_at, slot) = (self.need(table)?, self.need(slot)?);
@@ -554,7 +560,11 @@ impl Finder<'_, '_, '_> {
             Step::CalleeNth(index) => {
                 let calls = self.calls_in(function)?;
                 calls.get(index).copied().ok_or_else(|| {
-                    format!("{function:#x} makes {} direct calls, not {}", calls.len(), index + 1)
+                    format!(
+                        "{function:#x} makes {} direct calls, not {}",
+                        calls.len(),
+                        index + 1
+                    )
                 })
             }
         }
@@ -577,11 +587,20 @@ impl Finder<'_, '_, '_> {
         while at < bytes.len() {
             let instruction = x64::decode_body(&bytes[at..])
                 .filter(|instruction| instruction.length > 0)
-                .ok_or_else(|| format!("an instruction at {:#x} cannot be read", function + at as u32))?;
+                .ok_or_else(|| {
+                    format!(
+                        "an instruction at {:#x} cannot be read",
+                        function + at as u32
+                    )
+                })?;
             if bytes[at] == 0xE8 && instruction.length == 5 && at + 5 <= bytes.len() {
-                let relative = i32::from_le_bytes(bytes[at + 1..at + 5].try_into().expect("four bytes"));
+                let relative =
+                    i32::from_le_bytes(bytes[at + 1..at + 5].try_into().expect("four bytes"));
                 let target = i64::from(function) + at as i64 + 5 + i64::from(relative);
-                if let Some(target) = u32::try_from(target).ok().filter(|target| self.pe.is_code(*target)) {
+                if let Some(target) = u32::try_from(target)
+                    .ok()
+                    .filter(|target| self.pe.is_code(*target))
+                {
                     calls.push(target);
                 }
             }
@@ -638,7 +657,11 @@ pub fn report(found: &Found) -> BTreeMap<String, GroupReport> {
             .found
             .push(format!("{path}: {value:#x}"));
     }
-    for (path, reason) in found.not_found.iter().filter(|(path, _)| !path.starts_with('_')) {
+    for (path, reason) in found
+        .not_found
+        .iter()
+        .filter(|(path, _)| !path.starts_with('_'))
+    {
         groups
             .entry(group_of(path).to_owned())
             .or_default()
@@ -723,7 +746,11 @@ pub fn score(found: &Found, verified: &Value) -> Score {
     let mut want = BTreeMap::new();
     let mut frame = BTreeMap::new();
     numbers("", &verified["frame"], &mut frame);
-    want.extend(frame.into_iter().map(|(path, value)| (format!("frame.{path}"), value)));
+    want.extend(
+        frame
+            .into_iter()
+            .map(|(path, value)| (format!("frame.{path}"), value)),
+    );
     numbers("", &verified["build"], &mut want);
     want.retain(|path, _| !not_of_the_binary(path));
     let mut score = Score::default();
@@ -736,9 +763,9 @@ pub fn score(found: &Found, verified: &Value) -> Score {
                 .wrong
                 .push(format!("{path}: found {made:#x}, verified {value:#x}")),
             None if nothing => {}
-            None if crate::row_features::is_reflected(path) => group
-                .left_out
-                .push(format!("{path}: the runtime finds it in the browser's memory")),
+            None if crate::row_features::is_reflected(path) => group.left_out.push(format!(
+                "{path}: the runtime finds it in the browser's memory"
+            )),
             None if crate::row_features::unused(&verified["build"], path).is_some() => {
                 let why = crate::row_features::unused(&verified["build"], path).unwrap_or_default();
                 group.left_out.push(format!("{path}: unused, {why}"));
@@ -817,10 +844,18 @@ mod tests {
                 "{}",
                 description.path
             );
-            assert!(description.tag.split('.').count() == 4, "{}", description.path);
+            assert!(
+                description.tag.split('.').count() == 4,
+                "{}",
+                description.path
+            );
         }
         // Values measured to be wrong on some build stay without a description.
-        for refused in ["omnibox.input_new", "app_window.set_contents", "side_panel.toggle"] {
+        for refused in [
+            "omnibox.input_new",
+            "app_window.set_contents",
+            "side_panel.toggle",
+        ] {
             assert!(all.iter().all(|each| each.path != refused), "{refused}");
         }
     }
@@ -882,10 +917,22 @@ mod tests {
             &[(0x101000, 0x101008)],
         );
         let pe = PeFile::parse(&bytes).unwrap();
-        let found = find(&pe, &[describe("navigation.open_url", trace(&["WebContentsImpl::OpenURL"], &[]))]);
+        let found = find(
+            &pe,
+            &[describe(
+                "navigation.open_url",
+                trace(&["WebContentsImpl::OpenURL"], &[]),
+            )],
+        );
         assert_eq!(found.values["navigation.open_url"], 0x101000);
         // A text the build does not hold gives nothing.
-        let found = find(&pe, &[describe("navigation.open_url", trace(&["Other::Name"], &[]))]);
+        let found = find(
+            &pe,
+            &[describe(
+                "navigation.open_url",
+                trace(&["Other::Name"], &[]),
+            )],
+        );
         assert!(found.not_found["navigation.open_url"].contains("none of the texts"));
     }
 
@@ -900,7 +947,13 @@ mod tests {
             &[(0x101000, 0x101008), (0x101100, 0x101108)],
         );
         let pe = PeFile::parse(&bytes).unwrap();
-        let found = find(&pe, &[describe("omnibox.start", trace(&["AutocompleteController::Start"], &[]))]);
+        let found = find(
+            &pe,
+            &[describe(
+                "omnibox.start",
+                trace(&["AutocompleteController::Start"], &[]),
+            )],
+        );
         assert!(found.values.is_empty());
         assert!(found.not_found["omnibox.start"].starts_with("2 functions"));
     }
@@ -915,7 +968,13 @@ mod tests {
             &[(0x101000, 0x101008)],
         );
         let pe = PeFile::parse(&bytes).unwrap();
-        let how = trace(&["View::LayoutImmediately", "View::DeprecatedLayoutImmediately"], &[]);
+        let how = trace(
+            &[
+                "View::LayoutImmediately",
+                "View::DeprecatedLayoutImmediately",
+            ],
+            &[],
+        );
         let found = find(&pe, &[describe("layout.layout_immediately", how)]);
         assert_eq!(found.values["layout.layout_immediately"], 0x101000);
     }
@@ -935,12 +994,21 @@ mod tests {
                 (0x201000, text("generate_rgb_vars")),
                 (0x202000, unwind),
             ],
-            &[(0x101000, 0x101010, 0x202100), (0x101800, 0x101808, 0x202000)],
+            &[
+                (0x101000, 0x101010, 0x202100),
+                (0x101800, 0x101808, 0x202000),
+            ],
         );
         let pe = PeFile::parse(&bytes).unwrap();
         assert_eq!(pe.primary_part(0x101800), 0x101000);
         assert_eq!(pe.primary_part(0x101000), 0x101000);
-        let found = find(&pe, &[describe("side_panel.generate_colors_css", trace(&["generate_rgb_vars"], &[]))]);
+        let found = find(
+            &pe,
+            &[describe(
+                "side_panel.generate_colors_css",
+                trace(&["generate_rgb_vars"], &[]),
+            )],
+        );
         assert_eq!(found.values["side_panel.generate_colors_css"], 0x101000);
     }
 
@@ -981,7 +1049,10 @@ mod tests {
         let found = find(&pe, &[describe("tabs.activate_tab", how)]);
         assert!(found.not_found["tabs.activate_tab"].starts_with("2 callers"));
         // The callee step reads the calls in order.
-        let how = trace(&["TabStripModel::ActivateTab"], &[Step::SoleCaller(1), Step::CalleeNth(0)]);
+        let how = trace(
+            &["TabStripModel::ActivateTab"],
+            &[Step::SoleCaller(1), Step::CalleeNth(0)],
+        );
         let found = find(&pe, &[describe("x", how)]);
         assert_eq!(found.values["x"], 0x101000);
     }
@@ -996,7 +1067,11 @@ mod tests {
             (0x101200, caller(0x101200, 0x101000)),
             (0x201000, text("AutocompleteClassifier")),
         ];
-        let mut ranges = vec![(0x101000, 0x101008), (0x101100, 0x10110e), (0x101200, 0x10120e)];
+        let mut ranges = vec![
+            (0x101000, 0x101008),
+            (0x101100, 0x10110e),
+            (0x101200, 0x10120e),
+        ];
         for index in 0..11u32 {
             let at = 0x102000 + index * 0x20;
             let to = if index == 0 { 0x101200 } else { 0x101100 };
@@ -1045,7 +1120,11 @@ mod tests {
                 (0x201000, text("NewTab")),
                 (0x201100, text("Tab.NewTab")),
             ],
-            &[(0x101000, 0x10100f), (0x101100, 0x101108), (0x101200, 0x101208)],
+            &[
+                (0x101000, 0x10100f),
+                (0x101100, 0x101108),
+                (0x101200, 0x101208),
+            ],
         );
         let pe = PeFile::parse(&bytes).unwrap();
         let how = holders(&["NewTab"], &["Tab.NewTab"], None, false, None);
@@ -1077,16 +1156,26 @@ mod tests {
                 (0x202000, key),
                 (0x203000, table(&[0x101400])),
             ],
-            &[(0x101000, 0x101010), (0x101100, 0x101140), (0x101400, 0x101408)],
+            &[
+                (0x101000, 0x101010),
+                (0x101100, 0x101140),
+                (0x101400, 0x101408),
+            ],
         );
         let pe = PeFile::parse(&bytes).unwrap();
         let name = ["kContentWindowForRootWindow"];
         let path = "navigation.content_window_for_hwnd";
         let run = |how| find(&pe, &[describe(path, how)]);
         let reason = |how| run(how).not_found[path].clone();
-        assert_eq!(run(holders(&name, &[], Some(8), true, Some(2))).values[path], 0x101000);
+        assert_eq!(
+            run(holders(&name, &[], Some(8), true, Some(2))).values[path],
+            0x101000
+        );
         // Without leaving out the override, the smallest is the override.
-        assert_eq!(run(holders(&name, &[], Some(8), false, Some(2))).values[path], 0x101400);
+        assert_eq!(
+            run(holders(&name, &[], Some(8), false, Some(2))).values[path],
+            0x101400
+        );
         // A lead the sizes do not show gives nothing.
         assert!(reason(holders(&name, &[], Some(8), true, Some(5))).contains("5 times smaller"));
         // Without a size rule two functions are left.
@@ -1120,7 +1209,10 @@ mod tests {
         let bytes = module(&parts, &ranges);
         let pe = PeFile::parse(&bytes).unwrap();
         let descriptions = [
-            describe("layout.on_paint", trace(&["BrowserFrameViewWin::OnPaint"], &[])),
+            describe(
+                "layout.on_paint",
+                trace(&["BrowserFrameViewWin::OnPaint"], &[]),
+            ),
             describe(
                 "layout.frame_vtable",
                 How::TableOf {
@@ -1161,7 +1253,10 @@ mod tests {
         let found = find(&pe, &descriptions);
         assert_eq!(found.values["layout.on_paint_slot"], 2);
         assert_eq!(found.values["layout.corner_paint"], 0x101030);
-        assert_eq!(found.not_found["x"], "needs layout.missing_slot, which has no description");
+        assert_eq!(
+            found.not_found["x"],
+            "needs layout.missing_slot, which has no description"
+        );
     }
 
     #[test]
@@ -1181,7 +1276,10 @@ mod tests {
         let bytes = module(&parts, &ranges);
         let pe = PeFile::parse(&bytes).unwrap();
         let descriptions = [
-            describe("navigation.open_url", trace(&["WebContentsImpl::OpenURL"], &[])),
+            describe(
+                "navigation.open_url",
+                trace(&["WebContentsImpl::OpenURL"], &[]),
+            ),
             describe(
                 "_web_contents_table",
                 How::TableOf {
@@ -1248,12 +1346,18 @@ mod tests {
         accessor.extend(lea(0x101007, 2, 0x201000));
         accessor.push(0xC3);
         let bytes = module(
-            &[(0x101000, accessor), (0x201000, text("Browser::GetActiveWebContents"))],
+            &[
+                (0x101000, accessor),
+                (0x201000, text("Browser::GetActiveWebContents")),
+            ],
             &[(0x101000, 0x10100f)],
         );
         let pe = PeFile::parse(&bytes).unwrap();
         let descriptions = [
-            describe("tabs.active_web_contents", trace(&["Browser::GetActiveWebContents"], &[])),
+            describe(
+                "tabs.active_web_contents",
+                trace(&["Browser::GetActiveWebContents"], &[]),
+            ),
             describe(
                 "tabs.browser_in_view",
                 How::FirstLoad {
@@ -1282,10 +1386,16 @@ mod tests {
         let score = score(&found, &verified);
         let window = &score.groups[WINDOW];
         // A reflected value that was found is still checked.
-        assert_eq!(window.wrong, ["toolbar.get_widget_slot: found 0xc, verified 0xb"]);
+        assert_eq!(
+            window.wrong,
+            ["toolbar.get_widget_slot: found 0xc, verified 0xb"]
+        );
         assert_eq!(
             window.not_found,
-            ["tabs.close_tab: no description", "tabs.tab_at: no description"]
+            [
+                "tabs.close_tab: no description",
+                "tabs.tab_at: no description"
+            ]
         );
         assert_eq!(
             window.left_out,
@@ -1339,6 +1449,8 @@ mod tests {
         assert!(score.groups.values().all(|group| group.left_out.is_empty()));
         let groups = report(&found);
         assert_eq!(groups["sidebar"].not_found.len(), 1);
-        assert!(groups.values().all(|group| group.found.iter().all(|line| !line.starts_with('_'))));
+        assert!(groups
+            .values()
+            .all(|group| group.found.iter().all(|line| !line.starts_with('_'))));
     }
 }

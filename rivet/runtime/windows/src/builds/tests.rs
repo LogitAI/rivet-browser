@@ -190,11 +190,7 @@ fn nfr3_provider_colours_are_only_touched_on_verified_builds() {
 fn nfr3_whale_maps_only_the_frame_hooks() {
     assert_eq!(WHALE.module, "whale.dll");
     assert_eq!(WHALE.version, [5, 39, 412, 57]);
-    assert!(
-        WHALE.tabs.supported
-            && !WHALE.tabs.groups
-            && !WHALE.split.supported
-    );
+    assert!(WHALE.tabs.supported && !WHALE.tabs.groups && !WHALE.split.supported);
     assert!(WHALE.navigation.supported && WHALE.side_panel.supported);
     assert_eq!(WHALE.toolbar.skip, "toolbar");
     // Hooks without a verified address are absent, so their checks fail.
@@ -251,11 +247,7 @@ fn nfr3_brave_156_frame_hooks_match_the_installed_build() {
 }
 
 fn check_brave_frame_hooks(brave: &Build) {
-    assert!(
-        brave.tabs.supported
-            && !brave.tabs.groups
-            && brave.navigation.supported
-    );
+    assert!(brave.tabs.supported && !brave.tabs.groups && brave.navigation.supported);
     assert!(!brave.split.supported);
     // The .62 row records no frame paint. The .63 row records Chromium's own.
     if brave.version == BRAVE.version {
@@ -432,11 +424,7 @@ fn nfr3_samsung_frame_and_tab_hooks_match_the_installed_build() {
     assert_eq!(SAMSUNG.module, "samsunginternet.dll");
     assert_eq!(SAMSUNG.version, [30, 0, 4, 29]);
     assert_eq!(SAMSUNG.toolbar.skip, "toolbar");
-    assert!(
-        SAMSUNG.tabs.supported
-            && !SAMSUNG.tabs.groups
-            && !SAMSUNG.split.supported
-    );
+    assert!(SAMSUNG.tabs.supported && !SAMSUNG.tabs.groups && !SAMSUNG.split.supported);
     // Nothing outside Chromium is recorded for the frame: no paint and no colours.
     for rva in [
         SAMSUNG.layout.on_paint,
