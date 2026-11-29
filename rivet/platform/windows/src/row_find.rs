@@ -1898,7 +1898,10 @@ impl Finder<'_, '_, '_> {
             }
             true
         })?;
-        let member = one(&members, &format!("members of this it reads {width} bytes of"))?;
+        let member = one(
+            &members,
+            &format!("members of this it reads {width} bytes of"),
+        )?;
         u64::try_from(member).map_err(|_| format!("{member:#x} is no member offset"))
     }
 
@@ -4002,9 +4005,8 @@ mod tests {
         // table does not list, is `xor r8d, r8d; jmp 0x101200`. 0x101200 copies `this` to rsi,
         // reads the dword at +0x10 from rcx and from rsi, and the dword at +0x18 from rcx only after
         // a call. 0x101500 reads two dword members.
-        let (new_tab, wrapper, answer, other, overwritten, two) = (
-            0x101000, 0x101100, 0x101200, 0x101300, 0x101400, 0x101500,
-        );
+        let (new_tab, wrapper, answer, other, overwritten, two) =
+            (0x101000, 0x101100, 0x101200, 0x101300, 0x101400, 0x101500);
         let mut wrapper_code = vec![0x45, 0x31, 0xC0, 0xE9];
         wrapper_code.extend(((answer as i64 - (wrapper as i64 + 8)) as i32).to_le_bytes());
         let new_tab_code = code(
@@ -4072,10 +4074,7 @@ mod tests {
             ),
         ];
         let found = find(&pe, &descriptions);
-        assert_eq!(
-            found.values["_supports_window_feature"],
-            u64::from(wrapper)
-        );
+        assert_eq!(found.values["_supports_window_feature"], u64::from(wrapper));
         assert_eq!(found.values["app_window.feature_impl"], u64::from(answer));
         assert_eq!(found.values["app_window.browser_type"], 0x10);
         assert_eq!(found.values["three"], u64::from(other));
@@ -4127,7 +4126,12 @@ mod tests {
                 0x101400,
                 code(
                     0x101400,
-                    &[Piece::Lea(0x201100), Piece::Call(insert), Piece::Call(y), RET],
+                    &[
+                        Piece::Lea(0x201100),
+                        Piece::Call(insert),
+                        Piece::Call(y),
+                        RET,
+                    ],
                 ),
             ),
         ];
@@ -4271,7 +4275,10 @@ mod tests {
             ),
         ];
         let found = find(&pe, &descriptions);
-        assert_eq!(found.values["_focus_behavior_property"], u64::from(property));
+        assert_eq!(
+            found.values["_focus_behavior_property"],
+            u64::from(property)
+        );
         assert_eq!(found.values["_get_focus_behavior"], u64::from(thunk));
         assert_eq!(found.values["_get_focus_behavior_slot"], 48);
         assert_eq!(found.values["app_window.request_focus_slot"], 49);

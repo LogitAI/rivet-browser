@@ -819,7 +819,10 @@ mod tests {
         ));
         // The slot stays a value of the row, and the address still belongs to page focus.
         assert!(!is_reflected_in(&with, "app_window.request_focus_slot"));
-        assert_eq!(feature_of(path).map(|feature| feature.name), Some("page focus"));
+        assert_eq!(
+            feature_of(path).map(|feature| feature.name),
+            Some("page focus")
+        );
         assert!(unused(&with, path).is_none());
     }
 
