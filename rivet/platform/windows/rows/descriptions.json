@@ -284,9 +284,9 @@
       "path": "app_window.web_view_size",
       "kind": "allocation_size",
       "constructor": "app_window.web_view_ctor",
-      "source": ["ui/views/controls/webview/webview.h"],
+      "source": ["chrome/browser/ui/views/frame/contents_web_view.h", "chrome/browser/ui/views/frame/contents_container_view.cc"],
       "tag": "156.0.8078.80",
-      "note": "The size every std::make_unique<WebView> allocates. Not found until app_window.web_view_ctor has a description."
+      "note": "The size std::make_unique<ContentsWebView> allocates, read at every direct caller of the constructor that allocates and then constructs."
     },
     {
       "path": "_wc_update_title",
@@ -568,6 +568,67 @@
       "source": ["chrome/browser/ui/browser_commands.cc"],
       "tag": "156.0.8078.80",
       "note": "The same operator new as tabs.allocate."
+    },
+    {
+      "path": "app_window.set_bounds",
+      "kind": "trace",
+      "texts": ["View::Layout(set_bounds)"],
+      "steps": [{"sole_caller": 3}],
+      "source": ["ui/views/view.cc"],
+      "tag": "156.0.8078.80",
+      "note": "View::SetBoundsRect holds TRACE_EVENT1(\"views\", \"View::Layout(set_bounds)\", ...) and no other function names it. A build that moves the traced block into a helper calls the helper from SetBoundsRect alone."
+    },
+    {
+      "path": "app_window.bounds_changed_slot",
+      "kind": "slot_add",
+      "slot": "_view_on_paint_slot",
+      "add": -14,
+      "source": ["ui/views/view.h"],
+      "tag": "156.0.8078.80",
+      "note": "view.h declares 13 virtuals between OnBoundsChanged and OnPaint (ChildPreferredSizeChanged to PaintChildren), none overloaded and none under #if, so OnBoundsChanged is 14 slots before OnPaint."
+    },
+    {
+      "path": "app_window.add_child",
+      "kind": "trace",
+      "texts": ["View::UpdateParentLayers"],
+      "steps": [{"sole_caller": 3}, {"most_callers_lead": 10}],
+      "source": ["ui/views/view.cc", "ui/views/view.h"],
+      "tag": "156.0.8078.80",
+      "note": "View::UpdateParentLayers opens with TRACE_EVENT1 of its own name. View::AddChildViewAtImpl and View::CreateLayer call it. Every AddChildView and AddChildViewAt goes through AddChildViewAtImpl, so it has far more call sites than CreateLayer."
+    },
+    {
+      "path": "_web_view_set_web_contents",
+      "kind": "trace",
+      "texts": ["WebView::SetWebContents"],
+      "steps": [{"sole_caller": 3}],
+      "source": ["ui/views/controls/webview/webview.cc"],
+      "tag": "156.0.8078.80",
+      "note": "views::WebView::SetWebContents opens with TRACE_EVENT0(\"views\", \"WebView::SetWebContents\")."
+    },
+    {
+      "path": "app_window.set_contents",
+      "kind": "class_calling",
+      "names": ["ContentsWebView"],
+      "calls": "_web_view_set_web_contents",
+      "source": ["chrome/browser/ui/views/frame/contents_web_view.h", "chrome/browser/ui/views/frame/contents_web_view.cc", "ui/views/controls/webview/webview.h"],
+      "tag": "156.0.8078.80",
+      "note": "ContentsWebView overrides the virtual WebView::SetWebContents and calls the base version first. Of the functions its class tables hold, only that override calls it."
+    },
+    {
+      "path": "app_window.web_view_ctor",
+      "kind": "class_constructor",
+      "names": ["ContentsWebView"],
+      "source": ["chrome/browser/ui/views/frame/contents_web_view.h", "chrome/browser/ui/views/frame/contents_web_view.cc", "chrome/browser/ui/views/frame/contents_container_view.cc"],
+      "tag": "156.0.8078.80",
+      "note": "ContentsWebView::ContentsWebView(BrowserContext*) writes the class table into the new object, as its destructors do. A destructor is held by a class table or called by a function one holds; the constructor is not. ContentsContainerView makes the page view with std::make_unique<ContentsWebView>."
+    },
+    {
+      "path": "app_window.destructor_slot",
+      "kind": "class_destructor_slot",
+      "names": ["ContentsWebView"],
+      "source": ["chrome/browser/ui/views/frame/contents_web_view.h", "ui/views/view.h", "ui/compositor/layer_delegate.h"],
+      "tag": "156.0.8078.80",
+      "note": "The slot of ContentsWebView's deleting destructor: the one slot of its class tables whose function writes the class table or calls the destructor that does. views::View derives first from ui::LayerDelegate, whose virtual destructor every view keeps in the same slot."
     }
   ]
 }
