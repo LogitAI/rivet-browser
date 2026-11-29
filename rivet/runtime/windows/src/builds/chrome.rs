@@ -33,6 +33,7 @@ const DEV_CHROME_156: DevMode = DevMode {
 
 pub static CHROME: Build = Build {
     omnibox: None,
+    page_info: None,
     page_tools: None,
     bubble_anchor: None,
     screen_origin: None,
@@ -290,6 +291,7 @@ pub static CHROME: Build = Build {
 /// Google Chrome 156.0.8078.74, filled from that build's own public symbols and instruction bytes.
 pub static CHROME_156_74: Build = Build {
     omnibox: Some(super::omnibox_rows::OMNIBOX_CHROME_156_74),
+    page_info: None,
     page_tools: None,
     bubble_anchor: None,
     screen_origin: None,
@@ -613,6 +615,7 @@ pub static CHROME_156_74: Build = Build {
 /// does not open it.
 pub static CHROME_156_80: Build = Build {
     omnibox: Some(super::omnibox_rows::OMNIBOX_CHROME_156_80),
+    page_info: None,
     page_tools: None,
     bubble_anchor: None,
     screen_origin: None,
@@ -968,6 +971,7 @@ const DEV_CHROME_157_38: DevMode = DevMode {
 /// unverified: no window of this build has been driven yet.
 pub static CHROME_157_38: Build = Build {
     omnibox: Some(super::omnibox_rows::OMNIBOX_CHROME_157_38),
+    page_info: None,
     page_tools: None,
     bubble_anchor: None,
     screen_origin: None,
@@ -1289,6 +1293,7 @@ pub static CHROME_157_38: Build = Build {
 /// build's symbols; every other feature stays off until its addresses are verified.
 pub static CHROME_150: Build = Build {
     omnibox: None,
+    page_info: None,
     page_tools: None,
     bubble_anchor: None,
     screen_origin: None,

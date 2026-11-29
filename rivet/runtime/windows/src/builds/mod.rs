@@ -48,6 +48,9 @@ pub struct Build {
     pub app_window: Option<AppWindow>,
     /// Chromium's address bar functions, for the builds whose addresses were found.
     pub omnibox: Option<Omnibox>,
+    /// The page's security level and its page info bubble, for the security chip, when the row
+    /// carries them apart from the address bar's functions.
+    pub page_info: Option<PageInfo>,
     /// Chromium's DevTools and link-under-the-pointer functions, when the row carries them. A
     /// built-in row keeps them in `page_tool_rows` instead.
     pub page_tools: Option<page_tool_rows::PageTools>,
@@ -109,6 +112,20 @@ pub struct Omnibox {
     pub match_description: usize,
     /// The first bytes of every function above, compared with the loaded module before any call.
     pub signatures: &'static [(usize, &'static [u8])],
+}
+}
+
+row_struct! {
+/// What the security chip of Rivet's address bar calls in Chromium: the level the browser's own
+/// address bar shows for a page, and the page info bubble its own chip opens. Each first-bytes
+/// check is made against the loaded module before any call.
+#[derive(Debug, Clone, Copy)]
+pub struct PageInfo {
+    /// `chrome_security_state::GetSecurityLevel(WebContents*)`, which builds the page's visible
+    /// security state, reads its `security_state::SecurityLevel` and frees the state.
+    pub security_level: page_tool_rows::Function,
+    /// `ShowPageInfoDialog(contents, closing callback, anchor, highlighted setting)`.
+    pub show_dialog: page_tool_rows::Function,
 }
 }
 
@@ -752,9 +769,12 @@ pub fn bubble_anchor_of(build: &Build) -> Option<(usize, &'static [u8])> {
 /// The rows that came as data with this binary, which needed no code change to add.
 pub const CHECKED_IN: &str = include_str!("../../rows/table.json");
 
-/// How many optional parts a row has: the app window and the address bar functions.
+/// How many optional parts a row has: the app window, the address bar functions and the security
+/// chip. The address bar functions hold the chip's own as well, so a row with them has the chip.
 fn parts(build: &Build) -> usize {
-    usize::from(build.app_window.is_some()) + usize::from(build.omnibox.is_some())
+    usize::from(build.app_window.is_some())
+        + usize::from(build.omnibox.is_some())
+        + usize::from(build.page_info.is_some() || build.omnibox.is_some())
 }
 
 /// The rows in the order they are tried: a signed row first, since it can replace one that shipped.

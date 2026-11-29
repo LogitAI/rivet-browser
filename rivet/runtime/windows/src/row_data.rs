@@ -366,6 +366,20 @@ mod tests {
             .find(|row| row.browser == shipped.browser && row.version == shipped.version)
             .unwrap();
         assert!(first.omnibox.is_some());
+        // The security chip's own part does not make up for the address bar functions, which
+        // hold the chip's functions as well.
+        let mut chip_only = shipped.to_row();
+        chip_only.as_object_mut().unwrap().remove("omnibox");
+        chip_only["page_info"] = json!({
+            "security_level": ["0x1000", "5657"],
+            "show_dialog": ["0x2000", "4157"],
+        });
+        let chip_only: &'static builds::Build =
+            Box::leak(Box::new(builds::Build::from_row(&chip_only).unwrap()));
+        assert_eq!(chip_only.page_info.unwrap().show_dialog.0, 0x2000);
+        assert!(!builds::in_order(vec![chip_only], builds::compiled())
+            .iter()
+            .any(|row| std::ptr::eq(*row, chip_only)));
         // A signed row with as many parts still comes first.
         let same: &'static builds::Build = Box::leak(Box::new(
             builds::Build::from_row(&shipped.to_row()).unwrap(),
@@ -584,6 +598,7 @@ mod tests {
             assert_eq!(build.tabs.new_tab_prologue.len(), 6);
             assert!(!build.tabs.new_tab_takes_address);
             assert_eq!(build.omnibox.is_some(), all);
+            assert_eq!(build.page_info.is_some(), all);
             assert_eq!(build.page_tools.is_some(), all);
             assert_eq!(build.bubble_anchor.is_some(), all);
             assert_eq!(part.detach.is_some(), all);
