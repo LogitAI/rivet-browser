@@ -127,9 +127,7 @@ pub(crate) fn only_one<T>(candidates: Vec<(usize, usize, T)>) -> Option<(Vec<usi
 /// objects, or `None` when there are not two.
 fn two_different<T>(candidates: &[(usize, usize, T)]) -> Option<([usize; 2], [usize; 2])> {
     let (first_field, first, _) = candidates.first()?;
-    let (second_field, second, _) = candidates
-        .iter()
-        .find(|(_, object, _)| object != first)?;
+    let (second_field, second, _) = candidates.iter().find(|(_, object, _)| object != first)?;
     Some(([*first_field, *second_field], [*first, *second]))
 }
 
@@ -161,10 +159,9 @@ impl fmt::Display for TabWhy {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             TabWhy::NoTab => write!(f, "no object it holds holds it back as a tab"),
-            TabWhy::Pages { tab, pages } => write!(
-                f,
-                "its tab {tab:#x} holds {pages} different pages, not one"
-            ),
+            TabWhy::Pages { tab, pages } => {
+                write!(f, "its tab {tab:#x} holds {pages} different pages, not one")
+            }
             TabWhy::Tabs { fields, tabs } => write!(
                 f,
                 "it holds {tabs} different tabs at {fields:x?}, not one tab or an active and \

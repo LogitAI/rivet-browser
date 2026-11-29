@@ -406,7 +406,7 @@ unsafe fn frame_slots(provider: *const u8) -> Vec<(*mut u32, u32)> {
 unsafe extern "system" fn on_paint(view: *const c_void, canvas: *const c_void) {
     let (original, provider_of, draw_color, paint) =
         PAINT.get().expect("patched after it is stored");
-    let colour = window_of(view).and_then(|window| paint(window));
+    let colour = window_of(view).and_then(paint);
     let provider = provider_of(view);
     let Some(colour) = colour.filter(|_| !provider.is_null()) else {
         return original(view, canvas);
@@ -429,7 +429,7 @@ unsafe extern "system" fn corner_paint(view: *const c_void, canvas: *const c_voi
         std::mem::transmute(CORNER_ORIGINAL.load(std::sync::atomic::Ordering::Relaxed));
     let colour = match PAINT.get() {
         Some((_, provider_of, _, paint)) => window_of(view)
-            .and_then(|window| paint(window))
+            .and_then(paint)
             .map(|colour| (colour, provider_of(view))),
         None => None,
     };

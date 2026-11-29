@@ -56,6 +56,7 @@ const GET_CONTROLLER_SLOT: usize = 5;
 /// declares it as the seventeenth virtual of `NavigationController`, and a browser may declare
 /// virtuals of its own before it, so its slot is not fixed.
 const LOAD_URL_REACH: usize = 64;
+const _: () = assert!(LOAD_URL_REACH > 17, "LoadURL lies past slot 16 in Chromium");
 
 type Pointer = unsafe extern "system" fn(*const c_void) -> *mut c_void;
 type GurlFromText = unsafe extern "system" fn(*mut c_void, *const [usize; 2]) -> *mut c_void;
@@ -789,8 +790,6 @@ mod tests {
         // the two GetController overloads before GetBrowserContext in slot 7.
         assert_eq!(OPEN_URL_SLOT, 1);
         assert_eq!(GET_CONTROLLER_SLOT, 5);
-        // NavigationController: LoadURL is looked for well past its slot 16 in Chromium.
-        assert!(LOAD_URL_REACH > 17);
         assert_eq!(REFERRER_SIZE, 0x80);
     }
 }
