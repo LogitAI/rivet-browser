@@ -135,7 +135,8 @@ pub enum How {
         calls: Option<String>,
         #[serde(default)]
         called_by_texts: Option<Vec<String>>,
-        /// It calls or jumps to no function directly other than `calls`.
+        /// It calls or jumps to no function directly other than `calls`. Without `calls`, it calls
+        /// or jumps to no function directly at all.
         #[serde(default)]
         only_call: bool,
         /// The table slots of its virtual calls, in order, are exactly these.
@@ -331,11 +332,10 @@ pub fn parse(text: &str) -> Result<Vec<Description>, String> {
             How::Linked {
                 calls,
                 called_by_texts,
-                only_call,
                 ..
             } => {
                 called_by_texts.as_ref().is_some_and(Vec::is_empty)
-                    || (calls.is_none() && (called_by_texts.is_none() || *only_call))
+                    || (calls.is_none() && called_by_texts.is_none())
             }
             _ => false,
         };
@@ -1893,10 +1893,11 @@ impl Finder<'_, '_, '_> {
         let mut linked = BTreeSet::new();
         for candidate in candidates {
             let branches: BTreeSet<u32> = self.branches_in(candidate)?.into_iter().collect();
-            if let Some(calls) = calls {
-                if !branches.contains(&calls) || (only_call && branches.len() != 1) {
-                    continue;
-                }
+            if calls.is_some_and(|calls| !branches.contains(&calls)) {
+                continue;
+            }
+            if only_call && branches.len() != usize::from(calls.is_some()) {
+                continue;
             }
             if let Some(wanted) = virtual_slots {
                 if self.virtual_slots(candidate)? != wanted {
@@ -3650,10 +3651,10 @@ mod tests {
         )
         .contains("set to false"));
         assert!(refused(json!({"kind": "linked", "only_call": true})).contains("nothing"));
-        assert!(
-            refused(json!({"kind": "linked", "called_by_texts": ["A"], "only_call": true}))
-                .contains("nothing")
-        );
+        // A function the texts' user calls that itself calls nothing has something to look for.
+        let leaf = json!({"schema": 1, "values": [{"path": "p", "source": ["x.cc"],
+            "tag": "1.2.3.4", "kind": "linked", "called_by_texts": ["A"], "only_call": true}]});
+        assert!(parse(&leaf.to_string()).is_ok());
         assert!(
             refused(json!({"kind": "linked", "calls": "a", "called_by_texts": []}))
                 .contains("nothing")
@@ -3924,6 +3925,16 @@ mod tests {
                     called_by: None,
                 },
             ),
+            describe(
+                "leaf",
+                How::Linked {
+                    calls: None,
+                    called_by_texts: Some(vec!["ContextualTasks.BackButton".into()]),
+                    only_call: true,
+                    virtual_slots: Some(vec![]),
+                    called_by: None,
+                },
+            ),
         ];
         let found = find(&pe, &descriptions);
         assert_eq!(found.values["tabs.tab_at"], 0x101100);
@@ -3934,6 +3945,9 @@ mod tests {
         assert!(found.not_found["four"].starts_with("4 functions linked"));
         // The side panel action's function calls two functions, and nothing narrows them.
         assert!(found.not_found["pool"].starts_with("2 functions linked"));
+        // Of those two, only 0x101700 calls nothing, as a function that only fills in a small
+        // value does.
+        assert_eq!(found.values["leaf"], 0x101700);
     }
 
     #[test]

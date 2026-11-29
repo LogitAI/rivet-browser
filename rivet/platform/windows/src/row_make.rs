@@ -505,11 +505,6 @@ pub const FIELDS: &[Field] = &[
     // DevTools on a chosen panel and the link under the pointer.
     f("page_tools.toggle_devtools", Kind::Function(Bytes::Check)),
     f("page_tools.show_action", Kind::Function(Bytes::Whole)),
-    f("page_tools.browser_context", Kind::Function(Bytes::Check)),
-    f(
-        "page_tools.profile_from_context",
-        Kind::Function(Bytes::Check),
-    ),
     f("page_tools.update_target_url", Kind::Function(Bytes::Hook)),
     // Bubbles and where Chromium puts a view on the screen.
     f("bubble_anchor", Kind::Function(Bytes::Hook)),

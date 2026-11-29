@@ -743,6 +743,67 @@
       "source": ["ui/views/view.h"],
       "tag": "156.0.8078.80",
       "note": "view.h declares virtual RequestFocus as the next virtual after GetFocusBehavior: SetFocusBehavior, IsFocusable and GetFocusManager between them are not virtual."
+    },
+    {
+      "path": "page_tools.toggle_devtools",
+      "kind": "trace",
+      "texts": ["DevTools_InspectRenderer"],
+      "source": ["chrome/browser/devtools/devtools_window.cc"],
+      "tag": "156.0.8078.80",
+      "note": "DevToolsWindow::ToggleDevToolsWindow records the user action DevTools_InspectRenderer before it creates a DevTools window for a page. No other function names it."
+    },
+    {
+      "path": "page_tools.show_action",
+      "kind": "linked",
+      "called_by_texts": ["DevTools_InspectWorker"],
+      "only_call": true,
+      "virtual_slots": [],
+      "source": ["chrome/browser/devtools/devtools_window.cc", "chrome/browser/devtools/devtools_toggle_action.cc", "chrome/browser/devtools/devtools_toggle_action.h"],
+      "tag": "156.0.8078.80",
+      "note": "DevToolsWindow::OpenDevToolsWindowForWorker records DevTools_InspectWorker and ends with ScheduleShow(DevToolsToggleAction::Show()). Show only writes the type and a null RevealParams pointer into the action it returns, so of the functions the opener calls it is the one that calls nothing."
+    },
+    {
+      "path": "_wc_update_target_url",
+      "kind": "trace",
+      "texts": ["WebContentsImpl::UpdateTargetURL"],
+      "steps": [{"sole_caller": 3}],
+      "source": ["content/browser/web_contents/web_contents_impl.cc"],
+      "tag": "156.0.8078.80",
+      "note": "WebContentsImpl::UpdateTargetURL opens with OPTIONAL_TRACE_EVENT2 of its own name and then calls delegate_->UpdateTargetURL(this, url)."
+    },
+    {
+      "path": "_delegate_update_target_url_slot",
+      "kind": "virtual_slot",
+      "function": "_wc_update_target_url",
+      "source": ["content/browser/web_contents/web_contents_impl.cc", "content/public/browser/web_contents_delegate.h"],
+      "tag": "156.0.8078.80",
+      "note": "Its one virtual call is the delegate's UpdateTargetURL, so it reads that slot of the WebContentsDelegate table."
+    },
+    {
+      "path": "_browser_open_url_from_tab",
+      "kind": "trace",
+      "texts": ["BrowserWebContentsDelegate::OpenURLFromTab"],
+      "source": ["chrome/browser/ui/browser_web_contents_delegate/browser_web_contents_delegate.cc"],
+      "tag": "156.0.8078.80",
+      "note": "BrowserWebContentsDelegate::OpenURLFromTab opens with TRACE_EVENT1 of its own name. No step moves it to a caller: its address is in the class table, and a caller that forwards to it belongs to another delegate."
+    },
+    {
+      "path": "_browser_delegate_table",
+      "kind": "table_of",
+      "function": "_browser_open_url_from_tab",
+      "slot": 0,
+      "source": ["content/public/browser/web_contents_delegate.h", "chrome/browser/ui/browser_web_contents_delegate/browser_web_contents_delegate.h"],
+      "tag": "156.0.8078.80",
+      "note": "BrowserWebContentsDelegate has the one base WebContentsDelegate, whose first virtual is OpenURLFromTab. Its destructor is declared last."
+    },
+    {
+      "path": "page_tools.update_target_url",
+      "kind": "slot_in",
+      "table": "_browser_delegate_table",
+      "slot": "_delegate_update_target_url_slot",
+      "source": ["chrome/browser/ui/browser_web_contents_delegate/browser_web_contents_delegate.cc"],
+      "tag": "156.0.8078.80",
+      "note": "BrowserWebContentsDelegate overrides UpdateTargetURL to show the address in the status bubble of the page's view."
     }
   ]
 }
