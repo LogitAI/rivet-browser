@@ -2407,7 +2407,10 @@ mod tests {
             find(&pe, &[describe("navigation.gurl_from_text", how)])
         };
         let path = "navigation.gurl_from_text";
-        assert_eq!(called_with(&["about:blank"], 3).values[path], u64::from(gurl));
+        assert_eq!(
+            called_with(&["about:blank"], 3).values[path],
+            u64::from(gurl)
+        );
         assert!(called_with(&["about:blank"], 4).not_found[path].contains("3 uses against 1"));
         assert!(called_with(&["about:none"], 2).not_found[path].contains("none of the texts"));
     }

@@ -540,7 +540,11 @@ mod tests {
             assert_eq!(feature_of(path).unwrap().name, "tab groups", "{path}");
         }
         // Tab control itself has no switch.
-        for core in ["tabs.tab_count", "tabs.get_tab_model", "tabs.active_web_contents"] {
+        for core in [
+            "tabs.tab_count",
+            "tabs.get_tab_model",
+            "tabs.active_web_contents",
+        ] {
             assert!(feature_of(core).is_none(), "{core}");
         }
         let mut build = json!({"tabs": {
