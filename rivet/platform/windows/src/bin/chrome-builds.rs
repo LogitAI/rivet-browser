@@ -137,11 +137,12 @@ fn score(module: &Path, verified: &Path, out: &Path) -> Result<bool, String> {
     );
     for (group, each) in &score.groups {
         println!(
-            "  {group}: {} hit, {} wrong, {} not found, {} unchecked",
+            "  {group}: {} hit, {} wrong, {} not found, {} unchecked, {} left out",
             each.hit,
             each.wrong.len(),
             each.not_found.len(),
-            each.unchecked.len()
+            each.unchecked.len(),
+            each.left_out.len()
         );
         for line in &each.wrong {
             println!("    wrong: {line}");

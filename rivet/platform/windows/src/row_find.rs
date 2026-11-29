@@ -570,6 +570,9 @@ pub struct GroupScore {
     pub not_found: Vec<String>,
     /// Values found that the verified row does not hold, so nothing checks them.
     pub unchecked: Vec<String>,
+    /// Values of the verified row that were not found and that a row may leave out, with why:
+    /// the runtime finds them in the browser's memory, or does not read them in this row.
+    pub left_out: Vec<String>,
 }
 
 /// The finder's score on a build with a verified row.
@@ -644,6 +647,13 @@ pub fn score(found: &Found, verified: &Value) -> Score {
                 .wrong
                 .push(format!("{path}: found {made:#x}, verified {value:#x}")),
             None if nothing => {}
+            None if crate::row_features::is_reflected(path) => group
+                .left_out
+                .push(format!("{path}: the runtime finds it in the browser's memory")),
+            None if crate::row_features::unused(&verified["build"], path).is_some() => {
+                let why = crate::row_features::unused(&verified["build"], path).unwrap_or_default();
+                group.left_out.push(format!("{path}: unused, {why}"));
+            }
             None => group.not_found.push(match found.not_found.get(path) {
                 Some(reason) => format!("{path}: {reason}"),
                 None => format!("{path}: no description"),
@@ -1012,6 +1022,37 @@ mod tests {
     }
 
     #[test]
+    fn nfr6_a_value_the_runtime_finds_or_does_not_read_is_left_out_of_the_score() {
+        let found = Found {
+            values: BTreeMap::from([("toolbar.get_widget_slot".to_owned(), 0xc)]),
+            not_found: BTreeMap::new(),
+        };
+        let verified = json!({
+            "frame": {},
+            "build": {
+                "layout": {"frame_browser_window_offset": "0x340"},
+                "toolbar": {"get_widget_slot": "0xb"},
+                "tabs": {"tab_at": "0x458950", "tab_collection": "0x30", "close_tab": "0x9fb4c90"},
+            }
+        });
+        let score = score(&found, &verified);
+        let window = &score.groups[WINDOW];
+        // A reflected value that was found is still checked.
+        assert_eq!(window.wrong, ["toolbar.get_widget_slot: found 0xc, verified 0xb"]);
+        assert_eq!(
+            window.not_found,
+            ["tabs.close_tab: no description", "tabs.tab_at: no description"]
+        );
+        assert_eq!(
+            window.left_out,
+            [
+                "layout.frame_browser_window_offset: the runtime finds it in the browser's memory",
+                "tabs.tab_collection: unused, the build has its own GetWebContentsAt"
+            ]
+        );
+    }
+
+    #[test]
     fn nfr6_the_finder_is_scored_value_by_value_against_a_verified_row() {
         let found = Found {
             values: BTreeMap::from([
@@ -1051,6 +1092,7 @@ mod tests {
             ]
         );
         assert_eq!(score.groups[WINDOW].unchecked, ["layout.layout: 0x1234"]);
+        assert!(score.groups.values().all(|group| group.left_out.is_empty()));
         let groups = report(&found);
         assert_eq!(groups["sidebar"].not_found.len(), 1);
         assert!(groups.values().all(|group| group.found.iter().all(|line| !line.starts_with('_'))));
