@@ -253,6 +253,12 @@ pub(crate) unsafe fn page_known_or_never(window: HWND) -> bool {
         || matches!(tab_fields::settled(), Settled::RowAlone | Settled::Refused)
 }
 
+/// Whether the active page of a window, when it is not known now, may become known: tab control is
+/// checked and learning where windows keep the page has not settled yet.
+pub(crate) fn page_may_become_known() -> bool {
+    base().is_some() && matches!(tab_fields::settled(), Settled::Waiting)
+}
+
 /// The browser view of a window, which also answers for the layout's own questions.
 pub(crate) unsafe fn browser_view(window: HWND) -> Option<*mut c_void> {
     let base = crate::chromium::image::recorded()?.base;
