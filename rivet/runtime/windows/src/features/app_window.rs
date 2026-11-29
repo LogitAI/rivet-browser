@@ -1266,8 +1266,20 @@ mod tests {
         assert!(turns_type(CHROMIUM, TYPE_APP, FEATURE_TABSTRIP, true, 0));
         assert!(!turns_type(CHROMIUM, TYPE_APP, FEATURE_TABSTRIP, false, 0));
         assert!(!turns_type(CHROMIUM, TYPE_APP, FEATURE_TITLEBAR, true, 0));
-        assert!(!turns_type(CHROMIUM, TYPE_NORMAL, FEATURE_TABSTRIP, true, 0));
-        assert!(!turns_type(CHROMIUM, TYPE_APP, FEATURE_TABSTRIP, true, 0x1000));
+        assert!(!turns_type(
+            CHROMIUM,
+            TYPE_NORMAL,
+            FEATURE_TABSTRIP,
+            true,
+            0
+        ));
+        assert!(!turns_type(
+            CHROMIUM,
+            TYPE_APP,
+            FEATURE_TABSTRIP,
+            true,
+            0x1000
+        ));
     }
 
     #[test]
@@ -1298,7 +1310,10 @@ mod tests {
             parts_off(&row, &["feature_outer"]),
             Some(vec![Part::WindowFeature])
         );
-        assert_eq!(value_of(&row, &[Part::WindowFeature], "feature_outer"), None);
+        assert_eq!(
+            value_of(&row, &[Part::WindowFeature], "feature_outer"),
+            None
+        );
         // Without where the controller keeps the type, the outer answer is off.
         let untyped = chrome_part_with(|part| {
             part["feature_impl"] = serde_json::Value::Null;
