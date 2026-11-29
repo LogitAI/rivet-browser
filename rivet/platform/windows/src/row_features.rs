@@ -161,6 +161,16 @@ pub const ROW_FEATURES: &[RowFeature] = &[
         checks: &["permission-bubble", "password-bubble"],
     },
     RowFeature {
+        // `ConvertPointToScreen`, which only the bubble anchor reads, to put a bubble where
+        // Chromium itself puts the view. Without it the bubble is placed from the window's
+        // monitor, so no check needs it and the window does not wait for it.
+        name: "screen origin",
+        paths: &["screen_origin"],
+        off: &[Off::Part("screen_origin")],
+        clear: Clear::Zero,
+        checks: &[],
+    },
+    RowFeature {
         // An empty list is a build without developer colours, whose page keeps the browser's own.
         name: "developer colours",
         paths: &["toolbar.dev.colours"],
@@ -743,6 +753,27 @@ mod tests {
             Some("bubble anchor")
         );
         assert_eq!(excuses(&excused, "security-chip"), None);
+    }
+
+    #[test]
+    fn nfr6_the_screen_origin_has_a_switch_of_its_own_and_is_no_window_value() {
+        assert_eq!(feature_of("screen_origin").unwrap().name, "screen origin");
+        assert_eq!(feature_of("screen_origin[1]").unwrap().name, "screen origin");
+        // The finder's report counts it apart from the values the window cannot do without.
+        assert_eq!(
+            crate::row_find::group_of("screen_origin"),
+            "screen origin"
+        );
+        let mut build = json!({
+            "screen_origin": ["0x9397b0", "41565657534881ece8000000"],
+            "bubble_anchor": ["0xaa72dc0", "41574156"],
+        });
+        turn_off(&mut build, "screen origin");
+        assert!(build["screen_origin"].is_null());
+        assert_eq!(build["bubble_anchor"][0], "0xaa72dc0");
+        // Turning it off excuses no check: a bubble is still placed, from the window's monitor.
+        let row = json!({"switched_off": [{"feature": "screen origin"}]});
+        assert!(excused_checks(&row).is_empty());
     }
 
     #[test]
