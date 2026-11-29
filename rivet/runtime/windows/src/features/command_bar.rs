@@ -588,23 +588,22 @@ unsafe fn run(window: HWND, index: usize) -> bool {
     };
     close(window);
     let done = match &action {
-        Action::Open(url) => {
-            crate::features::tabs::new_tab(window) && crate::features::navigation::open(window, url)
-        }
-        Action::Typed(text) => {
-            crate::features::tabs::new_tab(window)
-                && match crate::features::omnibox::open_typed(window, text) {
-                    Some(opened) => opened,
-                    None if crate::features::address_bar::looks_like_address(text) => {
-                        crate::features::navigation::open(
-                            window,
-                            &crate::features::address_bar::address_for(text),
-                        )
-                    }
-                    // A build without the browser's classifier does not guess a search engine.
-                    None => false,
+        Action::Open(url) => crate::features::tabs::new_tab_with(window, url).is_some(),
+        // What was typed opens in the new tab's own page where it is known, as an address does.
+        Action::Typed(text) => crate::features::tabs::new_tab_and_page(window).is_some_and(|tab| {
+            match crate::features::omnibox::open_typed_in(window, tab.page, text) {
+                Some(opened) => opened,
+                None if crate::features::address_bar::looks_like_address(text) => {
+                    crate::features::navigation::open_new(
+                        window,
+                        tab.page,
+                        &crate::features::address_bar::address_for(text),
+                    )
                 }
-        }
+                // A build without the browser's classifier does not guess a search engine.
+                None => false,
+            }
+        }),
         Action::SwitchTab(tab) => crate::features::tabs::activate_tab(window, *tab),
         Action::Run(Command::SplitView) => crate::features::split::split_active(window),
         Action::Run(Command::CloseTab) => crate::features::tabs::tabs(window)

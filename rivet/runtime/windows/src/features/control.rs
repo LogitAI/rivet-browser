@@ -333,10 +333,7 @@ impl control::Browser for WindowBrowser {
 
     fn open_page(&mut self, url: &str) -> Result<(), Failure> {
         // The same path as a link the window's rules keep in the current space.
-        let opened = unsafe {
-            crate::features::tabs::new_tab(self.window)
-                && crate::features::navigation::open(self.window, url)
-        };
+        let opened = unsafe { crate::features::tabs::new_tab_with(self.window, url).is_some() };
         opened
             .then_some(())
             .ok_or_else(|| Failure::refused("the browser did not open the page"))
