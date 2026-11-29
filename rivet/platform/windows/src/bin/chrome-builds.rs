@@ -148,7 +148,12 @@ fn row(module: &Path, version: &str, out: &Path, browser: Option<&str>) -> Resul
                 hold::format_version(actual)
             ))
         }
-        None => return Err(format!("the version of {} cannot be read", module.display())),
+        None => {
+            return Err(format!(
+                "the version of {} cannot be read",
+                module.display()
+            ))
+        }
     }
     let name = module
         .file_name()
@@ -173,7 +178,10 @@ fn row(module: &Path, version: &str, out: &Path, browser: Option<&str>) -> Resul
     let made = row_make::assemble(&identity, &found, &pe)?;
     row_make::recheck(&made.row["build"], &pe)?;
     write_json(out, &made.row)?;
-    println!("{} {version}: a row from this build alone", identity.browser);
+    println!(
+        "{} {version}: a row from this build alone",
+        identity.browser
+    );
     for (feature, values) in &made.off {
         println!(
             "  off: {feature}: {}",

@@ -206,7 +206,10 @@ pub const FIELDS: &[Field] = &[
     f("tabs.allocate", A),
     f("tabs.add_to_new_group", A),
     f("tabs.allocate_prologue", check("tabs.allocate")),
-    f("tabs.add_to_new_group_prologue", check("tabs.add_to_new_group")),
+    f(
+        "tabs.add_to_new_group_prologue",
+        check("tabs.add_to_new_group"),
+    ),
     f(
         "tabs.signatures",
         Kind::Signatures(&[
@@ -240,7 +243,10 @@ pub const FIELDS: &[Field] = &[
     f("split.get_split_for_tab", A),
     f("split.allocate", A),
     f("split.set_rounded_corners", A),
-    f("split.set_rounded_corners_prologue", hook("split.set_rounded_corners")),
+    f(
+        "split.set_rounded_corners_prologue",
+        hook("split.set_rounded_corners"),
+    ),
     f("split.set_rounded_corners_changed", A),
     f("split.set_rounded_corners_parity", A),
     f("split.update_border", A),
@@ -249,14 +255,20 @@ pub const FIELDS: &[Field] = &[
     f("split.set_visible_slot", V),
     f("split.outline_member", V),
     f("split.calculate_layout", A),
-    f("split.calculate_layout_prologue", hook("split.calculate_layout")),
+    f(
+        "split.calculate_layout_prologue",
+        hook("split.calculate_layout"),
+    ),
     f("split.layout_delegate_offset", V),
     f("split.split_insets_member", V),
     f("split.containers_member", V),
     f("split.container_count_member", V),
     f("split.active_member", V),
     f("split.schedule_paint", A),
-    f("split.schedule_paint_prologue", hook("split.schedule_paint")),
+    f(
+        "split.schedule_paint_prologue",
+        hook("split.schedule_paint"),
+    ),
     f("split.web_contents_focused", A),
     f(
         "split.web_contents_focused_prologue",
@@ -362,14 +374,20 @@ pub const FIELDS: &[Field] = &[
     f("layout.corner_paint_prologue", check("layout.corner_paint")),
     f("layout.frame_browser_window_offset", R),
     f("layout.browser_window_in_view", V),
-    f("layout.caption_paint_prologue", check("layout.caption_paint")),
+    f(
+        "layout.caption_paint_prologue",
+        check("layout.caption_paint"),
+    ),
     f(
         "layout.caption_ink_ids",
         Kind::Unread(Set::Empty, "frame colour"),
     ),
     // The app window. Its second page view has no switch.
     f("app_window.feature_impl", A),
-    f("app_window.feature_impl_prologue", hook("app_window.feature_impl")),
+    f(
+        "app_window.feature_impl_prologue",
+        hook("app_window.feature_impl"),
+    ),
     f("app_window.browser_type", V),
     f("app_window.detach", A),
     f("app_window.detach_prologue", check("app_window.detach")),
@@ -393,14 +411,20 @@ pub const FIELDS: &[Field] = &[
     ),
     f("app_window.browser_context_offset", O),
     f("app_window.add_child", A),
-    f("app_window.add_child_prologue", check("app_window.add_child")),
+    f(
+        "app_window.add_child_prologue",
+        check("app_window.add_child"),
+    ),
     f("app_window.set_contents", A),
     f(
         "app_window.set_contents_prologue",
         check("app_window.set_contents"),
     ),
     f("app_window.set_bounds", A),
-    f("app_window.set_bounds_prologue", check("app_window.set_bounds")),
+    f(
+        "app_window.set_bounds_prologue",
+        check("app_window.set_bounds"),
+    ),
     f("app_window.focus_behavior", A),
     f(
         "app_window.focus_behavior_prologue",
@@ -474,7 +498,10 @@ pub const FIELDS: &[Field] = &[
     f("page_tools.toggle_devtools", Kind::Function(Bytes::Check)),
     f("page_tools.show_action", Kind::Function(Bytes::Whole)),
     f("page_tools.browser_context", Kind::Function(Bytes::Check)),
-    f("page_tools.profile_from_context", Kind::Function(Bytes::Check)),
+    f(
+        "page_tools.profile_from_context",
+        Kind::Function(Bytes::Check),
+    ),
     f("page_tools.update_target_url", Kind::Function(Bytes::Hook)),
     // Bubbles and where Chromium puts a view on the screen.
     f("bubble_anchor", Kind::Function(Bytes::Hook)),
@@ -575,9 +602,7 @@ pub fn hook_bytes(bytes: Option<&[u8]>, rva: u32) -> Result<Vec<u8>, String> {
         let instruction = x64::decode(rest)
             .filter(|instruction| instruction.length <= rest.len())
             .ok_or_else(|| {
-                format!(
-                    "{rva:#x}: the instruction {at} bytes in is not one a detour may copy"
-                )
+                format!("{rva:#x}: the instruction {at} bytes in is not one a detour may copy")
             })?;
         let piece = &rest[..instruction.length];
         at += instruction.length;
@@ -629,7 +654,9 @@ pub fn whole_bytes(bytes: Option<&[u8]>, rva: u32) -> Result<Vec<u8>, String> {
             return Ok(bytes[..at.min(bytes.len())].to_vec());
         }
     }
-    Err(format!("{rva:#x} does not return within {WHOLE_MOST} bytes"))
+    Err(format!(
+        "{rva:#x} does not return within {WHOLE_MOST} bytes"
+    ))
 }
 
 fn hex_bytes(bytes: &[u8]) -> Value {
@@ -657,8 +684,7 @@ fn recorded(build: &Value, path: &str) -> Option<u32> {
 }
 
 fn at<'a>(build: &'a Value, path: &str) -> Option<&'a Value> {
-    path.split('.')
-        .try_fold(build, |value, key| value.get(key))
+    path.split('.').try_fold(build, |value, key| value.get(key))
 }
 
 /// Puts a value at a path, making the objects on the way.
@@ -800,21 +826,26 @@ pub fn assemble(identity: &Identity, found: &Found, code: &dyn Code) -> Result<M
         };
         let written = match field.kind {
             Kind::BytesOf(of, how) => bytes_at(of, how)?,
-            Kind::NewTabHook(of) => match recorded(&build, of).map(|at| code.bytes(at, Bytes::Hook)) {
-                Some(Ok(bytes)) => hex_bytes(&bytes),
-                Some(Err(why)) => {
-                    notes.push(format!(
+            Kind::NewTabHook(of) => {
+                match recorded(&build, of).map(|at| code.bytes(at, Bytes::Hook)) {
+                    Some(Ok(bytes)) => hex_bytes(&bytes),
+                    Some(Err(why)) => {
+                        notes.push(format!(
                         "a new tab of a Rivet window opens the browser's own new tab page, since {why}"
                     ));
-                    json!("")
+                        json!("")
+                    }
+                    None => json!(""),
                 }
-                None => json!(""),
-            },
+            }
             Kind::Signatures(paths) => {
                 let mut list = Vec::new();
                 for path in paths {
                     if let Some(at) = recorded(&build, path) {
-                        list.push(json!([address(u64::from(at)), hex_bytes(&code.bytes(at, Bytes::Check)?)]));
+                        list.push(json!([
+                            address(u64::from(at)),
+                            hex_bytes(&code.bytes(at, Bytes::Check)?)
+                        ]));
                     }
                 }
                 Value::Array(list)
@@ -929,7 +960,11 @@ mod tests {
                 && field.path != "navigation.open_url_params_drop"
                 && field.path != "app_window.focus_behavior";
             if wanted {
-                let value = if field.kind == Kind::Value { 0x58 } else { next };
+                let value = if field.kind == Kind::Value {
+                    0x58
+                } else {
+                    next
+                };
                 found.values.insert(field.path.to_owned(), value);
                 next += 0x100;
             }
@@ -945,7 +980,9 @@ mod tests {
         found.values.insert("tabs.get_group".into(), 0x0200_0000);
         found.values.insert("layout.on_paint".into(), 0x0200_0100);
         found.values.insert("frame.client_view_slot".into(), 0x73);
-        found.values.insert("frame.client_view_bounds".into(), 0x0300_0000);
+        found
+            .values
+            .insert("frame.client_view_bounds".into(), 0x0300_0000);
         found
     }
 
@@ -972,16 +1009,17 @@ mod tests {
             // A detour's bytes that cannot be read turn their feature off; only the new tab
             // command's are left to the browser instead.
             if let Kind::BytesOf(_, Bytes::Hook) = field.kind {
-                assert!(row_features::feature_of(field.path).is_some(), "{}", field.path);
+                assert!(
+                    row_features::feature_of(field.path).is_some(),
+                    "{}",
+                    field.path
+                );
             }
         }
         // Every value a feature switch clears is a field of the row.
         for feature in row_features::ROW_FEATURES {
             for path in feature.paths.iter().filter(|path| !path.ends_with('.')) {
-                assert!(
-                    FIELDS.iter().any(|field| field.path == *path),
-                    "{path}"
-                );
+                assert!(FIELDS.iter().any(|field| field.path == *path), "{path}");
             }
         }
         // Every reflected value is left out.
@@ -1082,7 +1120,10 @@ mod tests {
         assert!(signed.contains(&tab_at.as_str().unwrap()));
         assert!(!signed.contains(&"0x2000000"));
         // The new tab command is hooked with bytes read where the finder found it.
-        assert!(!build["tabs"]["new_tab_prologue"].as_str().unwrap().is_empty());
+        assert!(!build["tabs"]["new_tab_prologue"]
+            .as_str()
+            .unwrap()
+            .is_empty());
         assert!(made.notes.is_empty());
     }
 
@@ -1108,11 +1149,15 @@ mod tests {
     #[test]
     fn nfr6_a_found_feature_stays_on_and_a_detour_it_cannot_copy_turns_it_off() {
         let mut found = window_values();
-        found.values.insert("app_window.feature_impl".into(), 0x0400_0000);
+        found
+            .values
+            .insert("app_window.feature_impl".into(), 0x0400_0000);
         found.values.insert("app_window.browser_type".into(), 0x10);
         found.values.insert("app_window.detach".into(), 0x0400_0100);
         found.values.insert("app_window.insert".into(), 0x0400_0200);
-        found.values.insert("app_window.request_focus".into(), 0x0400_0300);
+        found
+            .values
+            .insert("app_window.request_focus".into(), 0x0400_0300);
         let made = assemble(&edge(), &found, &Fake { no_hook: vec![] }).unwrap();
         let part = &made.row["build"]["app_window"];
         for feature in ["window feature", "tab moves", "page focus"] {
@@ -1123,14 +1168,28 @@ mod tests {
         assert_eq!(part["detach"], "0x4000100");
         assert!(!part["feature_impl_prologue"].as_str().unwrap().is_empty());
         // A window feature whose start a detour cannot copy is off, and the rest stays.
-        let made = assemble(&edge(), &found, &Fake { no_hook: vec![0x0400_0000] }).unwrap();
+        let made = assemble(
+            &edge(),
+            &found,
+            &Fake {
+                no_hook: vec![0x0400_0000],
+            },
+        )
+        .unwrap();
         assert!(made.off["window feature"][0].contains("a detour cannot copy"));
         let part = &made.row["build"]["app_window"];
         assert!(part["feature_impl"].is_null());
         assert_eq!(part["detach"], "0x4000100");
         // A new tab command a detour cannot copy is left to the browser, which a note says.
         let new_tab = found.values["tabs.new_tab"] as u32;
-        let made = assemble(&edge(), &found, &Fake { no_hook: vec![new_tab] }).unwrap();
+        let made = assemble(
+            &edge(),
+            &found,
+            &Fake {
+                no_hook: vec![new_tab],
+            },
+        )
+        .unwrap();
         assert_eq!(made.row["build"]["tabs"]["new_tab_prologue"], "");
         assert_eq!(made.notes.len(), 1);
     }
@@ -1157,8 +1216,7 @@ mod tests {
         let plain = crate::chrome_build::hex("4157415641554154565755534883ec68").unwrap();
         assert_eq!(check_bytes(Some(&plain), 0x1000).unwrap(), plain);
         // sub rsp, 28h; mov rax, imm64
-        let absolute =
-            crate::chrome_build::hex("4883ec2848b8efcdab8967452301c3cc").unwrap();
+        let absolute = crate::chrome_build::hex("4883ec2848b8efcdab8967452301c3cc").unwrap();
         assert_eq!(check_bytes(Some(&absolute), 0x1000).unwrap(), absolute[..4]);
         assert!(check_bytes(None, 0x1000).is_err());
         let show = crate::chrome_build::hex("4889c8c70100000000c3cccccccc").unwrap();

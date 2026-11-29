@@ -971,12 +971,31 @@ mod tests {
         );
         // Only the page view's functions are compared with the module, so none of the cleared
         // ones can turn the window off.
-        let names: Vec<&str> = prologues(&row).into_iter().map(|(name, _, _)| name).collect();
-        assert!(names.iter().all(|name| Part::of(name) == Part::PageView), "{names:?}");
-        for name in ["new", "ctor", "size", "add_child", "set_contents", "dtor_slot"] {
+        let names: Vec<&str> = prologues(&row)
+            .into_iter()
+            .map(|(name, _, _)| name)
+            .collect();
+        assert!(
+            names.iter().all(|name| Part::of(name) == Part::PageView),
+            "{names:?}"
+        );
+        for name in [
+            "new",
+            "ctor",
+            "size",
+            "add_child",
+            "set_contents",
+            "dtor_slot",
+        ] {
             assert!(value_of(&row, &[], name).is_some(), "{name}");
         }
-        for name in ["feature_impl", "detach", "insert", "request_focus", "focus_slot"] {
+        for name in [
+            "feature_impl",
+            "detach",
+            "insert",
+            "request_focus",
+            "focus_slot",
+        ] {
             assert_eq!(value_of(&row, &[], name), None, "{name}");
         }
     }

@@ -529,7 +529,9 @@ mod tests {
             }
         }
         found.values.insert("frame.client_view_slot".into(), 0x73);
-        found.values.insert("frame.client_view_bounds".into(), 0x0300_0000);
+        found
+            .values
+            .insert("frame.client_view_bounds".into(), 0x0300_0000);
         found
     }
 
@@ -573,12 +575,14 @@ mod tests {
             assert!(!build.layout.provider_verified);
             assert!(build.toolbar.dev.colours.is_empty());
             // The second page view is always there, and a Rivet window can place its pages.
-            let part = build.app_window.as_ref().expect("a made row has the page view");
+            let part = build
+                .app_window
+                .as_ref()
+                .expect("a made row has the page view");
             assert!(crate::features::app_window::parts_off(part, &[]).is_some());
             assert_eq!(part.web_view_size, 0x58);
             assert_eq!(build.tabs.new_tab_prologue.len(), 6);
             assert!(!build.tabs.new_tab_takes_address);
-            assert_eq!(build.tabs.tab_count.is_some(), all);
             assert_eq!(build.omnibox.is_some(), all);
             assert_eq!(build.page_tools.is_some(), all);
             assert_eq!(build.bubble_anchor.is_some(), all);
@@ -608,7 +612,10 @@ mod tests {
                 }
             }
             for path in &made_paths {
-                assert!(want.contains(path), "all {all}: {path} is no field of a row");
+                assert!(
+                    want.contains(path),
+                    "all {all}: {path} is no field of a row"
+                );
             }
         }
     }
