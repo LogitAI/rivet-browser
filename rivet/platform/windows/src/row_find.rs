@@ -1482,12 +1482,14 @@ fn classify_reads(ops: &[(u32, Vec<u8>)], start: u32) -> Result<ClassifyReads, S
     };
     let input = match given {
         Some(Held::Stack(offset)) => offset,
-        other => return Err(format!("start is given {other:?}, not an object on the stack")),
+        other => {
+            return Err(format!(
+                "start is given {other:?}, not an object on the stack"
+            ))
+        }
     };
     let &(new_at, input_new, _, _, r8) = calls
-        .iter()
-        .filter(|call| call.0 < at_start && call.2 == Some(Held::Stack(input)))
-        .last()
+        .iter().rfind(|call| call.0 < at_start && call.2 == Some(Held::Stack(input)))
         .ok_or("no call before start builds the input")?;
     let page_argument = match r8 {
         Some(Held::Number(-1)) => 3,
@@ -1497,7 +1499,7 @@ fn classify_reads(ops: &[(u32, Vec<u8>)], start: u32) -> Result<ClassifyReads, S
         .iter()
         .filter(|call| call.0 < new_at)
         .map(|call| call.0)
-        .last()
+        .next_back()
         .map_or(0, |index| index + 1);
     let schemes: BTreeSet<i64> = seen[previous..new_at]
         .iter()
@@ -3100,12 +3102,24 @@ fn verified_values(verified: &Value) -> BTreeMap<String, u64> {
 const SAME_AS: &[(&str, &str)] = &[
     ("page_info.show_dialog", "omnibox.show_page_info"),
     ("suggest.browser_context", "omnibox.browser_context"),
-    ("suggest.classifier_for_profile", "omnibox.classifier_for_profile"),
+    (
+        "suggest.classifier_for_profile",
+        "omnibox.classifier_for_profile",
+    ),
     ("suggest.start", "omnibox.start"),
     ("suggest.input_drop", "omnibox.input_drop"),
-    ("suggest.input_prevent_inline", "omnibox.input_prevent_inline"),
-    ("suggest.input_omit_asynchronous", "omnibox.input_omit_asynchronous"),
-    ("suggest.controller_published_result", "omnibox.controller_published_result"),
+    (
+        "suggest.input_prevent_inline",
+        "omnibox.input_prevent_inline",
+    ),
+    (
+        "suggest.input_omit_asynchronous",
+        "omnibox.input_omit_asynchronous",
+    ),
+    (
+        "suggest.controller_published_result",
+        "omnibox.controller_published_result",
+    ),
     ("suggest.match_size", "omnibox.match_size"),
     ("suggest.match_destination", "omnibox.match_destination"),
     ("suggest.match_contents", "omnibox.match_contents"),

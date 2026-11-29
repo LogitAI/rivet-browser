@@ -715,7 +715,12 @@ mod tests {
         let page = b"https://example.com/";
         let search = b"https://search.example/?q=exa";
         let mut words = vec![0usize; 2 * 0x100 / 8];
-        put_string(&mut words, MATCH_FILL_INTO_EDIT, fill.as_ptr() as usize, fill.len());
+        put_string(
+            &mut words,
+            MATCH_FILL_INTO_EDIT,
+            fill.as_ptr() as usize,
+            fill.len(),
+        );
         put_string(&mut words, 0x30, rest.as_ptr() as usize, rest.len());
         put_string(&mut words, 0x68, page.as_ptr() as usize, page.len());
         put_string(&mut words, 0xA0, shown.as_ptr() as usize, shown.len());

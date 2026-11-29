@@ -504,7 +504,10 @@ pub const FIELDS: &[Field] = &[
     ),
     // Typed text and suggestions, from the autocomplete the browser keeps for the profile.
     f("suggest.browser_context", Kind::Function(Bytes::Check)),
-    f("suggest.classifier_for_profile", Kind::Function(Bytes::Check)),
+    f(
+        "suggest.classifier_for_profile",
+        Kind::Function(Bytes::Check),
+    ),
     f("suggest.classifier_controller", V),
     f("suggest.classifier_scheme", V),
     f("suggest.input_new", Kind::Function(Bytes::Check)),
@@ -1244,7 +1247,10 @@ mod tests {
     fn fr12_suggestions_from_the_browser_autocomplete_leave_the_older_part_off_unnamed() {
         let mut found = window_values();
         let mut next = 0x0500_0000u64;
-        for field in FIELDS.iter().filter(|field| field.path.starts_with("suggest.")) {
+        for field in FIELDS
+            .iter()
+            .filter(|field| field.path.starts_with("suggest."))
+        {
             let value = match field.kind {
                 Kind::Function(_) => {
                     next += 0x100;
