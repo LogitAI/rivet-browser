@@ -9,6 +9,11 @@
 //! `chrome-builds score <module> <verified-row.json> <score.json>` does the same for a build that
 //! has a verified row and compares the two value by value: per feature, hits, wrong values and
 //! values not found. It exits 5 when a value it found is wrong.
+//! `chrome-builds row <module> <version> <row.json> [browser]` makes a whole row for one build from
+//! that build alone: the values the descriptions find, the instruction bytes read at them, and the
+//! runtime's own settings. A feature with a value not found is turned off and cleared. It fails when
+//! a value the window cannot do without is not found. The browser is named by the module, but a
+//! `chrome.dll` of another browser than Chrome needs its name.
 //! `chrome-builds pending <chrome-stable.json> <chrome-beta.json> <edge.json> <brave.json> <known.json>`
 //! prints the builds that have no row yet, most urgent first.
 //! `chrome-builds table-key` prints a new signing key pair.
@@ -24,12 +29,16 @@ use std::path::Path;
 use std::process::ExitCode;
 
 use rivet_platform_windows::chrome_build::PeFile;
-use rivet_platform_windows::{row_find, row_watch, signed_table};
+use rivet_platform_windows::{hold, row_find, row_make, row_watch, signed_table};
 
 fn main() -> ExitCode {
     let arguments: Vec<String> = std::env::args().skip(1).collect();
     let result = match arguments.iter().map(String::as_str).collect::<Vec<_>>().as_slice() {
         ["find", module, version, report] => find(Path::new(module), version, Path::new(report)),
+        ["row", module, version, out] => row(Path::new(module), version, Path::new(out), None),
+        ["row", module, version, out, browser] => {
+            row(Path::new(module), version, Path::new(out), Some(browser))
+        }
         ["score", module, verified, out] => {
             return match score(Path::new(module), Path::new(verified), Path::new(out)) {
                 Ok(true) => ExitCode::SUCCESS,
@@ -61,7 +70,7 @@ fn main() -> ExitCode {
         ["table-withdraw", published, signed, builds @ ..] if !builds.is_empty() => {
             table_withdraw(Path::new(published), Path::new(signed), builds)
         }
-        _ => Err("usage: chrome-builds find <module> <version> <report.json> | score <module> <verified-row.json> <score.json> | pending <chrome-stable.json> <chrome-beta.json> <edge.json> <brave.json> <known.json> | gate <results.json> <browser> [row.json] | release-sign <version> <signed-file> <file>... | release-check <signed-file> <file> | table-key | table-add <table.json> <row.json> | table-read <signed-file> <out.json> | table-merge <table.json> <part.json>... | table-sign <table.json> <signed-file> [published-file] | table-withdraw <published-file> <signed-file> <browser@version>...".into()),
+        _ => Err("usage: chrome-builds find <module> <version> <report.json> | row <module> <version> <row.json> [browser] | score <module> <verified-row.json> <score.json> | pending <chrome-stable.json> <chrome-beta.json> <edge.json> <brave.json> <known.json> | gate <results.json> <browser> [row.json] | release-sign <version> <signed-file> <file>... | release-check <signed-file> <file> | table-key | table-add <table.json> <row.json> | table-read <signed-file> <out.json> | table-merge <table.json> <part.json>... | table-sign <table.json> <signed-file> [published-file] | table-withdraw <published-file> <signed-file> <browser@version>...".into()),
     };
     match result {
         Ok(()) => ExitCode::SUCCESS,
@@ -121,6 +130,58 @@ fn find(module: &Path, version: &str, report: &Path) -> Result<(), String> {
         for line in &each.not_found {
             println!("    not found: {line}");
         }
+    }
+    Ok(())
+}
+
+/// Makes a whole row for one build from that build alone and writes it as `{frame, build,
+/// switched_off}`.
+fn row(module: &Path, version: &str, out: &Path, browser: Option<&str>) -> Result<(), String> {
+    let wanted = row_make::parse_version(version)
+        .ok_or_else(|| format!("{version} is not a version a.b.c.d"))?;
+    match hold::module_version(module) {
+        Some(actual) if actual == wanted => {}
+        Some(actual) => {
+            return Err(format!(
+                "{} is version {}, not {version}",
+                module.display(),
+                hold::format_version(actual)
+            ))
+        }
+        None => return Err(format!("the version of {} cannot be read", module.display())),
+    }
+    let name = module
+        .file_name()
+        .and_then(|name| name.to_str())
+        .ok_or("the module has no file name")?
+        .to_ascii_lowercase();
+    let browser = match browser {
+        Some(browser) => browser.to_owned(),
+        None => row_make::browser_of(&name)
+            .ok_or_else(|| format!("name the browser that keeps its UI in {name}"))?
+            .to_owned(),
+    };
+    let descriptions = row_find::descriptions()?;
+    let bytes = read(module)?;
+    let pe = PeFile::parse(&bytes).ok_or("the module is not a 64-bit PE image")?;
+    let found = row_find::find(&pe, &descriptions);
+    let identity = row_make::Identity {
+        browser,
+        module: name,
+        version: wanted,
+    };
+    let made = row_make::assemble(&identity, &found, &pe)?;
+    row_make::recheck(&made.row["build"], &pe)?;
+    write_json(out, &made.row)?;
+    println!("{} {version}: a row from this build alone", identity.browser);
+    for (feature, values) in &made.off {
+        println!(
+            "  off: {feature}: {}",
+            values.first().map_or("", String::as_str)
+        );
+    }
+    for note in &made.notes {
+        println!("  note: {note}");
     }
     Ok(())
 }

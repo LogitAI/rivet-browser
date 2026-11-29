@@ -590,6 +590,11 @@ fn remove_stale_partials(folder: &Path, keep: u64) {
 /// How long an unfinished copy may stay before a later copy removes it.
 const PARTIAL_KEEP_SECONDS: u64 = 24 * 60 * 60;
 
+/// The file version of a module, from its version resource.
+pub fn module_version(path: &Path) -> Option<Version> {
+    file_version(path)
+}
+
 #[cfg(windows)]
 fn file_version(path: &Path) -> Option<Version> {
     use std::os::windows::ffi::OsStrExt;
