@@ -1150,9 +1150,7 @@ unsafe fn start_page(window: HWND) {
     }
     let space = with_spaces(window, |spaces| spaces.list()[spaces.current()].clone());
     if let Some(url) = start_url(&space) {
-        if crate::features::tabs::new_tab(window) {
-            crate::features::navigation::open(window, &url);
-        }
+        crate::features::tabs::new_tab_with(window, &url);
     }
 }
 
@@ -1307,9 +1305,13 @@ unsafe fn hand_over_to(
 /// only afterwards so the window never has zero tabs.
 unsafe fn show_tabs(window: HWND, old: Vec<usize>, restore: &[SavedTab]) {
     let start = start_url_of(window).unwrap_or_default();
+    // Each address goes to its own tab's page where the new tab command hands it back, so tabs
+    // restored before the window's active page is known each keep their own address.
     for tab in restore {
-        if crate::features::tabs::new_tab(window) && !tab.url.is_empty() {
-            crate::features::navigation::open(
+        if tab.url.is_empty() {
+            crate::features::tabs::new_tab(window);
+        } else {
+            crate::features::tabs::new_tab_with(
                 window,
                 crate::spaces::restored_url(&tab.url, &start),
             );
@@ -1891,9 +1893,7 @@ unsafe fn appbar_action(window: HWND, hit: AppbarHit) {
             } else {
                 "chrome://settings/manageProfile"
             };
-            if crate::features::tabs::new_tab(window) {
-                crate::features::navigation::open(window, url);
-            }
+            crate::features::tabs::new_tab_with(window, url);
         }
         AppbarHit::Tab(index) => {
             crate::features::tabs::activate_tab(window, index);
@@ -1926,9 +1926,7 @@ unsafe fn appbar_action(window: HWND, hit: AppbarHit) {
                 "https://docs.google.com/",
                 "https://keep.google.com/",
             ];
-            if crate::features::tabs::new_tab(window) {
-                crate::features::navigation::open(window, URLS[index]);
-            }
+            crate::features::tabs::new_tab_with(window, URLS[index]);
         }
         AppbarHit::Space(index) | AppbarHit::MenuSpace(index) => {
             close_menu(window);
@@ -4380,8 +4378,10 @@ unsafe fn handle(window: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> 
             timed(Counter::ListMicros, || {
                 crate::features::tab_list::tick(window)
             });
-            // An address opened before the window's active page was known opens once it is.
+            // An address opened before the window's active page was known opens once it is, and a
+            // Mini Window link's tab pops out once the tab list is known.
             crate::features::navigation::open_waiting(window);
+            crate::features::link_rules::pop_out_waiting(window);
             timed(Counter::FollowMicros, || {
                 crate::features::command_bar::tick(window);
                 // An extension page may load into the browser's side panel some time after the
@@ -4424,9 +4424,11 @@ unsafe fn handle(window: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> 
                         // browser's own new tab page is never shown in the app window first.
                         Some("new") => {
                             let address = text.trim().trim_start_matches("new").trim();
-                            crate::features::tabs::new_tab(window)
-                                && (address.is_empty()
-                                    || crate::features::navigation::open(window, address))
+                            if address.is_empty() {
+                                crate::features::tabs::new_tab(window)
+                            } else {
+                                crate::features::tabs::new_tab_with(window, address).is_some()
+                            }
                         }
                         Some("activate") => crate::features::tabs::activate_tab(window, index),
                         Some("close") => crate::features::tabs::close_tab(window, index),

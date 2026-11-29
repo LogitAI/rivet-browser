@@ -4,4 +4,4 @@
 pub(crate) use crate::chromium::navigate::{
     active_contents, needs, open_in_background_tab, open_in_new_tab, open_waiting, with_address,
 };
-pub use crate::chromium::navigate::{open, open_if_active, open_page};
+pub use crate::chromium::navigate::{open, open_if_active, open_new, open_page};

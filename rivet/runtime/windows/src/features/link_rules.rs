@@ -12,6 +12,7 @@
 
 use std::cell::RefCell;
 use std::collections::HashMap;
+use std::time::{Duration, Instant};
 
 use rivet_core::link_rules::{LinkRules, Pattern, Target};
 use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
@@ -98,11 +99,17 @@ pub(crate) unsafe fn copy_data(window: HWND, lparam: LPARAM) -> Option<LRESULT> 
 /// Opens `url` at `target`. A space this window cannot show, such as one of another browser,
 /// gets the link as a new tab of the current space rather than losing it.
 unsafe fn deliver(window: HWND, url: &str, target: &Target) -> bool {
-    let new_tab =
-        || crate::features::tabs::new_tab(window) && crate::features::navigation::open(window, url);
+    let new_tab = || crate::features::tabs::new_tab_with(window, url).is_some();
     match target {
         Target::CurrentSpace => new_tab(),
-        Target::MiniWindow => new_tab() && crate::features::mini_window::pop_out_active(window),
+        Target::MiniWindow => match crate::features::tabs::new_tab_with(window, url) {
+            None => false,
+            // Popping a tab out needs the window's tab list and active page, which a window that
+            // just started may not know yet. The tab holds the link meanwhile and pops out once
+            // they are known.
+            Some(tab) if !tabs_known(window) => pop_out_later(window, tab.page),
+            Some(_) => crate::features::mini_window::pop_out_active(window),
+        },
         Target::Space(name) => {
             if !crate::frame::show_space_named(window, name) {
                 crate::trace::trace(&format!(
@@ -112,6 +119,139 @@ unsafe fn deliver(window: HWND, url: &str, target: &Target) -> bool {
             new_tab()
         }
     }
+}
+
+/// How many Mini Window links may wait for their windows' tab lists at once.
+const MOST_POP_OUTS: usize = 16;
+/// How long a Mini Window link waits for its window's tab list at most. Learning where a window
+/// keeps its tabs takes about half a second a try, and is tried every half second.
+const LONGEST_POP_OUT_WAIT: Duration = Duration::from_secs(15);
+
+/// A Mini Window link whose tab opened before its window's tab list was known.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct PopOut {
+    pub window: isize,
+    /// The link's page, where it is known. The tab then pops out only while it is the active page.
+    pub page: Option<usize>,
+    since: Instant,
+}
+
+impl PopOut {
+    /// Whether the tab pops out while `active` is the window's active page.
+    pub(crate) fn pops_out_with(&self, active: Option<usize>) -> bool {
+        self.page.is_none_or(|page| active == Some(page))
+    }
+}
+
+/// The Mini Window links that wait for their windows' tab lists, one per window.
+pub(crate) struct PopOuts {
+    waits: Vec<PopOut>,
+}
+
+impl PopOuts {
+    pub(crate) const fn new() -> Self {
+        Self { waits: Vec::new() }
+    }
+
+    pub(crate) fn is_empty(&self) -> bool {
+        self.waits.is_empty()
+    }
+
+    /// Keeps the link tab of `window` from `now`. A newer link's tab is the active one by then, so
+    /// it takes the place of an older one. False when as many windows wait already.
+    pub(crate) fn push(&mut self, window: isize, page: Option<usize>, now: Instant) -> bool {
+        let wait = PopOut {
+            window,
+            page,
+            since: now,
+        };
+        if let Some(older) = self.waits.iter_mut().find(|wait| wait.window == window) {
+            *older = wait;
+            return true;
+        }
+        if self.waits.len() >= MOST_POP_OUTS {
+            return false;
+        }
+        self.waits.push(wait);
+        true
+    }
+
+    /// Takes what is due at `now`, as (ready, dropped): the link tab of `window` when its tab list
+    /// is `known`, and how many waited too long.
+    pub(crate) fn take(
+        &mut self,
+        window: isize,
+        known: bool,
+        now: Instant,
+    ) -> (Option<PopOut>, usize) {
+        let before = self.waits.len();
+        self.waits
+            .retain(|wait| now.duration_since(wait.since) <= LONGEST_POP_OUT_WAIT);
+        let dropped = before - self.waits.len();
+        let at = self
+            .waits
+            .iter()
+            .position(|wait| known && wait.window == window);
+        (at.map(|at| self.waits.remove(at)), dropped)
+    }
+}
+
+thread_local! {
+    /// The Mini Window links that wait on this thread, the browser's UI thread.
+    static POP_OUTS: RefCell<PopOuts> = const { RefCell::new(PopOuts::new()) };
+}
+
+/// Whether the tab list and the active page of `window` are known, which popping a tab out needs.
+unsafe fn tabs_known(window: HWND) -> bool {
+    crate::features::tabs::tabs(window).is_some()
+        && crate::features::navigation::active_contents(window).is_some()
+}
+
+/// Pops the link tab of `window` out once the window's tab list is known, when it may become
+/// known. `page` is the tab's page where it is known.
+unsafe fn pop_out_later(window: HWND, page: Option<*mut std::ffi::c_void>) -> bool {
+    if !crate::features::tabs::page_may_become_known() {
+        return false;
+    }
+    let page = page.map(|page| page as usize);
+    let kept = POP_OUTS.with(|waits| {
+        waits
+            .borrow_mut()
+            .push(window as isize, page, Instant::now())
+    });
+    crate::trace::trace(&format!(
+        "link rules: the tab list of window {:#x} is not known yet, so the link's tab pops out \
+         once it is: {kept}",
+        window as usize
+    ));
+    kept
+}
+
+/// Pops out the tab of a Mini Window link that waited for the tab list of `window`, once the list
+/// is known and while the link's page is still the active one. The window's tab tick calls it,
+/// after the addresses that waited for the active page have opened.
+pub(crate) unsafe fn pop_out_waiting(window: HWND) {
+    if POP_OUTS.with(|waits| waits.borrow().is_empty()) {
+        return;
+    }
+    let active = crate::features::navigation::active_contents(window).map(|page| page as usize);
+    let known = active.is_some() && crate::features::tabs::tabs(window).is_some();
+    let (ready, dropped) = POP_OUTS.with(|waits| {
+        waits
+            .borrow_mut()
+            .take(window as isize, known, Instant::now())
+    });
+    if dropped > 0 {
+        crate::trace::trace(&format!(
+            "link rules: {dropped} link tabs waited {LONGEST_POP_OUT_WAIT:?} for a tab list and \
+             stay tabs"
+        ));
+    }
+    let Some(wait) = ready else { return };
+    let done = wait.pops_out_with(active) && crate::features::mini_window::pop_out_active(window);
+    crate::trace::trace(&format!(
+        "link rules: the link's tab pops out once the tab list was known: {done}"
+    ));
 }
 
 /// Applies the rules to a tab `link_tabs` just took from a window a page opened. The tab is the
@@ -545,6 +685,48 @@ mod tests {
             after_move(&list, "https://calendar.google.com/", "Work"),
             AfterMove::Float
         );
+    }
+
+    #[test]
+    fn fr3_a_mini_window_link_tab_waits_for_the_tab_list_bounded_in_time_and_number() {
+        let (window, other) = (0x1a2b, 0x3c4d);
+        let start = Instant::now();
+        let mut waits = PopOuts::new();
+        assert!(waits.is_empty());
+        assert!(waits.push(window, Some(0x7000), start));
+        assert!(waits.push(other, None, start));
+        // Nothing pops out while the tab list is not known.
+        let (ready, dropped) = waits.take(window, false, start + Duration::from_secs(1));
+        assert_eq!((ready, dropped), (None, 0));
+        // Once it is known, the window's link tab pops out only while its page is the active one.
+        let (ready, dropped) = waits.take(window, true, start + Duration::from_secs(2));
+        assert_eq!(dropped, 0);
+        let ready = ready.unwrap();
+        assert_eq!(ready.window, window);
+        assert!(ready.pops_out_with(Some(0x7000)));
+        assert!(!ready.pops_out_with(Some(0x9000)));
+        assert!(!ready.pops_out_with(None));
+        // A tab whose page is not known pops out as the active page, where its link opened.
+        let (ready, _) = waits.take(other, true, start + Duration::from_secs(2));
+        assert!(ready.unwrap().pops_out_with(Some(0x9000)));
+        assert!(waits.is_empty());
+        // A newer link tab of the same window takes the place of the older one.
+        assert!(waits.push(window, Some(0x7000), start));
+        assert!(waits.push(window, Some(0x8000), start));
+        let (ready, _) = waits.take(window, true, start + Duration::from_secs(1));
+        assert_eq!(ready.unwrap().page, Some(0x8000));
+        assert!(waits.is_empty());
+        // A link tab that waited too long stays a tab, even when another window's list is known.
+        assert!(waits.push(window, None, start));
+        let late = start + LONGEST_POP_OUT_WAIT + Duration::from_secs(1);
+        assert_eq!(waits.take(other, true, late), (None, 1));
+        assert!(waits.is_empty());
+        // At most so many windows wait at once, and a waiting window still takes a newer tab.
+        for each in 0..MOST_POP_OUTS as isize {
+            assert!(waits.push(each, None, start));
+        }
+        assert!(!waits.push(MOST_POP_OUTS as isize, None, start));
+        assert!(waits.push(0, Some(0x7000), start));
     }
 
     #[test]
