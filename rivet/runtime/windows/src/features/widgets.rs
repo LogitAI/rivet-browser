@@ -70,10 +70,9 @@ unsafe fn widget_by_row(window: HWND) -> usize {
 /// The widget that holds the window's browser view. Zero until the browser view and the fields of
 /// a view are known.
 unsafe fn widget_by_views(window: HWND) -> usize {
-    let view = crate::features::tabs::browser_view(window)
-        .map(|view| view as usize)
-        .or_else(|| crate::chromium::window_views::browser_view_of(window))
-        .unwrap_or(0);
+    // The `views::View` part of the browser view: the pointer the browser's own lookup gives is
+    // its `BrowserWindow` part, whose words are not a view's.
+    let view = crate::chromium::window_views::browser_view_of(window).unwrap_or(0);
     if view == 0 {
         return 0;
     }
