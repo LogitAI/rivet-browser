@@ -4406,6 +4406,20 @@ mod tests {
     }
 
     #[test]
+    fn fr12_every_value_of_the_suggestions_part_is_described() {
+        let all = descriptions().unwrap();
+        let fields: Vec<&str> = crate::row_make::FIELDS
+            .iter()
+            .map(|field| field.path)
+            .filter(|path| path.starts_with("suggest."))
+            .collect();
+        assert_eq!(fields.len(), 15);
+        for path in fields {
+            assert!(all.iter().any(|each| each.path == path), "{path}");
+        }
+    }
+
+    #[test]
     fn nfr6_the_ways_to_open_an_address_are_described_and_the_checked_in_rows_are_read() {
         let all = descriptions().unwrap();
         for path in [
@@ -4484,7 +4498,7 @@ mod tests {
         assert_eq!(score.wrong(), 1);
         assert_eq!(score.groups[WINDOW].hit, 2);
         assert_eq!(
-            score.groups["address suggestions"].wrong,
+            score.groups["address bar functions"].wrong,
             ["omnibox.classify: found 0x63cd11, verified 0x63cd10"]
         );
         assert_eq!(

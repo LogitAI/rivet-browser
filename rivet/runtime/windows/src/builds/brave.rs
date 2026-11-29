@@ -39,6 +39,7 @@ const DEV_BRAVE_156: DevMode = DevMode {
 /// `PaintButtonContents`.
 pub static BRAVE: Build = Build {
     omnibox: None,
+    suggest: None,
     page_info: None,
     page_tools: None,
     bubble_anchor: None,
@@ -231,6 +232,7 @@ pub static BRAVE: Build = Build {
 /// jump to the next function here, and the vtable slot holds that jump.
 pub static BRAVE_63: Build = Build {
     omnibox: Some(super::omnibox_rows::OMNIBOX_BRAVE_63),
+    suggest: None,
     page_info: None,
     page_tools: None,
     bubble_anchor: None,
@@ -556,6 +558,7 @@ const DEV_BRAVE_157: DevMode = DevMode {
 /// Chromium's, checked against Chrome 157.0.8103.38 too. Found statically and not driven yet.
 pub static BRAVE_157_55: Build = Build {
     omnibox: Some(super::omnibox_rows::OMNIBOX_BRAVE_157_55),
+    suggest: None,
     page_info: None,
     page_tools: None,
     bubble_anchor: None,
