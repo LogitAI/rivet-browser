@@ -445,8 +445,8 @@ pub(crate) fn view_part_at(
     {
         return None;
     }
-    let holder = read(view.wrapping_add(parent))
-        .filter(|holder| *holder != 0 && *holder != view)?;
+    let holder =
+        read(view.wrapping_add(parent)).filter(|holder| *holder != 0 && *holder != view)?;
     list_at(read, holder.wrapping_add(children))
         .contains(&view)
         .then_some(ViewPart {
@@ -510,8 +510,10 @@ pub(crate) fn bounds_fit(read: &dyn Fn(usize) -> Option<usize>, part: &ViewPart)
     Some(
         x >= 0
             && y >= 0
-            && x.checked_add(width).is_some_and(|right| right <= outer_width)
-            && y.checked_add(height).is_some_and(|bottom| bottom <= outer_height),
+            && x.checked_add(width)
+                .is_some_and(|right| right <= outer_width)
+            && y.checked_add(height)
+                .is_some_and(|bottom| bottom <= outer_height),
     )
 }
 
@@ -828,7 +830,12 @@ mod tests {
 
     fn browser_window(view_rect: [i32; 4], holder_rect: [i32; 4]) -> Vec<(usize, usize)> {
         let (a, b) = rect(view_rect[0], view_rect[1], view_rect[2], view_rect[3]);
-        let (c, d) = rect(holder_rect[0], holder_rect[1], holder_rect[2], holder_rect[3]);
+        let (c, d) = rect(
+            holder_rect[0],
+            holder_rect[1],
+            holder_rect[2],
+            holder_rect[3],
+        );
         vec![
             (OBJECT, 0x1111),
             (VIEW, 0x2222),
@@ -923,7 +930,10 @@ mod tests {
             (VIEW + CHILDREN + 8, LISTS + 24),
         ]);
         let read = memory(&words);
-        assert_eq!(fields_from_child(&read, VIEW, CHILD), vec![(PARENT, CHILDREN)]);
+        assert_eq!(
+            fields_from_child(&read, VIEW, CHILD),
+            vec![(PARENT, CHILDREN)]
+        );
         // Before the child is listed, nothing is learned from it.
         words.retain(|(address, _)| *address != VIEW + CHILDREN + 8);
         words.push((VIEW + CHILDREN + 8, LISTS + 16));

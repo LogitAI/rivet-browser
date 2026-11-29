@@ -524,8 +524,7 @@ pub(crate) fn browser_view_part(browser_view: usize) -> Option<usize> {
             part.view - browser_view
         ),
     );
-    let agreed = crate::builds::current()
-        .and_then(crate::features::app_window::view_fields);
+    let agreed = crate::builds::current().and_then(crate::features::app_window::view_fields);
     (agreed == Some((part.parent, part.children))).then_some(part.view)
 }
 
