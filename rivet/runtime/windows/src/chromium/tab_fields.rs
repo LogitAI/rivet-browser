@@ -5,12 +5,16 @@
 //!
 //! - `BrowserView` keeps its browser in `raw_ptr<BrowserWindowInterface> browser_`
 //!   (`chrome/browser/ui/views/frame/browser_view.h`).
-//! - `Browser` owns `std::unique_ptr<TabStripModel> tab_strip_model_` and the model's delegate
-//!   (`chrome/browser/ui/browser.h`). The model keeps that delegate in `delegate_`
-//!   (`chrome/browser/ui/tabs/tab_strip_model.h`), and the delegate, a
-//!   `BrowserTabStripModelDelegate`, keeps the same `raw_ptr<BrowserWindowInterface> browser_`
+//! - `Browser` owns `std::unique_ptr<TabStripModel> tab_strip_model_` and, declared right before
+//!   it, the model's delegate `tab_strip_model_delegate_` (`chrome/browser/ui/browser.h`). The
+//!   model keeps that delegate in `delegate_` (`chrome/browser/ui/tabs/tab_strip_model.h`), and the
+//!   delegate, a `BrowserTabStripModelDelegate`, keeps the same
+//!   `raw_ptr<BrowserWindowInterface> browser_`
 //!   (`chrome/browser/ui/browser_tab_strip_model_delegate.h`). So the browser's model holds an
-//!   object that holds the browser back.
+//!   object that the browser holds too and that holds the browser back. Many objects hold the
+//!   browser back, such as the window's controllers, and the browser reads 0x400 bytes, past its
+//!   own end into whatever lies next to it; only the delegate is held by both the browser and
+//!   its model.
 //! - The model keeps its selection in a `TabStripModelSelectionState`, which declares
 //!   `active_tab_` right before `anchor_tab_` and holds no other tab by itself
 //!   (`chrome/browser/ui/tabs/tab_strip_model_selection_state.h`). Of the model's fields that
@@ -173,7 +177,8 @@ impl fmt::Display for TabWhy {
 /// Why a browser gave no tab strip model.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum ModelWhy {
-    /// No word of the browser leads to an object holding a delegate that holds the browser back.
+    /// No word of the browser leads to an object holding a delegate that the browser holds too
+    /// and that holds the browser back.
     NoDelegate,
     /// Objects with such a delegate hold no tab: how many fields lead to one, and the object that
     /// got furthest with why.
@@ -202,9 +207,10 @@ impl ModelWhy {
 impl fmt::Display for ModelWhy {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            ModelWhy::NoDelegate => {
-                write!(f, "no object it holds has a delegate that holds it back")
-            }
+            ModelWhy::NoDelegate => write!(
+                f,
+                "no object it holds has a delegate that it holds too and that holds it back"
+            ),
             ModelWhy::NoTab { fields, model, why } => write!(
                 f,
                 "{fields} of its fields lead to an object with its delegate and none holds a \
@@ -401,12 +407,12 @@ impl<'a, M: Memory> Search<'a, M> {
         browser != 0 && words.contains(&browser)
     }
 
-    /// Whether `model` holds an object other than the browser that holds `browser` back, as the
-    /// model's delegate does.
-    fn has_delegate(&self, model: usize, browser: usize) -> bool {
+    /// Whether `model` holds the delegate of `browser`: an object other than the browser that the
+    /// browser holds too, among `held`, and that holds the browser back.
+    fn has_delegate(&self, model: usize, browser: usize, held: &[usize]) -> bool {
         self.objects_in(model)
             .into_iter()
-            .filter(|(_, delegate)| *delegate != browser)
+            .filter(|(_, delegate)| *delegate != browser && held.contains(delegate))
             .any(|(_, delegate)| self.holds_browser(delegate, browser))
     }
 
@@ -451,11 +457,12 @@ impl<'a, M: Memory> Search<'a, M> {
         }
         let memory = self.memory;
         let words = pointers(memory, browser, BROWSER_REACH, &mut |_: usize| true);
+        let held: Vec<usize> = words.iter().map(|(_, word)| *word).collect();
         let mut candidates = Vec::new();
         let mut with_delegate = 0;
         let mut furthest = None;
         for (field, model) in words {
-            if !self.has_delegate(model, browser) {
+            if !self.has_delegate(model, browser, &held) {
                 continue;
             }
             with_delegate += 1;
@@ -1088,6 +1095,35 @@ mod tests {
             })
         );
     }
+
+    #[test]
+    fn nfr6_the_delegate_is_held_by_both_the_browser_and_its_model() {
+        // The toolbar holds the model, and the delegate holds the toolbar back, as many objects
+        // hold a window's objects. The toolbar does not hold the delegate, as the browser does, so
+        // it is not a second browser.
+        let mut memory = window();
+        memory.set(TOOLBAR + 0x48, MODEL);
+        memory.set(DELEGATE + 0x10, TOOLBAR);
+        let learned = learn(&memory, VIEW).expect("the browser alone holds the delegate");
+        assert_eq!(learned.browser, BROWSER);
+        assert_eq!(learned.fields.model_in_browser, 0x30);
+        // An object the browser holds, that holds an object holding the browser back and a tab of
+        // its own, is not a second model when the browser does not hold that object as well.
+        let mut memory = window();
+        memory.object(SECOND_TAB);
+        memory.object(CONTROLLER);
+        memory.set(BROWSER + 0x1A8, SECOND_MODEL);
+        memory.set(SECOND_MODEL + 0x10, CONTROLLER);
+        memory.set(CONTROLLER + 0x20, BROWSER);
+        memory.set(SECOND_MODEL + 0x70, SECOND_TAB);
+        memory.set(SECOND_TAB + 0x30, OTHER_PAGE);
+        memory.set(SECOND_TAB + 0x40, SECOND_MODEL);
+        let learned = learn(&memory, VIEW).expect("one model holds the browser's delegate");
+        assert_eq!((learned.model, learned.page), (MODEL, PAGE));
+    }
+
+    /// A controller of the window, which holds the browser back like many objects do.
+    const CONTROLLER: usize = 0xE0_0000;
 
     /// A second model of the browser at 0x1A8: an object that holds the browser's delegate and a
     /// tab of its own with another page.
