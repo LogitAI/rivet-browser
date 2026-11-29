@@ -58,8 +58,20 @@ pub const ROW_FEATURES: &[RowFeature] = &[
         checks: &["split", "split-"],
     },
     RowFeature {
+        // Only whether the build has it is read, and only for the rows of a browser split, which
+        // exist only while split view is on. Without it the address stays in the top line.
+        name: "split view",
+        paths: &["toolbar.toolbar_layout"],
+        off: &[Off::Flag("split.supported")],
+        clear: Clear::Absent,
+        checks: &["split", "split-"],
+    },
+    RowFeature {
         name: "sidebar",
         paths: &[
+            // Where the browser view's `BrowserWindow` part lies. Only the Sidebar's search of a
+            // window's objects reads it.
+            "layout.browser_window_in_view",
             "side_panel.color_source",
             "side_panel.source_in_widget",
             "side_panel.entry_count",
@@ -146,6 +158,31 @@ pub const ROW_FEATURES: &[RowFeature] = &[
         clear: Clear::Empty,
         checks: &[],
     },
+    RowFeature {
+        // The paint of the title bar, the caption buttons and the corner wedges in the window's
+        // colours. Each is installed only on a build whose colour provider layout is verified,
+        // and without it the browser paints its own frame. A build without `GetColor` records
+        // the absent address, which is what a cleared one becomes.
+        name: "frame colour",
+        paths: &[
+            "layout.on_paint",
+            "layout.draw_color",
+            "layout.get_color_provider",
+            "layout.caption_paint",
+            "layout.corner_paint",
+            "toolbar.get_color",
+        ],
+        off: &[Off::Flag("layout.provider_verified")],
+        clear: Clear::Absent,
+        checks: &[],
+    },
+    RowFeature {
+        name: "frame colour",
+        paths: &["layout.on_paint_slot", "layout.caption_paint_slot"],
+        off: &[Off::Flag("layout.provider_verified")],
+        clear: Clear::Zero,
+        checks: &[],
+    },
 ];
 
 /// Values the runtime finds in the browser's own memory by Chromium's class names and the shape of
@@ -203,13 +240,11 @@ pub enum When {
     NotTrue(&'static str),
 }
 
-pub const UNUSED_WHEN: &[UnusedWhen] = &[
-    UnusedWhen {
-        paths: &["tabs.tab_collection", "tabs.tab_contents"],
-        when: When::Recorded("tabs.tab_at"),
-        why: "the build has its own GetWebContentsAt",
-    },
-];
+pub const UNUSED_WHEN: &[UnusedWhen] = &[UnusedWhen {
+    paths: &["tabs.tab_collection", "tabs.tab_contents"],
+    when: When::Recorded("tabs.tab_at"),
+    why: "the build has its own GetWebContentsAt",
+}];
 
 /// The field a value path names: `layout.frame_ids[2]` names `layout.frame_ids`.
 pub fn field_of(path: &str) -> &str {
@@ -370,7 +405,10 @@ mod tests {
 
     #[test]
     fn nfr6_every_row_value_of_a_feature_has_one_switch() {
-        assert_eq!(feature_of("split.flex_layout_host").unwrap().name, "split view");
+        assert_eq!(
+            feature_of("split.flex_layout_host").unwrap().name,
+            "split view"
+        );
         assert_eq!(
             feature_of("toolbar.dev.colours[3][0]").unwrap().name,
             "developer colours"
@@ -395,6 +433,49 @@ mod tests {
         }
         // A value that only looks like a section's name is not in it.
         assert!(feature_of("splitter.width").is_none());
+    }
+
+    #[test]
+    fn nfr6_a_value_only_one_feature_reads_turns_that_feature_off() {
+        for (path, name) in [
+            ("layout.on_paint", "frame colour"),
+            ("layout.on_paint_slot", "frame colour"),
+            ("layout.draw_color", "frame colour"),
+            ("layout.get_color_provider", "frame colour"),
+            ("layout.caption_paint", "frame colour"),
+            ("layout.caption_paint_slot", "frame colour"),
+            ("layout.corner_paint", "frame colour"),
+            ("toolbar.get_color", "frame colour"),
+            ("layout.browser_window_in_view", "sidebar"),
+            ("toolbar.toolbar_layout", "split view"),
+        ] {
+            assert_eq!(
+                feature_of(path).map(|feature| feature.name),
+                Some(name),
+                "{path}"
+            );
+        }
+        let mut build = json!({
+            "layout": {
+                "provider_verified": true,
+                "frame_ids": [1, 2],
+                "draw_color": "0x349cc90",
+                "caption_paint_slot": "0x72",
+                "on_paint": "0x14ebf30",
+            },
+            "toolbar": {"get_color": "0x52b06d0", "toolbar_layout": "0x13094d0"},
+            "split": {"supported": true},
+        });
+        turn_off(&mut build, "frame colour");
+        assert_eq!(build["layout"]["provider_verified"], false);
+        assert_eq!(build["layout"]["frame_ids"], json!([]));
+        assert_eq!(build["layout"]["draw_color"], ABSENT);
+        assert_eq!(build["layout"]["caption_paint_slot"], "0x0");
+        assert_eq!(build["toolbar"]["get_color"], ABSENT);
+        assert_eq!(build["layout"]["on_paint"], ABSENT);
+        turn_off(&mut build, "split view");
+        assert_eq!(build["split"]["supported"], false);
+        assert_eq!(build["toolbar"]["toolbar_layout"], ABSENT);
     }
 
     #[test]
@@ -429,7 +510,10 @@ mod tests {
             feature_of("page_tools.toggle_devtools[0]").unwrap().name,
             "page tools"
         );
-        assert_eq!(feature_of("bubble_anchor[1]").unwrap().name, "bubble anchor");
+        assert_eq!(
+            feature_of("bubble_anchor[1]").unwrap().name,
+            "bubble anchor"
+        );
         let mut build = json!({
             "page_tools": {"update_target_url": ["0x2f475d0", "41574156"]},
             "bubble_anchor": ["0xaa72dc0", "41574156"],
@@ -442,7 +526,10 @@ mod tests {
         assert_eq!(build["omnibox"]["match_size"], "0x1c8");
         let row = json!({"switched_off": [{"feature": "bubble anchor"}]});
         let excused = excused_checks(&row);
-        assert_eq!(excuses(&excused, "permission-bubble"), Some("bubble anchor"));
+        assert_eq!(
+            excuses(&excused, "permission-bubble"),
+            Some("bubble anchor")
+        );
         assert_eq!(excuses(&excused, "security-chip"), None);
     }
 

@@ -83,9 +83,11 @@ fn find_in(module: &Path) -> Result<row_find::Found, String> {
 }
 
 fn write_json(path: &Path, value: &serde_json::Value) -> Result<(), String> {
-    let text = serde_json::to_string_pretty(value).map_err(|error| error.to_string())? + "
+    let text = serde_json::to_string_pretty(value).map_err(|error| error.to_string())?
+        + "
 ";
-    std::fs::write(path, text).map_err(|error| format!("could not write {}: {error}", path.display()))
+    std::fs::write(path, text)
+        .map_err(|error| format!("could not write {}: {error}", path.display()))
 }
 
 /// Finds the values of one build and reports them by feature. Not finding a value is a result,
@@ -108,7 +110,11 @@ fn find(module: &Path, version: &str, report: &Path) -> Result<(), String> {
     )?;
     println!("{version}:");
     for (group, each) in &groups {
-        println!("  {group}: {} found, {} not found", each.found.len(), each.not_found.len());
+        println!(
+            "  {group}: {} found, {} not found",
+            each.found.len(),
+            each.not_found.len()
+        );
         for line in &each.not_found {
             println!("    not found: {line}");
         }
@@ -137,11 +143,12 @@ fn score(module: &Path, verified: &Path, out: &Path) -> Result<bool, String> {
     );
     for (group, each) in &score.groups {
         println!(
-            "  {group}: {} hit, {} wrong, {} not found, {} unchecked",
+            "  {group}: {} hit, {} wrong, {} not found, {} unchecked, {} left out",
             each.hit,
             each.wrong.len(),
             each.not_found.len(),
-            each.unchecked.len()
+            each.unchecked.len(),
+            each.left_out.len()
         );
         for line in &each.wrong {
             println!("    wrong: {line}");

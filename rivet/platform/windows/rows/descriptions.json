@@ -83,6 +83,66 @@
       "note": "SidePanelEntryIdToString returns #entry_id for each id of SIDE_PANEL_ENTRY_IDS, and kReadingList is one of them."
     },
     {
+      "path": "tabs.new_tab",
+      "kind": "trace",
+      "texts": ["NewTab"],
+      "also": ["Tab.NewTab"],
+      "source": ["chrome/browser/ui/browser_commands.cc", "chrome/browser/ui/tabs/tab_strip_model.cc"],
+      "tag": "156.0.8078.80",
+      "note": "chrome::NewTab records the user action \"NewTab\" and the histogram \"Tab.NewTab\". The tab strip's menu records \"Tab.NewTab\" with the action \"TabContextMenu_NewTab\", so only NewTab uses both."
+    },
+    {
+      "path": "navigation.browser_view_for_window",
+      "kind": "trace",
+      "texts": ["__BROWSER_VIEW__"],
+      "smallest_lead": 2,
+      "source": ["chrome/browser/ui/views/frame/browser_view.h", "chrome/browser/ui/views/frame/browser_view.cc"],
+      "tag": "156.0.8078.80",
+      "note": "BrowserView::GetBrowserViewForNativeWindow reads the widget property kBrowserViewKey, \"__BROWSER_VIEW__\", and does nothing else. AddedToWidget sets the property, and callers that inline the lookup do more besides, so the lookup is the smallest user by far."
+    },
+    {
+      "path": "tabs.browser_view_for_window",
+      "kind": "trace",
+      "texts": ["__BROWSER_VIEW__"],
+      "smallest_lead": 2,
+      "source": ["chrome/browser/ui/views/frame/browser_view.h", "chrome/browser/ui/views/frame/browser_view.cc"],
+      "tag": "156.0.8078.80",
+      "note": "The same BrowserView::GetBrowserViewForNativeWindow as navigation.browser_view_for_window."
+    },
+    {
+      "path": "navigation.content_window_for_hwnd",
+      "kind": "trace",
+      "texts": ["kContentWindowForRootWindow"],
+      "named_static": 8,
+      "outside_tables": true,
+      "smallest_lead": 2,
+      "source": ["ui/views/widget/desktop_aura/desktop_window_tree_host_win.cc", "ui/views/widget/desktop_aura/desktop_window_tree_host_win.h", "ui/base/class_property.h"],
+      "tag": "156.0.8078.80",
+      "note": "DEFINE_OWNED_UI_CLASS_PROPERTY_KEY names the key kContentWindowForRootWindow, and a ui::ClassProperty keeps its default value and then its name. DesktopWindowTreeHostWin::GetContentWindowForHWND only reads the key. OnNativeWidgetCreated, which sets it, overrides a virtual, so a class table holds it, and a function that only reads the key is smaller than one that does more."
+    },
+    {
+      "path": "tabs.content_window_for_hwnd",
+      "kind": "trace",
+      "texts": ["kContentWindowForRootWindow"],
+      "named_static": 8,
+      "outside_tables": true,
+      "smallest_lead": 2,
+      "source": ["ui/views/widget/desktop_aura/desktop_window_tree_host_win.cc", "ui/views/widget/desktop_aura/desktop_window_tree_host_win.h", "ui/base/class_property.h"],
+      "tag": "156.0.8078.80",
+      "note": "The same GetContentWindowForHWND as navigation.content_window_for_hwnd."
+    },
+    {
+      "path": "toolbar.content_window_for_hwnd",
+      "kind": "trace",
+      "texts": ["kContentWindowForRootWindow"],
+      "named_static": 8,
+      "outside_tables": true,
+      "smallest_lead": 2,
+      "source": ["ui/views/widget/desktop_aura/desktop_window_tree_host_win.cc", "ui/views/widget/desktop_aura/desktop_window_tree_host_win.h", "ui/base/class_property.h"],
+      "tag": "156.0.8078.80",
+      "note": "The same GetContentWindowForHWND as navigation.content_window_for_hwnd."
+    },
+    {
       "path": "_web_contents_table",
       "kind": "table_of",
       "function": "navigation.open_url",
@@ -185,6 +245,15 @@
       "source": ["chrome/browser/ui/views/frame/browser_frame_view_win.h"],
       "tag": "156.0.8078.80",
       "note": "OnPaint overrides views::View::OnPaint, so it sits in one slot of the frame view's table."
+    },
+    {
+      "path": "layout.corner_paint",
+      "kind": "slot_in",
+      "table": "layout.corner_vtable",
+      "slot": "layout.on_paint_slot",
+      "source": ["chrome/browser/ui/views/frame/custom_floating_corner.h", "chrome/browser/ui/views/frame/browser_frame_view_win.h", "chrome/browser/ui/views/frame/browser_frame_view.h", "ui/views/window/frame_view.h"],
+      "tag": "156.0.8078.80",
+      "note": "CustomFloatingCorner::OnPaint and BrowserFrameViewWin::OnPaint both override views::View::OnPaint, and views::View is the first base of both, so the corner's table holds its OnPaint in the slot of the frame view's."
     },
     {
       "path": "layout.caption_paint_slot",

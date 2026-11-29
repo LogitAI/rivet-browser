@@ -365,10 +365,7 @@ mod tests {
     fn nfr3_each_row_offers_the_features_its_browser_installs() {
         let chromium = ["frame_layout", "frame_colour", "caption_paint", "split"];
         assert_eq!(names(&builds::CHROME), chromium);
-        assert_eq!(
-            names(&builds::BRAVE),
-            ["frame_layout", "caption_paint"]
-        );
+        assert_eq!(names(&builds::BRAVE), ["frame_layout", "caption_paint"]);
         assert_eq!(names(&builds::EDGE), chromium);
         assert_eq!(
             names(&builds::CHROME_150),

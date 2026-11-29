@@ -334,7 +334,9 @@ pub(crate) unsafe fn frame_view_of(window: windows_sys::Win32::Foundation::HWND)
 
 /// The browser view the frame view of `window` holds, found from the live view tree as
 /// `frame_view_of` finds the frame view.
-pub(crate) unsafe fn browser_view_of(window: windows_sys::Win32::Foundation::HWND) -> Option<usize> {
+pub(crate) unsafe fn browser_view_of(
+    window: windows_sys::Win32::Foundation::HWND,
+) -> Option<usize> {
     frame_browser_view(frame_view_of(window)?, None)
 }
 

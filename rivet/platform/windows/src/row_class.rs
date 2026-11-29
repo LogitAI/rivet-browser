@@ -622,7 +622,10 @@ mod tests {
     fn nfr6_a_table_past_the_start_of_its_object_is_named_with_its_place() {
         // A class with several bases has a table for each, and a name without the place would give
         // the first.
-        assert_eq!(name_and_order("BrowserView#6"), ("BrowserView", Place::At(6)));
+        assert_eq!(
+            name_and_order("BrowserView#6"),
+            ("BrowserView", Place::At(6))
+        );
         assert_eq!(name_and_order("BrowserView"), ("BrowserView", Place::At(0)));
         assert_eq!(name_and_order("SidePanel#view"), ("SidePanel", Place::View));
         let store = |table, offset| Store {
@@ -650,7 +653,9 @@ mod tests {
     fn nfr6_a_view_part_is_the_seventh_table_before_its_metadata_provider() {
         // A derived class's own table, then the View part's table and its six other bases, then
         // the metadata provider's table.
-        let tables: Vec<(i64, u32)> = (0..10).map(|index| (index * 8, 0x100 + index as u32)).collect();
+        let tables: Vec<(i64, u32)> = (0..10)
+            .map(|index| (index * 8, 0x100 + index as u32))
+            .collect();
         assert_eq!(place_index(&tables, 8 * 8, Place::View), Some(1));
         assert_eq!(place_index(&tables, 8 * 8, Place::At(3)), Some(3));
         // A provider too near the object's start has no View part before it.
