@@ -261,8 +261,13 @@ const MAX_NODES: usize = 4000;
 /// `budget`, then derives the view list and parent fields from the view that holds it.
 pub(crate) fn find(ranges: &Ranges, handler: usize, budget: Duration) -> Result<Found, String> {
     let (browser_view, path, visited) = reach(ranges, handler, budget)?;
-    let (holder, children, parent, view) = own_view_list(ranges, browser_view)
-        .ok_or("no view part of the BrowserView lists views that name it as their parent")?;
+    let (holder, children, parent, view) =
+        own_view_list(ranges, browser_view).ok_or_else(|| {
+            format!(
+                "no view part of the BrowserView lists views that name it as their parent; {}",
+                closest_view_list(ranges, browser_view)
+            )
+        })?;
     Ok(Found {
         root_view: holder,
         path,
@@ -356,6 +361,52 @@ fn own_view_list(ranges: &Ranges, object: usize) -> Option<(usize, usize, usize,
     }
     None
 }
+/// For a walk that found no view list: the candidate that came closest, as how many of its listed
+/// views name it back, so a trace tells what the build lays out differently.
+fn closest_view_list(ranges: &Ranges, object: usize) -> String {
+    let Some((_, part)) = name_and_part(ranges, object, 0x100) else {
+        return "the object has no metadata part within 0x100 bytes".into();
+    };
+    let metadata = object + part;
+    let mut best: Option<(usize, usize, usize, usize, Option<usize>)> = None;
+    for view in (metadata.saturating_sub(AROUND)..=metadata)
+        .rev()
+        .step_by(8)
+    {
+        for children in (8..FIELDS).step_by(8) {
+            let listed = children_of(view, children);
+            if listed.is_empty() || listed.len() > 64 {
+                continue;
+            }
+            let naming = listed
+                .iter()
+                .filter(|child| word(*child + children - 8) == Some(view))
+                .count();
+            // Where the first listed view names this view, if anywhere near.
+            let back = (0..FIELDS)
+                .step_by(8)
+                .find(|offset| word(listed[0] + offset) == Some(view));
+            if best.is_none_or(|(_, _, _, most, _)| naming > most) {
+                best = Some((
+                    view.wrapping_sub(object),
+                    children,
+                    listed.len(),
+                    naming,
+                    back,
+                ));
+            }
+        }
+    }
+    match best {
+        Some((at, children, listed, naming, back)) => format!(
+            "closest: view part at {:#x}, list at {children:#x} with {listed} views, {naming}              naming it at {:#x}, the first naming it at {back:x?}",
+            at as isize,
+            children - 8
+        ),
+        None => format!("metadata part at {part:#x}, no list of views near it"),
+    }
+}
+
 /// How far around the object the walk reached its `views::View` part and parent field may lie. The
 /// object's metadata part, through which the walk named it, comes late among `View`'s bases, so the
 /// `View` part can begin before it.
