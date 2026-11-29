@@ -51,7 +51,7 @@ pub static BRAVE: Build = Build {
         dev: DEV_BRAVE_156,
         get_color: 0x06A9A890, // ?GetColor@ColorProvider@ui@@QEBAIH@Z
         content_window_for_hwnd: 0x02EE93A0, // ?GetContentWindowForHWND@DesktopWindowTreeHostWin@views@@SAPEAVWindow@aura@@PEAUHWND__@@@Z
-        widget_for_window: 0x02EEBD70, // ?GetWidgetForNativeView@Widget@views@@SAPEAV12@PEAVWindow@aura@@@Z
+        widget_for_window: Some(0x02EEBD70), // ?GetWidgetForNativeView@Widget@views@@SAPEAV12@PEAVWindow@aura@@@Z
         skip: "",
         toolbar_layout: ABSENT,
     },
@@ -301,7 +301,7 @@ pub static BRAVE_63: Build = Build {
         dev: DEV_BRAVE_156,
         get_color: 0x06A5CB00, // ?GetColor@ColorProvider@ui@@QEBAIH@Z
         content_window_for_hwnd: 0x02F353F0, // ?GetContentWindowForHWND@DesktopWindowTreeHostWin@views@@SAPEAVWindow@aura@@PEAUHWND__@@@Z
-        widget_for_window: 0x02F37C00, // ?GetWidgetForNativeView@Widget@views@@SAPEAV12@PEAVWindow@aura@@@Z
+        widget_for_window: Some(0x02F37C00), // ?GetWidgetForNativeView@Widget@views@@SAPEAV12@PEAVWindow@aura@@@Z
         skip: "",
         toolbar_layout: 0x01378F50, // ?Layout@ToolbarView, found statically and unverified
     },
@@ -621,7 +621,7 @@ pub static BRAVE_157_55: Build = Build {
         dev: DEV_BRAVE_157,
         get_color: 0x05B6CB30, // ?GetColor@ColorProvider@ui@@QEBAIH@Z
         content_window_for_hwnd: 0x00D6A480, // ?GetContentWindowForHWND@DesktopWindowTreeHostWin@views@@SAPEAVWindow@aura@@PEAUHWND__@@@Z
-        widget_for_window: 0x03153E70, // ?GetWidgetForNativeView@Widget@views@@SAPEAV12@PEAVWindow@aura@@@Z
+        widget_for_window: Some(0x03153E70), // ?GetWidgetForNativeView@Widget@views@@SAPEAV12@PEAVWindow@aura@@@Z
         skip: "",
         toolbar_layout: 0x011E0460, // ?Layout@ToolbarView, found statically and unverified
     },

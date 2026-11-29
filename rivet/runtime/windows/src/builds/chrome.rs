@@ -45,7 +45,7 @@ pub static CHROME: Build = Build {
         dev: DEV_CHROME_156,
         get_color: 0x04AA24F0,
         content_window_for_hwnd: 0x00D5_64A0, // ?GetContentWindowForHWND@DesktopWindowTreeHostWin@views@@SAPEAVWindow@aura@@PEAUHWND__@@@Z
-        widget_for_window: 0x0315_C7C0, // ?GetWidgetForNativeView@Widget@views@@SAPEAV12@PEAVWindow@aura@@@Z
+        widget_for_window: Some(0x0315_C7C0), // ?GetWidgetForNativeView@Widget@views@@SAPEAV12@PEAVWindow@aura@@@Z
         skip: "",
         toolbar_layout: ABSENT,
     },
@@ -361,7 +361,7 @@ pub static CHROME_156_74: Build = Build {
         dev: DEV_CHROME_156,
         get_color: 0x0535_9A80,
         content_window_for_hwnd: 0x02F4_6B00, // ?GetContentWindowForHWND@DesktopWindowTreeHostWin@views@@SAPEAVWindow@aura@@PEAUHWND__@@@Z
-        widget_for_window: 0x02F4_8CE0, // ?GetWidgetForNativeView@Widget@views@@SAPEAV12@PEAVWindow@aura@@@Z
+        widget_for_window: Some(0x02F4_8CE0), // ?GetWidgetForNativeView@Widget@views@@SAPEAV12@PEAVWindow@aura@@@Z
         skip: "",
         toolbar_layout: 0x011C_98D0, // ?Layout@ToolbarView@@UEAAXVPassKey@@@Z
     },
@@ -680,7 +680,7 @@ pub static CHROME_156_80: Build = Build {
         dev: DEV_CHROME_156,
         get_color: 0x052B_06D0,
         content_window_for_hwnd: 0x02F9_C1F0, // ?GetContentWindowForHWND@DesktopWindowTreeHostWin@views@@SAPEAVWindow@aura@@PEAUHWND__@@@Z
-        widget_for_window: 0x02F9_E210, // ?GetWidgetForNativeView@Widget@views@@SAPEAV12@PEAVWindow@aura@@@Z
+        widget_for_window: Some(0x02F9_E210), // ?GetWidgetForNativeView@Widget@views@@SAPEAV12@PEAVWindow@aura@@@Z
         skip: "",
         toolbar_layout: 0x0130_94D0, // ?Layout@ToolbarView@@UEAAXVPassKey@@@Z
     },
@@ -1031,7 +1031,7 @@ pub static CHROME_157_38: Build = Build {
         dev: DEV_CHROME_157_38,
         get_color: 0x0454_F050,
         content_window_for_hwnd: 0x00E1_3BC0, // ?GetContentWindowForHWND@DesktopWindowTreeHostWin@views@@SAPEAVWindow@aura@@PEAUHWND__@@@Z
-        widget_for_window: 0x0321_2390, // ?GetWidgetForNativeView@Widget@views@@SAPEAV12@PEAVWindow@aura@@@Z
+        widget_for_window: Some(0x0321_2390), // ?GetWidgetForNativeView@Widget@views@@SAPEAV12@PEAVWindow@aura@@@Z
         skip: "",
         toolbar_layout: 0x0119_5EC0, // ?Layout@ToolbarView@@UEAAXVPassKey@@@Z
     },

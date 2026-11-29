@@ -50,7 +50,7 @@ pub static EDGE: Build = Build {
         dev: DEV_EDGE_156,
         get_color: 0x0100309E,
         content_window_for_hwnd: 0x026A4DC6, // ?GetContentWindowForHWND@DesktopWindowTreeHostWin@views@@SAPEAVWindow@aura@@PEAUHWND__@@@Z
-        widget_for_window: 0x028C8D78, // ?GetWidgetForNativeView@Widget@views@@SAPEAV12@PEAVWindow@aura@@@Z
+        widget_for_window: Some(0x028C8D78), // ?GetWidgetForNativeView@Widget@views@@SAPEAV12@PEAVWindow@aura@@@Z
         skip: "updateicon anchor visible", // the address field, icons and bubble anchors are not recorded for Edge yet
         toolbar_layout: ABSENT,
     },

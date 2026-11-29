@@ -184,9 +184,10 @@ pub struct Toolbar {
     /// for it, so one that was never asked for is asked for before its value is replaced.
     pub get_color: usize,
     /// `views::DesktopWindowTreeHostWin::GetContentWindowForHWND` and
-    /// `views::Widget::GetWidgetForNativeWindow`.
+    /// `views::Widget::GetWidgetForNativeWindow`. The widget is also found in the window's own
+    /// views, so a row may leave the second out; where it has one, the two must agree.
     pub content_window_for_hwnd: usize,
-    pub widget_for_window: usize,
+    pub widget_for_window: Option<usize>,
     /// Features this build leaves alone: "toolbar" (the whole top row), "address", "icon" and "updateicon".
     pub skip: &'static str,
     /// The toolbar view's own `Layout`, when the browser lays the toolbar out outside the window's
@@ -497,7 +498,7 @@ const UNCHECKED_TOOLBAR: Toolbar = Toolbar {
     get_widget_slot: None,
     dev: UNCHECKED_DEV,
     content_window_for_hwnd: ABSENT,
-    widget_for_window: ABSENT,
+    widget_for_window: None,
     skip: "",
     toolbar_layout: ABSENT,
     get_color: ABSENT,

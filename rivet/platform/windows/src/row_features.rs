@@ -207,14 +207,15 @@ pub const ROW_FEATURES: &[RowFeature] = &[
 /// the view tree, so a row needs none of them. Where a row has one, the runtime only compares it
 /// with what it found. A value no instruction of the new build gave is left out of the row rather
 /// than carried from the prior build, and does not stop the row: the frame view's field is the one
-/// that holds a view named `BrowserView`, a view's widget is the one the root of its view tree
-/// names, and a view's bounds lie 0x30 after the parent field the view walk finds. A runtime from
-/// before this cannot read a row without them, so it refuses the row and opens its held build
-/// instead of guessing.
+/// that holds a view named `BrowserView`, a view's widget, also a window's, is the one the root of
+/// its view tree names, and a view's bounds lie 0x30 after the parent field the view walk finds. A
+/// runtime from before this cannot read a row without them, so it refuses the row and opens its
+/// held build instead of guessing.
 pub const REFLECTED: &[&str] = &[
     "layout.frame_browser_window_offset",
     "layout.view_bounds_offset",
     "toolbar.get_widget_slot",
+    "toolbar.widget_for_window",
 ];
 
 /// Whether the runtime finds a value by reflection, so a row may leave it out.

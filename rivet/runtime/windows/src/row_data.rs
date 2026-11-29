@@ -419,6 +419,7 @@ mod tests {
             ("layout", "frame_browser_window_offset"),
             ("layout", "view_bounds_offset"),
             ("toolbar", "get_widget_slot"),
+            ("toolbar", "widget_for_window"),
         ] {
             row[part].as_object_mut().unwrap().remove(key);
         }
@@ -426,6 +427,7 @@ mod tests {
         assert_eq!(build.layout.frame_browser_window_offset, None);
         assert_eq!(build.layout.view_bounds_offset, None);
         assert_eq!(build.toolbar.get_widget_slot, None);
+        assert_eq!(build.toolbar.widget_for_window, None);
         // Before the view walk has run, such a row knows no view fields yet, and no layout reads a
         // view's bounds by a guessed offset.
         assert_eq!(crate::features::app_window::view_fields(&build), None);
