@@ -1222,9 +1222,11 @@ pub fn score(found: &Found, verified: &Value) -> Score {
                 .wrong
                 .push(format!("{path}: found {made:#x}, verified {value:#x}")),
             None if nothing => {}
-            None if crate::row_features::is_reflected(path) => group.left_out.push(format!(
-                "{path}: the runtime finds it in the browser's memory"
-            )),
+            None if crate::row_features::is_reflected_in(&verified["build"], path) => {
+                group.left_out.push(format!(
+                    "{path}: the runtime finds it in the browser's memory"
+                ))
+            }
             None if crate::row_features::unused(&verified["build"], path).is_some() => {
                 let why = crate::row_features::unused(&verified["build"], path).unwrap_or_default();
                 group.left_out.push(format!("{path}: unused, {why}"));
@@ -1841,7 +1843,12 @@ mod tests {
             "build": {
                 "layout": {"frame_browser_window_offset": "0x340"},
                 "toolbar": {"get_widget_slot": "0xb"},
-                "tabs": {"tab_at": "0x458950", "tab_collection": "0x30", "close_tab": "0x9fb4c90"},
+                "tabs": {
+                    "tab_at": "0x458950",
+                    "tab_collection": "0x30",
+                    "close_tab": "0x9fb4c90",
+                    "tab_count": "0x3481560",
+                },
             }
         });
         let score = score(&found, &verified);
@@ -1862,7 +1869,8 @@ mod tests {
             window.left_out,
             [
                 "layout.frame_browser_window_offset: the runtime finds it in the browser's memory",
-                "tabs.tab_collection: unused, the build has its own GetWebContentsAt"
+                "tabs.tab_collection: unused, the build has its own GetWebContentsAt",
+                "tabs.tab_count: the runtime finds it in the browser's memory"
             ]
         );
     }
@@ -1888,7 +1896,7 @@ mod tests {
                 "version": [156, 0, 8078, 81],
                 "navigation": {"open_url": "0x81c7b80", "signatures": [["0x81c7b80", "4157"]]},
                 "omnibox": {"classify": "0x63cd10"},
-                "side_panel": {"toggle": "0x970e610", "browser_offset": "0x560"},
+                "side_panel": {"toggle": "0x970e610", "features_offset": "0xd0"},
                 "tabs": {"new_tab_delay_ms": 0, "tab_object": "0x7fff0000"},
             }
         });
@@ -1902,7 +1910,7 @@ mod tests {
         assert_eq!(
             score.groups["sidebar"].not_found,
             [
-                "side_panel.browser_offset: no description",
+                "side_panel.features_offset: no description",
                 "side_panel.toggle: 2 functions that use the text"
             ]
         );

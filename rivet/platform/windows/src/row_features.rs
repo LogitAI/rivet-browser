@@ -78,7 +78,6 @@ pub const ROW_FEATURES: &[RowFeature] = &[
             "side_panel.extension_entry",
             "side_panel.features_coordinator",
             "side_panel.features_offset",
-            "side_panel.browser_offset",
         ],
         off: &[Off::Flag("side_panel.supported")],
         clear: Clear::Zero,
@@ -208,19 +207,46 @@ pub const ROW_FEATURES: &[RowFeature] = &[
 /// with what it found. A value no instruction of the new build gave is left out of the row rather
 /// than carried from the prior build, and does not stop the row: the frame view's field is the one
 /// that holds a view named `BrowserView`, a view's widget, also a window's, is the one the root of
-/// its view tree names, and a view's bounds lie 0x30 after the parent field the view walk finds. A
-/// runtime from before this cannot read a row without them, so it refuses the row and opens its
-/// held build instead of guessing.
+/// its view tree names, and a view's bounds lie 0x30 after the parent field the view walk finds.
+/// The browser view's browser, the browser's tab strip model and the model's active page are
+/// learned from the window's live objects: the one browser among the view's fields whose model
+/// holds a delegate that holds the browser back and holds one tab, which holds its model and one
+/// page, confirmed by the model's own `GetWebContentsAt`. A runtime from before this cannot read a
+/// row without them, so it refuses the row and opens its held build instead of guessing.
 pub const REFLECTED: &[&str] = &[
     "layout.frame_browser_window_offset",
     "layout.view_bounds_offset",
     "toolbar.get_widget_slot",
     "toolbar.widget_for_window",
+    "tabs.browser_in_view",
+    "tabs.get_tab_model",
+    "tabs.active_web_contents",
+    "navigation.active_web_contents",
+    "side_panel.browser_offset",
 ];
+
+/// Values the runtime finds itself only while another value of the row says so, and a row may
+/// then leave them out as it leaves out a reflected value. Unlike a value `UNUSED_WHEN` names, the
+/// row does not hold zero for them: a runtime from before this would call a zero address, while a
+/// row without the field is one it refuses.
+pub const REFLECTED_WHEN: &[(&str, When, &str)] = &[(
+    "tabs.tab_count",
+    When::Recorded("tabs.tab_at"),
+    "the runtime counts the tabs where GetWebContentsAt first answers null",
+)];
 
 /// Whether the runtime finds a value by reflection, so a row may leave it out.
 pub fn is_reflected(path: &str) -> bool {
     REFLECTED.contains(&field_of(path))
+}
+
+/// Whether the runtime finds a value of this row by reflection: always, or because another value
+/// of the row lets it.
+pub fn is_reflected_in(build: &Value, path: &str) -> bool {
+    is_reflected(path)
+        || REFLECTED_WHEN
+            .iter()
+            .any(|(rule, when, _)| covers(rule, path) && holds(build, *when))
 }
 
 /// Leaves the field a value path names out of a row's build part.
@@ -305,18 +331,18 @@ fn is_recorded(value: &Value) -> bool {
 pub fn unused(build: &Value, path: &str) -> Option<&'static str> {
     UNUSED_WHEN
         .iter()
-        .find(|rule| {
-            rule.paths.iter().any(|each| covers(each, path))
-                && match rule.when {
-                    When::Recorded(address) => at(build, address).is_some_and(is_recorded),
-                    When::Absent(address) => {
-                        at(build, address).is_some_and(|value| !is_recorded(value))
-                    }
-                    When::False(flag) => at(build, flag).and_then(Value::as_bool) == Some(false),
-                    When::NotTrue(flag) => at(build, flag).and_then(Value::as_bool) != Some(true),
-                }
-        })
+        .find(|rule| rule.paths.iter().any(|each| covers(each, path)) && holds(build, rule.when))
         .map(|rule| rule.why)
+}
+
+/// Whether the deciding value of a row is as `when` says.
+fn holds(build: &Value, when: When) -> bool {
+    match when {
+        When::Recorded(address) => at(build, address).is_some_and(is_recorded),
+        When::Absent(address) => at(build, address).is_some_and(|value| !is_recorded(value)),
+        When::False(flag) => at(build, flag).and_then(Value::as_bool) == Some(false),
+        When::NotTrue(flag) => at(build, flag).and_then(Value::as_bool) != Some(true),
+    }
 }
 
 fn zero(value: &mut Value) {
@@ -513,6 +539,30 @@ mod tests {
         );
         leave_out(&mut build, "layout.view_bounds_offset");
         assert_eq!(build, json!({"layout": {}, "toolbar": {}}));
+    }
+
+    #[test]
+    fn nfr6_the_tab_model_values_are_learned_so_a_row_may_leave_them_out() {
+        for path in [
+            "tabs.browser_in_view",
+            "tabs.get_tab_model",
+            "tabs.active_web_contents",
+            "navigation.active_web_contents",
+            "side_panel.browser_offset",
+        ] {
+            assert!(is_reflected(path), "{path}");
+            assert!(feature_of(path).is_none(), "{path}");
+        }
+        // The tab count is found only where the build has GetWebContentsAt to count with.
+        let with = json!({"tabs": {"tab_at": "0x31122a0", "tab_count": "0x369cbe0"}});
+        let without = json!({"tabs": {"tab_at": "0x7fff0000", "tab_count": "0x322a1f0"}});
+        assert!(is_reflected_in(&with, "tabs.tab_count"));
+        assert!(!is_reflected_in(&without, "tabs.tab_count"));
+        assert!(is_reflected_in(&without, "tabs.get_tab_model"));
+        // It is left out, not zeroed: no rule of the unused values names it.
+        assert!(unused(&with, "tabs.tab_count").is_none());
+        // Tab control still has no switch.
+        assert!(!is_reflected_in(&with, "tabs.tab_at"));
     }
 
     #[test]

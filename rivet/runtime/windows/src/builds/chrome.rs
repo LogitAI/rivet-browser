@@ -53,7 +53,7 @@ pub static CHROME: Build = Build {
         supported: true,
         content_window_for_hwnd: 0x00D5_64A0, // ?GetContentWindowForHWND@DesktopWindowTreeHostWin@views@@SAPEAVWindow@aura@@PEAUHWND__@@@Z
         browser_view_for_window: 0x0BC8_1E10, // ?GetBrowserViewForNativeWindow@BrowserView@@SAPEAV1@PEAVWindow@aura@@@Z
-        active_web_contents: 0x0BC8_2340, // ?GetActiveWebContents@BrowserView@@QEAAPEAVWebContents@content@@XZ
+        active_web_contents: Some(0x0BC8_2340), // ?GetActiveWebContents@BrowserView@@QEAAPEAVWebContents@content@@XZ
         gurl_from_text: 0x042B_C7A0, // ??0GURL@@QEAA@V?$basic_string_view@DU?$char_traits@D@__Cr@std@@@__Cr@std@@@Z
         gurl_wide: false,
         gurl_empty: 0x0588_DF10,           // ??0GURL@@QEAA@XZ
@@ -83,11 +83,11 @@ pub static CHROME: Build = Build {
         supported: true,
         content_window_for_hwnd: 0x00D5_64A0, // ?GetContentWindowForHWND@DesktopWindowTreeHostWin@views@@SAPEAVWindow@aura@@PEAUHWND__@@@Z
         browser_view_for_window: 0x0BC8_1E10, // ?GetBrowserViewForNativeWindow@BrowserView@@SAPEAV1@PEAVWindow@aura@@@Z
-        active_web_contents: 0x0BC8_2340, // ?GetActiveWebContents@BrowserView@@QEAAPEAVWebContents@content@@XZ
-        browser_in_view: 0x560,
+        active_web_contents: Some(0x0BC8_2340), // ?GetActiveWebContents@BrowserView@@QEAAPEAVWebContents@content@@XZ
+        browser_in_view: Some(0x560),
         groups: true,
-        get_tab_model: 0x04FB_01F0, // ?Client@WebLocalFrameImpl@blink@@UEBAPEAVWebLocalFrameClient@2@XZ
-        tab_count: 0x0369_CBE0,     // ?count@TabStripModel@@QEBAHXZ
+        get_tab_model: Some(0x04FB_01F0), // ?Client@WebLocalFrameImpl@blink@@UEBAPEAVWebLocalFrameClient@2@XZ
+        tab_count: Some(0x0369_CBE0),     // ?count@TabStripModel@@QEBAHXZ
         tab_at: 0x0311_22A0, // ?GetWebContentsAt@TabStripModel@@QEBAPEAVWebContents@content@@H@Z
         tab_object: ABSENT,
         tab_collection: 0,
@@ -221,7 +221,7 @@ pub static CHROME: Build = Build {
     side_panel: SidePanel {
         supported: true,
         side_panel_vtable: 0x0FE6_7CA8, // .weak.??_7SidePanel@@6BLayerDelegate@ui@@@.default.?RejectPromiseOnDestruction@?$CdmPromiseTemplate@
-        browser_offset: 0x560,
+        browser_offset: Some(0x560),
         features_offset: 0xd0,
         features_coordinator: 0x330,
         browser_view_view_vtable: 0x0FE7_BF68, // .weak.??_7BrowserView@@6BLayerDelegate@ui@@@.default.?RejectPromiseOnDestruction@?$CdmPromiseTemplat
@@ -369,7 +369,7 @@ pub static CHROME_156_74: Build = Build {
         supported: true,
         content_window_for_hwnd: 0x02F4_6B00, // ?GetContentWindowForHWND@DesktopWindowTreeHostWin@views@@SAPEAVWindow@aura@@PEAUHWND__@@@Z
         browser_view_for_window: 0x0BAA_79F0, // ?GetBrowserViewForNativeWindow@BrowserView@@SAPEAV1@PEAVWindow@aura@@@Z
-        active_web_contents: 0x0BAA_7F20, // ?GetActiveWebContents@BrowserView@@QEAAPEAVWebContents@content@@XZ
+        active_web_contents: Some(0x0BAA_7F20), // ?GetActiveWebContents@BrowserView@@QEAAPEAVWebContents@content@@XZ
         gurl_from_text: 0x04AA_5180, // ??0GURL@@QEAA@V?$basic_string_view@DU?$char_traits@D@__Cr@std@@@__Cr@std@@@Z
         gurl_wide: false,
         gurl_empty: 0x054D_1240,           // ??0GURL@@QEAA@XZ
@@ -399,11 +399,11 @@ pub static CHROME_156_74: Build = Build {
         supported: true,
         content_window_for_hwnd: 0x02F4_6B00, // ?GetContentWindowForHWND@DesktopWindowTreeHostWin@views@@SAPEAVWindow@aura@@PEAUHWND__@@@Z
         browser_view_for_window: 0x0BAA_79F0, // ?GetBrowserViewForNativeWindow@BrowserView@@SAPEAV1@PEAVWindow@aura@@@Z
-        active_web_contents: 0x0BAA_7F20, // ?GetActiveWebContents@BrowserView@@QEAAPEAVWebContents@content@@XZ
-        browser_in_view: 0x560,
+        active_web_contents: Some(0x0BAA_7F20), // ?GetActiveWebContents@BrowserView@@QEAAPEAVWebContents@content@@XZ
+        browser_in_view: Some(0x560),
         groups: true,
-        get_tab_model: 0x04E2_60C0, // ?Client@WebLocalFrameImpl@blink@@UEBAPEAVWebLocalFrameClient@2@XZ
-        tab_count: 0x0345_2D40,     // ?count@TabStripModel@@QEBAHXZ
+        get_tab_model: Some(0x04E2_60C0), // ?Client@WebLocalFrameImpl@blink@@UEBAPEAVWebLocalFrameClient@2@XZ
+        tab_count: Some(0x0345_2D40),     // ?count@TabStripModel@@QEBAHXZ
         tab_at: 0x009C_51D0, // ?GetWebContentsAt@TabStripModel@@QEBAPEAVWebContents@content@@H@Z
         tab_object: ABSENT,
         tab_collection: 0,
@@ -537,7 +537,7 @@ pub static CHROME_156_74: Build = Build {
     side_panel: SidePanel {
         supported: true,
         side_panel_vtable: 0x0FCD_9FB0, // .weak.??_7SidePanel@@6BLayerDelegate@ui@@@.default.?RejectPromiseOnDestruction@?$CdmPromiseTemplate@
-        browser_offset: 0x560,
+        browser_offset: Some(0x560),
         features_offset: 0xd0,
         features_coordinator: 0x330,
         browser_view_view_vtable: 0x0FCE_E270, // .weak.??_7BrowserView@@6BLayerDelegate@ui@@@.default.?RejectPromiseOnDestruction@?$CdmPromiseTemplat
@@ -688,7 +688,7 @@ pub static CHROME_156_80: Build = Build {
         supported: true,
         content_window_for_hwnd: 0x02F9_C1F0, // ?GetContentWindowForHWND@DesktopWindowTreeHostWin@views@@SAPEAVWindow@aura@@PEAUHWND__@@@Z
         browser_view_for_window: 0x0BAA_3630, // ?GetBrowserViewForNativeWindow@BrowserView@@SAPEAV1@PEAVWindow@aura@@@Z
-        active_web_contents: 0x0BAA_3B60, // ?GetActiveWebContents@BrowserView@@QEAAPEAVWebContents@content@@XZ
+        active_web_contents: Some(0x0BAA_3B60), // ?GetActiveWebContents@BrowserView@@QEAAPEAVWebContents@content@@XZ
         gurl_from_text: 0x0476_5290, // ??0GURL@@QEAA@V?$basic_string_view@DU?$char_traits@D@__Cr@std@@@__Cr@std@@@Z
         gurl_wide: false,
         gurl_empty: 0x054B_BA70,           // ??0GURL@@QEAA@XZ
@@ -718,11 +718,11 @@ pub static CHROME_156_80: Build = Build {
         supported: true,
         content_window_for_hwnd: 0x02F9_C1F0, // ?GetContentWindowForHWND@DesktopWindowTreeHostWin@views@@SAPEAVWindow@aura@@PEAUHWND__@@@Z
         browser_view_for_window: 0x0BAA_3630, // ?GetBrowserViewForNativeWindow@BrowserView@@SAPEAV1@PEAVWindow@aura@@@Z
-        active_web_contents: 0x0BAA_3B60, // ?GetActiveWebContents@BrowserView@@QEAAPEAVWebContents@content@@XZ
-        browser_in_view: 0x560,
+        active_web_contents: Some(0x0BAA_3B60), // ?GetActiveWebContents@BrowserView@@QEAAPEAVWebContents@content@@XZ
+        browser_in_view: Some(0x560),
         groups: true,
-        get_tab_model: 0x04BF_5770, // ?Client@WebLocalFrameImpl@blink@@UEBAPEAVWebLocalFrameClient@2@XZ
-        tab_count: 0x0348_14B0,     // ?count@TabStripModel@@QEBAHXZ
+        get_tab_model: Some(0x04BF_5770), // ?Client@WebLocalFrameImpl@blink@@UEBAPEAVWebLocalFrameClient@2@XZ
+        tab_count: Some(0x0348_14B0),     // ?count@TabStripModel@@QEBAHXZ
         tab_at: 0x0045_8950, // ?GetWebContentsAt@TabStripModel@@QEBAPEAVWebContents@content@@H@Z
         tab_object: ABSENT,
         tab_collection: 0,
@@ -856,7 +856,7 @@ pub static CHROME_156_80: Build = Build {
     side_panel: SidePanel {
         supported: true,
         side_panel_vtable: 0x0FCD_4EF0, // .weak.??_7SidePanel@@6BLayerDelegate@ui@@@.default.?RejectPromiseOnDestruction@?$CdmPromiseTemplate@
-        browser_offset: 0x560,
+        browser_offset: Some(0x560),
         features_offset: 0xd0,
         features_coordinator: 0x330,
         browser_view_view_vtable: 0x0FCE_91B0, // .weak.??_7BrowserView@@6BLayerDelegate@ui@@@.default.?RejectPromiseOnDestruction@?$CdmPromiseTemplat
@@ -1039,7 +1039,7 @@ pub static CHROME_157_38: Build = Build {
         supported: true,
         content_window_for_hwnd: 0x00E1_3BC0, // ?GetContentWindowForHWND@DesktopWindowTreeHostWin@views@@SAPEAVWindow@aura@@PEAUHWND__@@@Z
         browser_view_for_window: 0x0AB8_53E0, // ?GetBrowserViewForNativeWindow@BrowserView@@SAPEAV1@PEAVWindow@aura@@@Z
-        active_web_contents: 0x0AB8_5910, // ?GetActiveWebContents@BrowserView@@QEAAPEAVWebContents@content@@XZ
+        active_web_contents: Some(0x0AB8_5910), // ?GetActiveWebContents@BrowserView@@QEAAPEAVWebContents@content@@XZ
         gurl_from_text: 0x045A_7640, // ??0GURL@@QEAA@V?$basic_string_view@DU?$char_traits@D@__Cr@std@@@__Cr@std@@@Z
         gurl_wide: false,
         gurl_empty: 0x059C_4BF0,           // ??0GURL@@QEAA@XZ
@@ -1069,11 +1069,11 @@ pub static CHROME_157_38: Build = Build {
         supported: true,
         content_window_for_hwnd: 0x00E1_3BC0, // ?GetContentWindowForHWND@DesktopWindowTreeHostWin@views@@SAPEAVWindow@aura@@PEAUHWND__@@@Z
         browser_view_for_window: 0x0AB8_53E0, // ?GetBrowserViewForNativeWindow@BrowserView@@SAPEAV1@PEAVWindow@aura@@@Z
-        active_web_contents: 0x0AB8_5910, // ?GetActiveWebContents@BrowserView@@QEAAPEAVWebContents@content@@XZ
-        browser_in_view: 0x558,
+        active_web_contents: Some(0x0AB8_5910), // ?GetActiveWebContents@BrowserView@@QEAAPEAVWebContents@content@@XZ
+        browser_in_view: Some(0x558),
         groups: true,
-        get_tab_model: 0x0510_76F0, // ?Client@WebLocalFrameImpl@blink@@UEBAPEAVWebLocalFrameClient@2@XZ
-        tab_count: 0x0372_FB60,     // ?count@TabStripModel@@QEBAHXZ
+        get_tab_model: Some(0x0510_76F0), // ?Client@WebLocalFrameImpl@blink@@UEBAPEAVWebLocalFrameClient@2@XZ
+        tab_count: Some(0x0372_FB60),     // ?count@TabStripModel@@QEBAHXZ
         tab_at: 0x031E_A110, // ?GetWebContentsAt@TabStripModel@@QEBAPEAVWebContents@content@@H@Z
         tab_object: ABSENT,
         tab_collection: 0,
@@ -1207,7 +1207,7 @@ pub static CHROME_157_38: Build = Build {
     side_panel: SidePanel {
         supported: true,
         side_panel_vtable: 0x1014_07B0, // .weak.??_7SidePanel@@6BLayerDelegate@ui@@@.default.?RejectPromiseOnDestruction@?$CdmPromiseTemplate@
-        browser_offset: 0x558,
+        browser_offset: Some(0x558),
         features_offset: 0xd0,
         features_coordinator: 0x330,
         browser_view_view_vtable: 0x1016_E590, // .weak.??_7BrowserView@@6BLayerDelegate@ui@@@.default.?RejectPromiseOnDestruction@?$CdmPromiseTemplat
