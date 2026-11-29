@@ -68,6 +68,28 @@ pub fn module_with_unwind(parts: &[(u32, Vec<u8>)], entries: &[(u32, u32, u32)])
     bytes
 }
 
+/// Where `with_security_cookie` puts the load config, in the data section.
+const LOAD_CONFIG: u32 = 0x20e000;
+
+/// Gives a module built by `module` a load config whose `SecurityCookie` is at `cookie`.
+pub fn with_security_cookie(bytes: &mut [u8], cookie: u32) {
+    let size = 0x140u32;
+    let directory = 0x98 + 112 + 80;
+    bytes[directory..directory + 4].copy_from_slice(&LOAD_CONFIG.to_le_bytes());
+    bytes[directory + 4..directory + 8].copy_from_slice(&size.to_le_bytes());
+    let at = place(LOAD_CONFIG);
+    bytes[at..at + 4].copy_from_slice(&size.to_le_bytes());
+    bytes[at + 0x58..at + 0x60].copy_from_slice(&(IMAGE_BASE + u64::from(cookie)).to_le_bytes());
+}
+
+/// `cmp rcx, [rip + cookie]; ret`, placed at `from`: how `__security_check_cookie` starts.
+pub fn cookie_check(from: u32, cookie: u32) -> Vec<u8> {
+    let mut bytes = vec![0x48, 0x3B, 0x0D];
+    bytes.extend_from_slice(&((i64::from(cookie) - i64::from(from) - 7) as i32).to_le_bytes());
+    bytes.push(0xC3);
+    bytes
+}
+
 /// `call to`, placed at `from`.
 pub fn call(from: u32, to: u32) -> Vec<u8> {
     let mut bytes = vec![0xE8];

@@ -101,7 +101,8 @@ fn decode_with(bytes: &[u8], body: bool) -> Option<Instruction> {
         match *bytes.get(at)? {
             0x66 => wide_operand = true,
             0xF2 | 0xF3 => {}
-            0xF0 | 0x26 | 0x2E | 0x36 | 0x3E | 0x64 | 0x65 if body => {}
+            // An address size prefix keeps the ModRM layout in 64-bit code.
+            0xF0 | 0x26 | 0x2E | 0x36 | 0x3E | 0x64 | 0x65 | 0x67 if body => {}
             _ => break,
         }
         at += 1;
@@ -239,6 +240,8 @@ fn body_two_byte(bytes: &[u8], at: usize, second: u8) -> Option<Instruction> {
         | 0xB1
         | 0xB3
         | 0xB8
+        // UD1, the trap a failed check ends in.
+        | 0xB9
         | 0xBB
         | 0xBC
         | 0xBD
@@ -276,6 +279,14 @@ pub fn boundaries(bytes: &[u8], length: usize) -> (Vec<usize>, bool) {
 mod tests {
     use super::*;
     use crate::chrome_build::hex;
+
+    #[test]
+    fn nfr6_a_failed_check_trap_is_read_in_a_body() {
+        // `ud1 eax, [eax+1]` with an address size prefix, then `mov rcx, [rsp+0x78]`.
+        let trap = hex("670fb940014883c408").unwrap();
+        assert_eq!(decode_body(&trap).unwrap().length, 5);
+        assert!(decode(&trap).is_none());
+    }
 
     #[test]
     fn nfr3_x64_lengths_of_real_function_starts() {
