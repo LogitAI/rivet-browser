@@ -38,6 +38,159 @@
       "note": "The factory's constructor names its service \"AutocompleteClassifier\". GetInstance creates the factory, and GetForProfile, which every user of the classifier calls, is by far its most called caller."
     },
     {
+      "path": "suggest.classifier_for_profile",
+      "kind": "trace",
+      "texts": ["AutocompleteClassifier"],
+      "steps": [{"sole_caller": 3}, {"most_callers_lead_above": {"lead": 10, "sole": 3}}],
+      "source": ["chrome/browser/autocomplete/autocomplete_classifier_factory.cc"],
+      "tag": "156.0.8078.80",
+      "note": "The factory's constructor names its service \"AutocompleteClassifier\". GetInstance creates the factory, and GetForProfile, which every user of the classifier calls, is by far the most called function above it. Where GetInstance is a function of its own, GetForProfile is its sole caller; the function that builds every factory may inline another copy of GetInstance."
+    },
+    {
+      "path": "suggest.browser_context",
+      "kind": "from",
+      "function": "omnibox.browser_context",
+      "steps": [],
+      "source": ["content/public/browser/web_contents.h", "chrome/browser/profiles/profile.h"],
+      "tag": "156.0.8078.80",
+      "note": "WebContents::GetBrowserContext. Profile derives from content::BrowserContext alone, so a page's browser context is its profile."
+    },
+    {
+      "path": "suggest.start",
+      "kind": "from",
+      "function": "omnibox.start",
+      "steps": [],
+      "source": ["components/omnibox/browser/autocomplete_controller.cc"],
+      "tag": "156.0.8078.80",
+      "note": "The same AutocompleteController::Start, run on the controller the profile's classifier owns."
+    },
+    {
+      "path": "suggest.classifier_controller",
+      "kind": "classify_read",
+      "function": "omnibox.classify",
+      "start": "omnibox.start",
+      "read": "controller",
+      "source": ["components/omnibox/browser/autocomplete_classifier.cc", "components/omnibox/browser/autocomplete_classifier.h"],
+      "tag": "156.0.8078.80",
+      "note": "Classify calls controller_->Start(input) once: Start runs on the member of this that holds the controller."
+    },
+    {
+      "path": "suggest.classifier_scheme",
+      "kind": "classify_read",
+      "function": "omnibox.classify",
+      "start": "omnibox.start",
+      "read": "scheme_classifier",
+      "source": ["components/omnibox/browser/autocomplete_classifier.cc", "components/omnibox/browser/autocomplete_classifier.h"],
+      "tag": "156.0.8078.80",
+      "note": "Classify builds AutocompleteInput input(text, page_classification, *scheme_classifier_): the one member of this it loads for the constructor."
+    },
+    {
+      "path": "suggest.input_new",
+      "kind": "classify_read",
+      "function": "omnibox.classify",
+      "start": "omnibox.start",
+      "read": "input_new",
+      "source": ["components/omnibox/browser/autocomplete_classifier.cc", "components/omnibox/browser/autocomplete_input.h"],
+      "tag": "156.0.8078.80",
+      "note": "The last call before Start that builds the input Start is given. The three argument constructor may be inlined into the one that takes a cursor position."
+    },
+    {
+      "path": "suggest.input_page_argument",
+      "kind": "classify_read",
+      "function": "omnibox.classify",
+      "start": "omnibox.start",
+      "read": "input_page_argument",
+      "source": ["components/omnibox/browser/autocomplete_classifier.cc", "components/omnibox/browser/autocomplete_input.h"],
+      "tag": "156.0.8078.80",
+      "note": "The constructor that takes a cursor position gets std::u16string::npos, all ones, after the text, and the page classification third; the other takes the page classification second."
+    },
+    {
+      "path": "suggest.input_drop",
+      "kind": "classify_read",
+      "function": "omnibox.classify",
+      "start": "omnibox.start",
+      "read": "input_drop",
+      "source": ["components/omnibox/browser/autocomplete_classifier.cc", "components/omnibox/browser/autocomplete_input.h"],
+      "tag": "156.0.8078.80",
+      "note": "The input lives on Classify's stack, and the first call after Start that takes it as this is its destructor."
+    },
+    {
+      "path": "suggest.input_prevent_inline",
+      "kind": "classify_read",
+      "function": "omnibox.classify",
+      "start": "omnibox.start",
+      "read": "prevent_inline",
+      "source": ["components/omnibox/browser/autocomplete_classifier.cc", "components/omnibox/browser/autocomplete_input.h"],
+      "tag": "156.0.8078.80",
+      "note": "Classify sets prevent_inline_autocomplete to true first and omit_asynchronous_matches to true last; the two flags it sets from its arguments come between."
+    },
+    {
+      "path": "suggest.input_omit_asynchronous",
+      "kind": "classify_read",
+      "function": "omnibox.classify",
+      "start": "omnibox.start",
+      "read": "omit_asynchronous",
+      "source": ["components/omnibox/browser/autocomplete_classifier.cc", "components/omnibox/browser/autocomplete_input.h"],
+      "tag": "156.0.8078.80",
+      "note": "The second of the two flags Classify sets to true before Start."
+    },
+    {
+      "path": "suggest.controller_published_result",
+      "kind": "classify_read",
+      "function": "omnibox.classify",
+      "start": "omnibox.start",
+      "read": "published_result",
+      "source": ["components/omnibox/browser/autocomplete_classifier.cc", "components/omnibox/browser/autocomplete_controller.h", "components/omnibox/browser/autocomplete_result.h"],
+      "tag": "156.0.8078.80",
+      "note": "Right after Start, Classify reads controller_->result().default_match(); result() returns published_result_, whose first member is its vector of matches."
+    },
+    {
+      "path": "_match_assign",
+      "kind": "classify_read",
+      "function": "omnibox.classify",
+      "start": "omnibox.start",
+      "read": "match_assign",
+      "source": ["components/omnibox/browser/autocomplete_classifier.cc"],
+      "tag": "156.0.8078.80",
+      "note": "Classify copies the default match with *match = *default_match: the copy assignment runs on its match argument."
+    },
+    {
+      "path": "suggest.match_destination",
+      "kind": "match_assign_read",
+      "function": "_match_assign",
+      "read": "destination",
+      "source": ["components/omnibox/browser/autocomplete_match.cc", "components/omnibox/browser/autocomplete_match.h"],
+      "tag": "156.0.8078.80",
+      "note": "The copy assignment assigns fill_into_edit, additional_text and inline_autocompletion, strings, then two plain values, then destination_url, the first member another function assigns."
+    },
+    {
+      "path": "suggest.match_contents",
+      "kind": "match_assign_read",
+      "function": "_match_assign",
+      "read": "contents",
+      "source": ["components/omnibox/browser/autocomplete_match.cc", "components/omnibox/browser/autocomplete_match.h"],
+      "tag": "156.0.8078.80",
+      "note": "contents, contents_class, description, description_class, description_for_shortcuts and description_class_for_shortcuts are assigned in a row, strings and lists of classifications by turns."
+    },
+    {
+      "path": "suggest.match_description",
+      "kind": "match_assign_read",
+      "function": "_match_assign",
+      "read": "description",
+      "source": ["components/omnibox/browser/autocomplete_match.cc", "components/omnibox/browser/autocomplete_match.h"],
+      "tag": "156.0.8078.80",
+      "note": "The second string of the run that starts with contents."
+    },
+    {
+      "path": "suggest.match_size",
+      "kind": "match_assign_read",
+      "function": "_match_assign",
+      "read": "size",
+      "source": ["components/omnibox/browser/autocomplete_match.cc", "components/omnibox/browser/autocomplete_match.h"],
+      "tag": "156.0.8078.80",
+      "note": "duplicate_matches is a vector of matches, and its copy takes its end as its size times the size of a match, larger than any member offset."
+    },
+    {
       "path": "layout.on_paint",
       "kind": "trace",
       "texts": ["BrowserFrameViewWin::OnPaint"],
