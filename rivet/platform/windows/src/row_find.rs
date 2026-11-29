@@ -1004,7 +1004,11 @@ impl Finder<'_, '_, '_> {
             (None, None) => return Err("names no function it calls and no texts".into()),
         };
         let called_by = match called_by {
-            Some(caller) => Some(self.branches_in(caller)?.into_iter().collect::<BTreeSet<_>>()),
+            Some(caller) => Some(
+                self.branches_in(caller)?
+                    .into_iter()
+                    .collect::<BTreeSet<_>>(),
+            ),
             None => None,
         };
         let mut linked = BTreeSet::new();
@@ -1051,7 +1055,10 @@ impl Finder<'_, '_, '_> {
                 *fed.entry(next).or_default() += 1;
             }
         }
-        let counted = fed.into_iter().map(|(function, uses)| (uses, function)).collect();
+        let counted = fed
+            .into_iter()
+            .map(|(function, uses)| (uses, function))
+            .collect();
         leader(counted, lead).map_err(|counts| match counts {
             None => "no call follows a use of the texts".into(),
             Some((first, second)) => format!(
@@ -2049,16 +2056,22 @@ mod tests {
                 .extend(how.as_object().unwrap().clone());
             parse(&json!({"schema": 1, "values": [entry]}).to_string()).unwrap_err()
         };
-        assert!(refused(json!({"kind": "trace", "texts": ["A"], "steps": [{"first_callee": false}]}))
-            .contains("set to false"));
-        assert!(refused(json!({"kind": "linked", "only_call": true})).contains("nothing"));
         assert!(refused(
-            json!({"kind": "linked", "called_by_texts": ["A"], "only_call": true})
+            json!({"kind": "trace", "texts": ["A"], "steps": [{"first_callee": false}]})
         )
-        .contains("nothing"));
-        assert!(refused(json!({"kind": "linked", "calls": "a", "called_by_texts": []}))
-            .contains("nothing"));
-        assert!(refused(json!({"kind": "called_with", "texts": [], "lead": 2})).contains("nothing"));
+        .contains("set to false"));
+        assert!(refused(json!({"kind": "linked", "only_call": true})).contains("nothing"));
+        assert!(
+            refused(json!({"kind": "linked", "called_by_texts": ["A"], "only_call": true}))
+                .contains("nothing")
+        );
+        assert!(
+            refused(json!({"kind": "linked", "calls": "a", "called_by_texts": []}))
+                .contains("nothing")
+        );
+        assert!(
+            refused(json!({"kind": "called_with", "texts": [], "lead": 2})).contains("nothing")
+        );
     }
 
     #[test]
@@ -2151,7 +2164,10 @@ mod tests {
                     (0x201000, text("BrowserFrameViewWin::OnPaint")),
                     (0x201100, text("BrowserFrameViewWin::First")),
                     (0x203000, table(&[0x101000, 0x101040, 0x101020, 0x101050])),
-                    (0x203100, table(&[0x101070, 0x101040, 0x101020, subclass_bounds])),
+                    (
+                        0x203100,
+                        table(&[0x101070, 0x101040, 0x101020, subclass_bounds]),
+                    ),
                     (0x204008, table(&[0x101020])),
                 ],
             )
@@ -2237,7 +2253,10 @@ mod tests {
                 ),
                 (
                     0x101500,
-                    code(0x101500, &[Piece::Lea(0x201000), Piece::Call(0x101200), RET]),
+                    code(
+                        0x101500,
+                        &[Piece::Lea(0x201000), Piece::Call(0x101200), RET],
+                    ),
                 ),
                 (
                     0x101600,
@@ -2280,7 +2299,10 @@ mod tests {
             called_by: by.map(Into::into),
         };
         let descriptions = [
-            describe("_tab_at_index", trace(&["TabStripModel::GetTabAtIndex"], &[])),
+            describe(
+                "_tab_at_index",
+                trace(&["TabStripModel::GetTabAtIndex"], &[]),
+            ),
             describe(
                 "_accelerator_metrics",
                 trace(&["Browser.Shortcuts.TriggeredCommandId"], &[]),
@@ -2385,7 +2407,7 @@ mod tests {
             find(&pe, &[describe("navigation.gurl_from_text", how)])
         };
         let path = "navigation.gurl_from_text";
-        assert_eq!(called_with(&["about:blank"], 3).values[path], gurl);
+        assert_eq!(called_with(&["about:blank"], 3).values[path], u64::from(gurl));
         assert!(called_with(&["about:blank"], 4).not_found[path].contains("3 uses against 1"));
         assert!(called_with(&["about:none"], 2).not_found[path].contains("none of the texts"));
     }
