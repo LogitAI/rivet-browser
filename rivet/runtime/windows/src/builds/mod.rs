@@ -205,8 +205,9 @@ pub struct Navigation {
     pub content_window_for_hwnd: usize,
     /// `BrowserView::GetBrowserViewForNativeWindow`.
     pub browser_view_for_window: usize,
-    /// `BrowserView::GetActiveWebContents`.
-    pub active_web_contents: usize,
+    /// `BrowserView::GetActiveWebContents`. The runtime also learns the active page from the
+    /// window's live objects, so a row may leave it out (`None`).
+    pub active_web_contents: Option<usize>,
     /// `GURL::GURL(std::string_view)`, `GURL::GURL()` and `GURL::~GURL`.
     pub gurl_from_text: usize,
     /// Whether that constructor reads UTF-16 text, which is what the one Samsung's build has takes.
@@ -230,13 +231,17 @@ pub struct Tabs {
     pub supported: bool,
     pub content_window_for_hwnd: usize,
     pub browser_view_for_window: usize,
-    pub active_web_contents: usize,
-    /// Where the browser view keeps its `Browser`, and whether the tab groups of this build are read.
-    pub browser_in_view: usize,
+    /// `BrowserView::GetActiveWebContents`, where the browser view keeps its `Browser`,
+    /// `Browser::GetTabStripModel` and `TabStripModel::count`. The runtime learns the first three
+    /// from the window's live objects, and counts the tabs with `GetWebContentsAt` where the build
+    /// has it, so a row may leave them out (`None`). Where a row has them, they must agree with
+    /// what was learned.
+    pub active_web_contents: Option<usize>,
+    pub browser_in_view: Option<usize>,
+    /// Whether the tab groups of this build are read.
     pub groups: bool,
-    /// Tab strip and browser actions for Chrome 156.0.8078.48.
-    pub get_tab_model: usize,
-    pub tab_count: usize,
+    pub get_tab_model: Option<usize>,
+    pub tab_count: Option<usize>,
     pub tab_at: usize,
     /// For a build that has no `GetWebContentsAt` of its own: `tab_object(collection, index)` answers
     /// the tab object, the collection sits `tab_collection` bytes into the model and the tab keeps
@@ -357,7 +362,9 @@ pub struct SidePanel {
     pub supported: bool,
     /// `SidePanel`'s own vtable, which its `views::View` base shares as the object's first word.
     pub side_panel_vtable: usize,
-    pub browser_offset: usize,
+    /// Where the browser view keeps its `Browser`, as `tabs.browser_in_view`. A row may leave it
+    /// out (`None`), and the Sidebar then reads the field the tab fields learned.
+    pub browser_offset: Option<usize>,
     pub features_offset: usize,
     /// Where `BrowserWindowFeatures` keeps its `SidePanelCoordinator`.
     pub features_coordinator: usize,
@@ -508,7 +515,7 @@ const UNCHECKED_NAVIGATION: Navigation = Navigation {
     supported: false,
     content_window_for_hwnd: ABSENT,
     browser_view_for_window: ABSENT,
-    active_web_contents: ABSENT,
+    active_web_contents: None,
     gurl_from_text: ABSENT,
     gurl_wide: false,
     gurl_empty: ABSENT,
@@ -523,9 +530,9 @@ const UNCHECKED_TABS: Tabs = Tabs {
     supported: false,
     content_window_for_hwnd: ABSENT,
     browser_view_for_window: ABSENT,
-    active_web_contents: ABSENT,
-    get_tab_model: ABSENT,
-    tab_count: ABSENT,
+    active_web_contents: None,
+    get_tab_model: None,
+    tab_count: None,
     tab_at: ABSENT,
     tab_object: ABSENT,
     tab_collection: 0,
@@ -550,7 +557,7 @@ const UNCHECKED_TABS: Tabs = Tabs {
     allocate_prologue: &[0],
     add_to_new_group_prologue: &[0],
     signatures: &[],
-    browser_in_view: 0,
+    browser_in_view: None,
     groups: false,
 };
 
@@ -594,7 +601,7 @@ const UNCHECKED_SPLIT: Split = Split {
 const UNCHECKED_SIDEPANEL: SidePanel = SidePanel {
     supported: false,
     side_panel_vtable: ABSENT,
-    browser_offset: 0,
+    browser_offset: None,
     features_offset: 0,
     features_coordinator: 0,
     browser_view_view_vtable: ABSENT,

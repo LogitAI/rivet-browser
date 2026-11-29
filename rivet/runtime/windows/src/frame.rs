@@ -2500,7 +2500,10 @@ pub(crate) unsafe fn browser_lookup_step(window: HWND) -> &'static str {
     if view.is_null() {
         return "the content window belongs to no browser view";
     }
-    if (*(view.cast::<u8>().add(tabs.browser_in_view) as *const *mut u8)).is_null() {
+    let Some(field) = crate::features::tabs::browser_field() else {
+        return "where the browser view holds its browser is not known yet";
+    };
+    if crate::chromium::memory::read_word(view as usize + field).unwrap_or(0) == 0 {
         return "the browser view holds no browser";
     }
     "the browser was found"

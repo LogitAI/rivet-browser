@@ -434,6 +434,37 @@ mod tests {
     }
 
     #[test]
+    fn nfr6_a_row_without_the_tab_getters_is_not_blocked() {
+        // The browser, its tab strip model and the active page are learned from the window's live
+        // objects, and the tabs are counted with GetWebContentsAt, so a row may leave these out.
+        let mut row = builds::CHROME.to_row();
+        for (part, key) in [
+            ("tabs", "browser_in_view"),
+            ("tabs", "get_tab_model"),
+            ("tabs", "tab_count"),
+            ("tabs", "active_web_contents"),
+            ("navigation", "active_web_contents"),
+            ("side_panel", "browser_offset"),
+        ] {
+            row[part].as_object_mut().unwrap().remove(key);
+        }
+        let build = builds::Build::from_row(&row).expect("a row without the tab getters reads");
+        assert_eq!(build.tabs.browser_in_view, None);
+        assert_eq!(build.tabs.get_tab_model, None);
+        assert_eq!(build.tabs.tab_count, None);
+        assert_eq!(build.tabs.active_web_contents, None);
+        assert_eq!(build.navigation.active_web_contents, None);
+        assert_eq!(build.side_panel.browser_offset, None);
+        // A row that has them keeps them, written as addresses.
+        assert_eq!(
+            builds::CHROME.to_row()["tabs"]["get_tab_model"]
+                .as_str()
+                .map(|text| &text[..2]),
+            Some("0x")
+        );
+    }
+
+    #[test]
     fn nfr6_a_field_this_runtime_does_not_know_is_ignored() {
         // A table written for a newer runtime still serves this one.
         let mut row = builds::CHROME.to_row();

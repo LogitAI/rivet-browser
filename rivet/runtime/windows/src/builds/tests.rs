@@ -508,7 +508,10 @@ fn fr3_a_build_with_tabs_checks_only_functions_it_has() {
                     build.module
                 );
             }
-            assert!(build.tabs.browser_in_view >= 0x100);
+            assert!(build
+                .tabs
+                .browser_in_view
+                .is_none_or(|field| field >= 0x100));
         }
     }
     // The Edge row reads the Browser at another offset in the browser view, and not its groups.
@@ -916,8 +919,8 @@ fn nfr3_chromium_157_rows_record_the_members_that_moved() {
     // from each build's instructions, not carried over.
     for build in [&CHROME_157_38, &BRAVE_157_55] {
         let name = build.browser;
-        assert_eq!(build.tabs.browser_in_view, 0x558, "{name}");
-        assert_eq!(build.side_panel.browser_offset, 0x558, "{name}");
+        assert_eq!(build.tabs.browser_in_view, Some(0x558), "{name}");
+        assert_eq!(build.side_panel.browser_offset, Some(0x558), "{name}");
         assert_eq!(build.layout.view_bounds_offset, Some(0x1C8), "{name}");
         assert_eq!(
             build.layout.frame_browser_window_offset,
@@ -1101,7 +1104,7 @@ fn nfr3_recorded_addresses_lie_inside_a_plausible_image() {
         for rva in [
             build.toolbar.get_color,
             build.layout.frame_vtable,
-            build.tabs.tab_count,
+            build.tabs.tab_count.unwrap_or(ABSENT),
             build.split.add_to_new_split,
             build.side_panel.show,
             build.navigation.open_url,

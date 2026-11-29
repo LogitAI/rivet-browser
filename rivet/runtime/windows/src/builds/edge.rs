@@ -58,7 +58,7 @@ pub static EDGE: Build = Build {
         supported: true, // opening an address in a tab checked on Edge 156.0.4314.50
         content_window_for_hwnd: 0x026A4DC6, // ?GetContentWindowForHWND@DesktopWindowTreeHostWin@views@@SAPEAVWindow@aura@@PEAUHWND__@@@Z
         browser_view_for_window: 0x010CDAE8, // ?GetBrowserViewForNativeWindow@BrowserView@@SAPEAV1@PEAVWindow@aura@@@Z
-        active_web_contents: 0x0CAE5550, // ?GetActiveWebContents@BrowserView@@QEAAPEAVWebContents@content@@XZ
+        active_web_contents: Some(0x0CAE5550), // ?GetActiveWebContents@BrowserView@@QEAAPEAVWebContents@content@@XZ
         gurl_from_text: 0x01016852, // ??0GURL@@QEAA@V?$basic_string_view@DU?$char_traits@D@__Cr@std@@@__Cr@std@@@Z
         gurl_wide: false,
         gurl_empty: 0x010FF97C,           // ??0GURL@@QEAA@XZ
@@ -88,12 +88,12 @@ pub static EDGE: Build = Build {
         supported: true, // tab list, switching, closing and new tabs checked on Edge 156.0.4314.50; groups are not
         content_window_for_hwnd: 0x026A4DC6, // ?GetContentWindowForHWND@DesktopWindowTreeHostWin@views@@SAPEAVWindow@aura@@PEAUHWND__@@@Z
         browser_view_for_window: 0x010CDAE8, // ?GetBrowserViewForNativeWindow@BrowserView@@SAPEAV1@PEAVWindow@aura@@@Z
-        active_web_contents: 0x0CAE5550, // ?GetActiveWebContents@BrowserView@@QEAAPEAVWebContents@content@@XZ
-        browser_in_view: 0x618,          // where the browser view keeps the browser
-        groups: false,                   // the group model's layout is not checked on Edge
-        get_tab_model: 0x055E0CE0,
-        tab_count: 0x010CBBCE, // ?count@TabStripModel@@QEBAHXZ
-        tab_at: 0x0105E38E,    // ?GetWebContentsAt@TabStripModel@@QEBAPEAVWebContents@content@@H@Z
+        active_web_contents: Some(0x0CAE5550), // ?GetActiveWebContents@BrowserView@@QEAAPEAVWebContents@content@@XZ
+        browser_in_view: Some(0x618),          // where the browser view keeps the browser
+        groups: false,                         // the group model's layout is not checked on Edge
+        get_tab_model: Some(0x055E0CE0),
+        tab_count: Some(0x010CBBCE), // ?count@TabStripModel@@QEBAHXZ
+        tab_at: 0x0105E38E, // ?GetWebContentsAt@TabStripModel@@QEBAPEAVWebContents@content@@H@Z
         tab_object: ABSENT,
         tab_collection: 0,
         tab_contents: 0,
@@ -221,7 +221,7 @@ pub static EDGE: Build = Build {
     side_panel: SidePanel {
         supported: false, // no entry of Edge's side panel opens: see `unchecked_reason`
         side_panel_vtable: 0x1180D4B8, // ??_7SidePanel@@6BLayerDelegate@ui@@@
-        browser_offset: 0x618,
+        browser_offset: Some(0x618),
         features_offset: 0xd8,
         features_coordinator: 0x2c0,
         browser_view_view_vtable: 0x11937B18, // ??_7BrowserView@@6BLayerDelegate@ui@@@

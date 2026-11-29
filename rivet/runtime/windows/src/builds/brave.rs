@@ -59,7 +59,7 @@ pub static BRAVE: Build = Build {
         supported: true,
         content_window_for_hwnd: 0x02EE93A0, // ?GetContentWindowForHWND@DesktopWindowTreeHostWin@views@@SAPEAVWindow@aura@@PEAUHWND__@@@Z
         browser_view_for_window: 0x0CF09280, // ?GetBrowserViewForNativeWindow@BrowserView@@SAPEAV1@PEAVWindow@aura@@@Z
-        active_web_contents: 0x0CF09730, // ?GetActiveWebContents@BrowserView@@QEAAPEAVWebContents@content@@XZ
+        active_web_contents: Some(0x0CF09730), // ?GetActiveWebContents@BrowserView@@QEAAPEAVWebContents@content@@XZ
         gurl_from_text: 0x0609D7A0, // ??0GURL@@QEAA@V?$basic_string_view@DU?$char_traits@D@__Cr@std@@@__Cr@std@@@Z
         gurl_wide: false,
         gurl_empty: 0x06A5E800,           // ??0GURL@@QEAA@XZ
@@ -89,11 +89,11 @@ pub static BRAVE: Build = Build {
         supported: true, // list, switch, close and new tab; groups are not read
         content_window_for_hwnd: 0x02EE93A0,
         browser_view_for_window: 0x0CF09280,
-        active_web_contents: 0x0CF09730,
-        browser_in_view: 0x560, // the field `GetActiveWebContents` reads first
+        active_web_contents: Some(0x0CF09730),
+        browser_in_view: Some(0x560), // the field `GetActiveWebContents` reads first
         groups: false,
-        get_tab_model: 0x063A9C70, // ?GetTabStripModel@Browser@@UEAAPEAVTabStripModel@@XZ, `mov rax, [rcx + 0x30]; ret`
-        tab_count: 0x039AD7B0,     // ?count@TabStripModel@@QEBAHXZ
+        get_tab_model: Some(0x063A9C70), // ?GetTabStripModel@Browser@@UEAAPEAVTabStripModel@@XZ, `mov rax, [rcx + 0x30]; ret`
+        tab_count: Some(0x039AD7B0),     // ?count@TabStripModel@@QEBAHXZ
         tab_at: 0x00B0DDC0, // ?GetWebContentsAt@TabStripModel@@QEBAPEAVWebContents@content@@H@Z
         activate_tab: 0x0B4DAF50, // ?ActivateTabAt@TabStripModel@@QEAAXHUTabStripUserGestureDetails@@@Z
         close_tab: 0x0B4DDC20,    // ?CloseWebContentsAt@TabStripModel@@QEAAXHI@Z
@@ -309,7 +309,7 @@ pub static BRAVE_63: Build = Build {
         supported: true,
         content_window_for_hwnd: 0x02F353F0, // ?GetContentWindowForHWND@DesktopWindowTreeHostWin@views@@SAPEAVWindow@aura@@PEAUHWND__@@@Z
         browser_view_for_window: 0x0CECB9F0, // ?GetBrowserViewForNativeWindow@BrowserView@@SAPEAV1@PEAVWindow@aura@@@Z
-        active_web_contents: 0x0CECBEA0, // ?GetActiveWebContents@BrowserView@@QEAAPEAVWebContents@content@@XZ
+        active_web_contents: Some(0x0CECBEA0), // ?GetActiveWebContents@BrowserView@@QEAAPEAVWebContents@content@@XZ
         gurl_from_text: 0x05C641F0, // ??0GURL@@QEAA@V?$basic_string_view@DU?$char_traits@D@__Cr@std@@@__Cr@std@@@Z
         gurl_wide: false,
         gurl_empty: 0x06A10280,           // ??0GURL@@QEAA@XZ
@@ -339,11 +339,11 @@ pub static BRAVE_63: Build = Build {
         supported: true, // list, switch, close and new tab; groups are not read
         content_window_for_hwnd: 0x02F353F0,
         browser_view_for_window: 0x0CECB9F0,
-        active_web_contents: 0x0CECBEA0,
-        browser_in_view: 0x560, // the field `GetActiveWebContents` reads first
+        active_web_contents: Some(0x0CECBEA0),
+        browser_in_view: Some(0x560), // the field `GetActiveWebContents` reads first
         groups: false,
-        get_tab_model: 0x0616A870, // ?GetTabStripModel@Browser@@UEAAPEAVTabStripModel@@XZ, `mov rax, [rcx + 0x30]; ret`
-        tab_count: 0x039C4B40,     // ?count@TabStripModel@@QEBAHXZ
+        get_tab_model: Some(0x0616A870), // ?GetTabStripModel@Browser@@UEAAPEAVTabStripModel@@XZ, `mov rax, [rcx + 0x30]; ret`
+        tab_count: Some(0x039C4B40),     // ?count@TabStripModel@@QEBAHXZ
         tab_at: 0x00526C00, // ?GetWebContentsAt@TabStripModel@@QEBAPEAVWebContents@content@@H@Z
         activate_tab: 0x0B496FB0, // ?ActivateTabAt@TabStripModel@@QEAAXHUTabStripUserGestureDetails@@@Z
         close_tab: 0x0B499C40,    // ?CloseWebContentsAt@TabStripModel@@QEAAXHI@Z
@@ -438,7 +438,7 @@ pub static BRAVE_63: Build = Build {
     side_panel: SidePanel {
         supported: false,
         side_panel_vtable: 0x1110CF80, // ??_7SidePanel@@6BLayerDelegate@ui@@@
-        browser_offset: 0x560,
+        browser_offset: Some(0x560),
         features_offset: 0xd0,
         features_coordinator: 0x338,
         browser_view_view_vtable: 0x110EA540, // the browser view vtable
@@ -629,7 +629,7 @@ pub static BRAVE_157_55: Build = Build {
         supported: true,
         content_window_for_hwnd: 0x00D6A480, // ?GetContentWindowForHWND@DesktopWindowTreeHostWin@views@@SAPEAVWindow@aura@@PEAUHWND__@@@Z
         browser_view_for_window: 0x0C07A830, // ?GetBrowserViewForNativeWindow@BrowserView@@SAPEAV1@PEAVWindow@aura@@@Z
-        active_web_contents: 0x0C07ACE0, // ?GetActiveWebContents@BrowserView@@QEAAPEAVWebContents@content@@XZ
+        active_web_contents: Some(0x0C07ACE0), // ?GetActiveWebContents@BrowserView@@QEAAPEAVWebContents@content@@XZ
         gurl_from_text: 0x05B3DB20, // ??0GURL@@QEAA@V?$basic_string_view@DU?$char_traits@D@__Cr@std@@@__Cr@std@@@Z
         gurl_wide: false,
         gurl_empty: 0x06F48890,           // ??0GURL@@QEAA@XZ
@@ -659,11 +659,11 @@ pub static BRAVE_157_55: Build = Build {
         supported: true, // list, switch, close and new tab; groups are not read
         content_window_for_hwnd: 0x00D6A480,
         browser_view_for_window: 0x0C07A830,
-        active_web_contents: 0x0C07ACE0,
-        browser_in_view: 0x558, // the field `GetActiveWebContents` reads first
+        active_web_contents: Some(0x0C07ACE0),
+        browser_in_view: Some(0x558), // the field `GetActiveWebContents` reads first
         groups: false,
-        get_tab_model: 0x06694180, // ?GetTabStripModel@Browser@@UEAAPEAVTabStripModel@@XZ, `mov rax, [rcx + 0x30]; ret`
-        tab_count: 0x0196A020,     // ?count@TabStripModel@@QEBAHXZ
+        get_tab_model: Some(0x06694180), // ?GetTabStripModel@Browser@@UEAAPEAVTabStripModel@@XZ, `mov rax, [rcx + 0x30]; ret`
+        tab_count: Some(0x0196A020),     // ?count@TabStripModel@@QEBAHXZ
         tab_at: 0x03124500, // ?GetWebContentsAt@TabStripModel@@QEBAPEAVWebContents@content@@H@Z
         activate_tab: 0x03124360, // ?ActivateTabAt@TabStripModel@@QEAAXHUTabStripUserGestureDetails@@@Z
         close_tab: 0x0BDCF440,    // ?CloseWebContentsAt@TabStripModel@@QEAAXHI@Z
@@ -758,7 +758,7 @@ pub static BRAVE_157_55: Build = Build {
     side_panel: SidePanel {
         supported: false,
         side_panel_vtable: 0x11583410, // ??_7SidePanel@@6BLayerDelegate@ui@@@
-        browser_offset: 0x558,
+        browser_offset: Some(0x558),
         features_offset: 0xd0,
         features_coordinator: 0x338,
         browser_view_view_vtable: 0x11598D50, // the browser view vtable
