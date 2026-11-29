@@ -1615,7 +1615,8 @@ impl Finder<'_, '_, '_> {
         if !(leaf && self.pe.is_code(function)) {
             return Err(format!("{function:#x} is not a listed function start"));
         }
-        self.walk_part(function, LEAF_MOST.min(most), false, &mut visit).map(|_| ())
+        self.walk_part(function, LEAF_MOST.min(most), false, &mut visit)
+            .map(|_| ())
     }
 
     /// Reads the parts of a listed function as `walk` describes, and gives the parts it read.
@@ -2606,7 +2607,10 @@ mod tests {
         assert_eq!(later, vec![0x101100]);
         // The code after a call in the moved part is the call read after it, not the code at the
         // higher addresses of the first part.
-        assert_eq!(finder.next_call_after(0x101800, 0x101007), Ok(Some(0x101200)));
+        assert_eq!(
+            finder.next_call_after(0x101800, 0x101007),
+            Ok(Some(0x101200))
+        );
     }
 
     #[test]
