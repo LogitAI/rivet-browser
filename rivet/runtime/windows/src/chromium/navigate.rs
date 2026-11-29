@@ -212,6 +212,27 @@ pub unsafe fn open(window: HWND, url: &str) -> bool {
     open_in(base, contents, url)
 }
 
+/// Opens `url` in a tab Rivet just opened in `window`: in `page`, the tab's page, where the new tab
+/// command handed it back, and otherwise in the window's active page, which the new tab is. Opening
+/// in the tab's own page needs no active page, so the address never waits for it to be known. An
+/// address that waits for whatever page is active was asked for the page active before this tab,
+/// so it gives way and never lands in this tab later.
+pub unsafe fn open_new(window: HWND, page: Option<*mut c_void>, url: &str) -> bool {
+    let Some(page) = page else {
+        return open(window, url);
+    };
+    let Some(base) = base() else { return false };
+    let older = WAITING.with(|waiting| waiting.borrow_mut().give_way(window as isize));
+    for wait in older {
+        crate::trace::trace(&format!(
+            "navigation: {} waited for the active page and gives way to {url} in a new tab",
+            wait.url
+        ));
+    }
+    crate::trace::trace(&format!("navigation: {url} opens in the new tab's own page"));
+    open_in(base, page, url)
+}
+
 /// Opens `url` in the page `contents`, for a page that is not yet the window's active one.
 pub unsafe fn open_page(contents: *mut c_void, url: &str) -> bool {
     let Some(base) = base() else { return false };
@@ -322,6 +343,18 @@ impl Waiting {
             .partition(|wait| known && wait.window == window);
         self.waits = rest;
         (ready, dropped)
+    }
+
+    /// Takes the address of `window` that waits for whatever page is active, now that a tab Rivet
+    /// opened has become the active page. An address named for one page keeps waiting, since it
+    /// opens only while that page is active.
+    pub(crate) fn give_way(&mut self, window: isize) -> Vec<Wait> {
+        let (older, rest): (Vec<Wait>, Vec<Wait>) = self
+            .waits
+            .drain(..)
+            .partition(|wait| wait.window == window && wait.page.is_none());
+        self.waits = rest;
+        older
     }
 }
 
@@ -782,6 +815,38 @@ mod tests {
             waiting.push(0, None, "http://127.0.0.1:9/b", start),
             Kept::Replaced(_)
         ));
+    }
+
+    #[test]
+    fn fr3_a_link_opened_in_a_new_tabs_own_page_is_not_replaced_by_an_older_waiting_address() {
+        // An address that waited for whatever page was active, then a new tab whose page Rivet
+        // knows: the older address was meant for the page active before, so it gives way and never
+        // opens in the new tab later.
+        let (window, other) = (0x1a2b, 0x3c4d);
+        let start = Instant::now();
+        let mut waiting = Waiting::new();
+        let older = "http://127.0.0.1:9/older";
+        assert_eq!(waiting.push(window, None, older, start), Kept::Waits);
+        assert_eq!(
+            waiting.push(other, None, "http://127.0.0.1:9/b", start),
+            Kept::Waits
+        );
+        let gave_way = waiting.give_way(window);
+        let urls: Vec<&str> = gave_way.iter().map(|wait| wait.url.as_str()).collect();
+        assert_eq!(urls, [older]);
+        let (ready, dropped) = waiting.take(window, true, start + Duration::from_secs(1));
+        assert!(ready.is_empty() && dropped.is_empty());
+        // Another window's address still waits for its own page.
+        let (ready, _) = waiting.take(other, true, start + Duration::from_secs(1));
+        assert_eq!(ready.len(), 1);
+        assert!(waiting.is_empty());
+        // An address named for one page keeps waiting: it opens only while that page is active.
+        assert_eq!(
+            waiting.push(window, Some(0x7000), "http://127.0.0.1:9/start", start),
+            Kept::Waits
+        );
+        assert!(waiting.give_way(window).is_empty());
+        assert!(!waiting.is_empty());
     }
 
     #[test]

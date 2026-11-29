@@ -91,8 +91,13 @@ unsafe fn active_contents(window: HWND) -> Option<*mut c_void> {
 /// completes it, a search on the profile's default search engine for anything else. `None` when the
 /// build has no recorded classifier.
 pub(crate) unsafe fn classify(window: HWND, text: &str) -> Option<String> {
+    classify_in(active_contents(window)?, text)
+}
+
+/// The address the browser's address bar would open for `text`, with the profile of the page
+/// `contents`.
+unsafe fn classify_in(contents: *mut c_void, text: &str) -> Option<String> {
     let (f, base) = loaded()?;
-    let contents = active_contents(window)?;
     let context = at::<Pointer>(base, f.browser_context)(contents);
     let profile = at::<Pointer>(base, f.profile_from_context)(context);
     let classifier = at::<Pointer>(base, f.classifier_for_profile)(profile);
@@ -126,9 +131,22 @@ pub(crate) unsafe fn classify(window: HWND, text: &str) -> Option<String> {
 
 /// Opens what was typed as the browser's address bar would.
 pub(crate) unsafe fn open_typed(window: HWND, text: &str) -> Option<bool> {
-    let url = classify(window, text)?;
+    open_typed_in(window, None, text)
+}
+
+/// Opens what was typed as the browser's address bar would, in `page`, the page of a tab Rivet just
+/// opened in `window`, where it is known, and otherwise in the window's active page.
+pub(crate) unsafe fn open_typed_in(
+    window: HWND,
+    page: Option<*mut c_void>,
+    text: &str,
+) -> Option<bool> {
+    let url = match page {
+        Some(page) => classify_in(page, text)?,
+        None => classify(window, text)?,
+    };
     crate::trace::trace(&format!("omnibox: {text:?} classified as {url:?}"));
-    Some(crate::features::navigation::open(window, &url))
+    Some(crate::features::navigation::open_new(window, page, &url))
 }
 
 /// The page's `security_state::SecurityLevel` as Chromium computes it for its own address bar.

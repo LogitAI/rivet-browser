@@ -98,8 +98,7 @@ pub(crate) unsafe fn copy_data(window: HWND, lparam: LPARAM) -> Option<LRESULT> 
 /// Opens `url` at `target`. A space this window cannot show, such as one of another browser,
 /// gets the link as a new tab of the current space rather than losing it.
 unsafe fn deliver(window: HWND, url: &str, target: &Target) -> bool {
-    let new_tab =
-        || crate::features::tabs::new_tab(window) && crate::features::navigation::open(window, url);
+    let new_tab = || crate::features::tabs::new_tab_with(window, url).is_some();
     match target {
         Target::CurrentSpace => new_tab(),
         Target::MiniWindow => new_tab() && crate::features::mini_window::pop_out_active(window),

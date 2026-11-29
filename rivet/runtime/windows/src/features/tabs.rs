@@ -604,6 +604,8 @@ thread_local! {
     static OWN_NEW_TAB: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     /// Set while the browser's new-tab command runs on this thread.
     static IN_NEW_TAB: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+    /// The page of the tab Rivet's own new-tab command opened, as the command handed it back, or 0.
+    static OWN_NEW_PAGE: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 /// Whether a new-tab command runs now. An app window then takes the tab into its own tab strip
@@ -621,8 +623,13 @@ pub(crate) unsafe extern "system" fn new_tab_hook(
     url: *const c_void,
 ) -> *mut c_void {
     IN_NEW_TAB.with(|depth| depth.set(depth.get() + 1));
-    let contents = new_tab_scoped(browser, kind, url);
+    let (contents, is_page) = new_tab_scoped(browser, kind, url);
     IN_NEW_TAB.with(|depth| depth.set(depth.get() - 1));
+    // `chrome::NewTab` returns the new tab's page. A tab Rivet opens itself keeps it, so its address
+    // can go to that page before the window's active page is known.
+    if is_page && OWN_NEW_TAB.with(std::cell::Cell::get) && !contents.is_null() {
+        OWN_NEW_PAGE.with(|page| page.set(contents as usize));
+    }
     end_new_tab();
     contents
 }
@@ -635,19 +642,37 @@ fn end_new_tab() {
     }
 }
 
-unsafe fn new_tab_scoped(browser: *mut c_void, kind: i32, url: *const c_void) -> *mut c_void {
-    let original: NewTab2 =
-        std::mem::transmute_copy(&ORIGINAL_NEW_TAB.load(std::sync::atomic::Ordering::Acquire));
+/// Runs the new-tab command and gives what it returns, and whether that is the new tab's page.
+/// `chrome::AddTabAt` returns nothing, so a tab added through it gives no page.
+unsafe fn new_tab_scoped(
+    browser: *mut c_void,
+    kind: i32,
+    url: *const c_void,
+) -> (*mut c_void, bool) {
     // A build that passes an address opens that address, and only an empty one asks for the new tab page.
     let wanted = !bv().new_tab_takes_address || (!url.is_null() && gurl_is_empty(url));
     if let Some(window) = rivet_window_of(browser) {
         if let Some(contents) = add_in_app_window(browser, window, url, wanted) {
-            return contents;
+            return (contents, false);
         }
         if let Some(contents) = open_first_page(window, wanted) {
-            return contents;
+            return (contents, true);
         }
     }
+    (browser_new_tab(browser, kind, url, wanted), true)
+}
+
+/// The browser's own new-tab command, which gives the new tab's page as `chrome::NewTab` does,
+/// with the start page as the first page of a Rivet window's tab when the command asked for the new
+/// tab page.
+unsafe fn browser_new_tab(
+    browser: *mut c_void,
+    kind: i32,
+    url: *const c_void,
+    wanted: bool,
+) -> *mut c_void {
+    let original: NewTab2 =
+        std::mem::transmute_copy(&ORIGINAL_NEW_TAB.load(std::sync::atomic::Ordering::Acquire));
     // Such a build can open the start page as the tab's first page, so the browser's own new tab page
     // is never loaded and is not left behind in the tab's history.
     if bv().new_tab_takes_address {
@@ -804,11 +829,36 @@ pub unsafe fn new_start_tab(window: HWND) -> bool {
 }
 
 pub unsafe fn new_tab(window: HWND) -> bool {
+    new_tab_and_page(window).is_some()
+}
+
+/// A tab Rivet opened in a window.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct OpenedTab {
+    /// The tab's page, when the browser's new-tab command handed it back to the new tab hook.
+    /// Without the hook it is not known here, and the new tab is just the window's active page.
+    pub page: Option<*mut c_void>,
+}
+
+/// Opens a tab as `new_tab` does and gives its page where it is known. `None` when no tab opened.
+pub(crate) unsafe fn new_tab_and_page(window: HWND) -> Option<OpenedTab> {
+    OWN_NEW_PAGE.with(|page| page.set(0));
     OWN_NEW_TAB.with(|own| own.set(true));
     let opened = open_new_tab(window);
     OWN_NEW_TAB.with(|own| own.set(false));
     end_new_tab();
-    opened
+    let page = OWN_NEW_PAGE.with(|page| page.replace(0));
+    opened.then_some(OpenedTab {
+        page: (page != 0).then_some(page as *mut c_void),
+    })
+}
+
+/// Opens a tab in `window` with `url`. The address goes straight to the new tab's page where it is
+/// known, so it opens at once even while the window's active page is not known yet, as on a build
+/// whose row has no getter for it. `None` when the tab or the address did not open.
+pub(crate) unsafe fn new_tab_with(window: HWND, url: &str) -> Option<OpenedTab> {
+    let tab = new_tab_and_page(window)?;
+    crate::features::navigation::open_new(window, tab.page, url).then_some(tab)
 }
 
 /// How a Rivet window opens a tab in a build.
