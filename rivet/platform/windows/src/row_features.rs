@@ -167,6 +167,21 @@ pub const ROW_FEATURES: &[RowFeature] = &[
         checks: &[],
     },
     RowFeature {
+        // `SupportsWindowFeature` itself, for a build that keeps `SupportsWindowFeatureImpl` inside
+        // it, with where the controller keeps the browser type. It answers the new-tab command and
+        // turns the browser type to a normal window's while the command opens its tab. A row whose
+        // Impl answers does not need it, so `NOT_NEEDED` leaves it off there without naming it.
+        name: "window feature outer",
+        paths: &[
+            "app_window.feature_outer.function",
+            "app_window.feature_outer.prologue",
+            "app_window.feature_outer.browser_type",
+        ],
+        off: &[Off::Field("app_window.feature_outer")],
+        clear: Clear::Null,
+        checks: &[],
+    },
+    RowFeature {
         // `DetachTabAtForInsertion` and `InsertDetachedTabAt`: link tabs, the Mini Window and a tab
         // moved between Rivet windows.
         name: "tab moves",
@@ -436,6 +451,25 @@ pub const UNUSED_WHEN: &[UnusedWhen] = &[UnusedWhen {
     when: When::Recorded("tabs.tab_at"),
     why: "the build has its own GetWebContentsAt",
 }];
+
+/// Features a row leaves off without naming them among its switched-off features, while another
+/// value found in the build says the build answers the same question another way. The values of
+/// such a feature are then not values of the build, so one that is not found stops nothing.
+pub const NOT_NEEDED: &[(&str, When, &str)] = &[(
+    "window feature outer",
+    // The browser type is read from the Impl, so it is found only where the Impl is a function.
+    When::Valued("app_window.browser_type"),
+    "the build's own SupportsWindowFeatureImpl answers the window feature",
+)];
+
+/// The features of `NOT_NEEDED` that a row of these values does not need.
+pub fn not_needed(build: &Value) -> Vec<&'static str> {
+    NOT_NEEDED
+        .iter()
+        .filter(|(_, when, _)| holds(build, *when))
+        .map(|(name, _, _)| *name)
+        .collect()
+}
 
 /// The field a value path names: `layout.frame_ids[2]` names `layout.frame_ids`.
 pub fn field_of(path: &str) -> &str {
@@ -903,6 +937,52 @@ mod tests {
         assert_eq!(excuses(&excused, "link-new-tab"), Some("tab moves"));
         assert_eq!(excuses(&excused, "split"), None);
         assert_eq!(excuses(&excused, "view-keys"), None);
+    }
+
+    #[test]
+    fn nfr6_the_outer_window_feature_is_needed_only_where_the_impl_has_no_browser_type() {
+        for path in [
+            "app_window.feature_outer.function",
+            "app_window.feature_outer.prologue",
+            "app_window.feature_outer.browser_type",
+        ] {
+            assert_eq!(
+                feature_of(path).map(|feature| feature.name),
+                Some("window feature outer"),
+                "{path}"
+            );
+        }
+        // A build whose Impl gave the browser type answers through the Impl.
+        let impl_answers = json!({"app_window": {
+            "feature_impl": "0x1e54e0",
+            "browser_type": "0x10",
+        }});
+        assert_eq!(not_needed(&impl_answers), vec!["window feature outer"]);
+        // A build that keeps the Impl inside SupportsWindowFeature gives no browser type there.
+        let kept_inside = json!({"app_window": {
+            "feature_impl": "0x1dfeb0",
+            "feature_outer": {"function": "0x1dfbb0", "browser_type": "0x10"},
+        }});
+        assert!(not_needed(&kept_inside).is_empty());
+        assert!(not_needed(&json!({})).is_empty());
+        // Turned off, the outer answer is one null field, and the Impl's fields stay.
+        let mut build = json!({"app_window": {
+            "feature_impl": "0x1e54e0",
+            "browser_type": "0x10",
+            "feature_outer": {
+                "function": "0x1dfbb0",
+                "prologue": "56574883ec5889d64889cf488b057ea4eb11",
+                "browser_type": "0x10",
+            },
+        }});
+        turn_off(&mut build, "window feature outer");
+        let part = &build["app_window"];
+        assert!(part["feature_outer"].is_null());
+        assert_eq!(part["feature_impl"], "0x1e54e0");
+        assert_eq!(part["browser_type"], "0x10");
+        // It excuses no check: the new-tab checks hold for it as for the Impl.
+        let row = json!({"switched_off": [{"feature": "window feature outer"}]});
+        assert!(excused_checks(&row).is_empty());
     }
 
     #[test]
