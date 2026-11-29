@@ -50,7 +50,7 @@ pub static EDGE: Build = Build {
         dev: DEV_EDGE_156,
         get_color: 0x0100309E,
         content_window_for_hwnd: 0x026A4DC6, // ?GetContentWindowForHWND@DesktopWindowTreeHostWin@views@@SAPEAVWindow@aura@@PEAUHWND__@@@Z
-        widget_for_window: 0x028C8D78, // ?GetWidgetForNativeView@Widget@views@@SAPEAV12@PEAVWindow@aura@@@Z
+        widget_for_window: Some(0x028C8D78), // ?GetWidgetForNativeView@Widget@views@@SAPEAV12@PEAVWindow@aura@@@Z
         skip: "updateicon anchor visible", // the address field, icons and bubble anchors are not recorded for Edge yet
         toolbar_layout: ABSENT,
     },
@@ -275,7 +275,7 @@ pub static EDGE: Build = Build {
         caption_vtable: 0x118F2478, // WindowsCaptionButton vtable
         caption_paint_slot: 127,
         caption_paint: 0x02D1ECF0, // ?PaintButtonContents@WindowsCaptionButton@@UEAAXPEAVCanvas@gfx@@@Z
-        view_bounds_offset: 0x1C8, // views::View::bounds_, unchanged
+        view_bounds_offset: Some(0x1C8), // views::View::bounds_, unchanged
         frame_vtable: 0x11857718,  // the frame view vtable
         on_paint_prologue: &[0x56, 0x57, 0x48, 0x83, 0xEC, 0x38, 0x48, 0x89],
         draw_color_prologue: &[0x56, 0x57, 0x48, 0x83, 0xEC, 0x38],

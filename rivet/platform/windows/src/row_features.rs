@@ -113,6 +113,24 @@ pub const ROW_FEATURES: &[RowFeature] = &[
         checks: &["sidebar", "sidebar-", "fullscreen-sidebar"],
     },
     RowFeature {
+        // The browser's own tab groups. Only the tab list's group rows, a space's saved groups and
+        // the group a folder row folds read these, and each reads them only while `tabs.groups` is
+        // true. Rivet's own folders do not need them. The allocator of the tabs section is called
+        // only to hand the browser a new group's tab list or a long group title.
+        name: "tab groups",
+        paths: &[
+            "tabs.get_group",
+            "tabs.has_group",
+            "tabs.lookup_group",
+            "tabs.change_group",
+            "tabs.add_to_new_group",
+            "tabs.allocate",
+        ],
+        off: &[Off::Flag("tabs.groups")],
+        clear: Clear::Absent,
+        checks: &[],
+    },
+    RowFeature {
         name: "app window",
         paths: &["app_window."],
         off: &[Off::Part("app_window")],
@@ -189,12 +207,15 @@ pub const ROW_FEATURES: &[RowFeature] = &[
 /// the view tree, so a row needs none of them. Where a row has one, the runtime only compares it
 /// with what it found. A value no instruction of the new build gave is left out of the row rather
 /// than carried from the prior build, and does not stop the row: the frame view's field is the one
-/// that holds a view named `BrowserView`, and a view's widget is the one the root of its view tree
-/// names. A runtime from before this cannot read a row without them, so it refuses the row and opens
-/// its held build instead of guessing.
+/// that holds a view named `BrowserView`, a view's widget, also a window's, is the one the root of
+/// its view tree names, and a view's bounds lie 0x30 after the parent field the view walk finds. A
+/// runtime from before this cannot read a row without them, so it refuses the row and opens its
+/// held build instead of guessing.
 pub const REFLECTED: &[&str] = &[
     "layout.frame_browser_window_offset",
+    "layout.view_bounds_offset",
     "toolbar.get_widget_slot",
+    "toolbar.widget_for_window",
 ];
 
 /// Whether the runtime finds a value by reflection, so a row may leave it out.
@@ -422,7 +443,7 @@ mod tests {
             "address suggestions"
         );
         // The frame has no switch: the window cannot do without it.
-        for core in ["layout.view_bounds_offset", "layout.frame_vtable"] {
+        for core in ["layout.frame_vtable", "tabs.tab_count"] {
             assert!(feature_of(core).is_none(), "{core}");
             assert!(!is_reflected(core), "{core}");
         }
@@ -490,6 +511,8 @@ mod tests {
             build,
             json!({"layout": {"view_bounds_offset": "0x1c8"}, "toolbar": {}})
         );
+        leave_out(&mut build, "layout.view_bounds_offset");
+        assert_eq!(build, json!({"layout": {}, "toolbar": {}}));
     }
 
     #[test]
@@ -502,6 +525,37 @@ mod tests {
             "tabs": {"tab_at": "0x7fff0000"},
         });
         assert!(unused(&build, "tabs.tab_collection").is_none());
+    }
+
+    #[test]
+    fn nfr6_tab_groups_turn_off_without_tab_control() {
+        for path in [
+            "tabs.get_group",
+            "tabs.has_group",
+            "tabs.lookup_group",
+            "tabs.change_group",
+            "tabs.add_to_new_group",
+            "tabs.allocate",
+        ] {
+            assert_eq!(feature_of(path).unwrap().name, "tab groups", "{path}");
+        }
+        // Tab control itself has no switch.
+        for core in ["tabs.tab_count", "tabs.get_tab_model", "tabs.active_web_contents"] {
+            assert!(feature_of(core).is_none(), "{core}");
+        }
+        let mut build = json!({"tabs": {
+            "supported": true,
+            "groups": true,
+            "get_group": "0x2f5ba40",
+            "lookup_group": "0x9fa4a10",
+            "tab_count": "0x3481560",
+        }});
+        turn_off(&mut build, "tab groups");
+        assert_eq!(build["tabs"]["groups"], false);
+        assert_eq!(build["tabs"]["supported"], true);
+        assert_eq!(build["tabs"]["get_group"], ABSENT);
+        assert_eq!(build["tabs"]["lookup_group"], ABSENT);
+        assert_eq!(build["tabs"]["tab_count"], "0x3481560");
     }
 
     #[test]

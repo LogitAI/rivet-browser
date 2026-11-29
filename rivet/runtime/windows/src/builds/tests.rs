@@ -167,7 +167,7 @@ fn nfr3_chrome_150_checks_only_the_frame_hooks() {
     assert_ne!(CHROME_150.layout.frame_vtable, CHROME.layout.frame_vtable);
     // Colour ids and View member offsets moved between milestones 150 and 156.
     assert_eq!(CHROME_150.layout.caption_ink_ids, &[1593, 1594, 1595]);
-    assert_eq!(CHROME_150.layout.view_bounds_offset, 0x1C0);
+    assert_eq!(CHROME_150.layout.view_bounds_offset, Some(0x1C0));
 }
 
 #[test]
@@ -918,7 +918,7 @@ fn nfr3_chromium_157_rows_record_the_members_that_moved() {
         let name = build.browser;
         assert_eq!(build.tabs.browser_in_view, 0x558, "{name}");
         assert_eq!(build.side_panel.browser_offset, 0x558, "{name}");
-        assert_eq!(build.layout.view_bounds_offset, 0x1C8, "{name}");
+        assert_eq!(build.layout.view_bounds_offset, Some(0x1C8), "{name}");
         assert_eq!(
             build.layout.frame_browser_window_offset,
             Some(0x338),
@@ -1009,7 +1009,7 @@ fn fr9_whale_split_functions_match_the_installed_build() {
     assert!(!row.supported && row.split_adds_active && row.split_vector_ends_by_pointer);
     assert_eq!(row.set_rounded_corners, ABSENT);
     assert_eq!(row.flex_layout, ABSENT);
-    assert_eq!(WHALE.layout.view_bounds_offset, 0x1C0);
+    assert_eq!(WHALE.layout.view_bounds_offset, Some(0x1C0));
     let Ok(file) = std::fs::read(WHALE_DLL) else {
         return;
     };
@@ -1414,9 +1414,9 @@ fn nfr6_a_views_parent_and_children_are_not_row_values() {
             continue;
         }
         let expected = match build.layout.view_bounds_offset {
-            0x1C8 => (0x198, 0x1A0),
-            0x1C0 => (0x190, 0x198),
-            other => panic!("{} keeps a view's bounds at {other:#x}", build.browser),
+            Some(0x1C8) => (0x198, 0x1A0),
+            Some(0x1C0) => (0x190, 0x198),
+            other => panic!("{} keeps a view's bounds at {other:x?}", build.browser),
         };
         assert_eq!(
             crate::features::app_window::view_fields(build),
