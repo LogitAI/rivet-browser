@@ -226,6 +226,10 @@ unsafe fn move_all(window: HWND, from: HWND) -> usize {
         crate::features::app_window::recorded("detach"),
         crate::features::app_window::recorded("insert"),
     ) else {
+        crate::trace::trace(&format!(
+            "link tabs: window {from:?} keeps its tabs: {}",
+            crate::features::app_window::Part::TabMoves.loss()
+        ));
         return 0;
     };
     let (Some(source), Some(target)) = (tab_model(base, from), tab_model(base, window)) else {

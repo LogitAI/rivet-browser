@@ -1692,6 +1692,10 @@ unsafe fn focus_slot(window: HWND, slot: usize) -> bool {
         return false;
     }
     let Some(function) = virtual_of(view, "request_focus", "focus_slot") else {
+        crate::trace::trace(&format!(
+            "second view: page {slot} does not take the keyboard: {}",
+            crate::features::app_window::Part::PageFocus.loss()
+        ));
         return false;
     };
     std::mem::transmute::<usize, unsafe extern "system" fn(usize)>(function)(view);
