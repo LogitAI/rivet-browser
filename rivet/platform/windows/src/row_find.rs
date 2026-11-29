@@ -145,6 +145,28 @@ pub enum How {
     /// The function that most code using one of the texts calls next, as the call that takes the
     /// text, when it is called after a use at least `lead` times as often as the next function.
     CalledWith { texts: Vec<String>, lead: u32 },
+    /// The one function the class tables of a views class hold, by the class names
+    /// `METADATA_HEADER` gives it, that calls or jumps to `calls`, which another value found. An
+    /// override that calls the base's version first is found this way.
+    ClassCalling {
+        names: Vec<String>,
+        #[serde(default)]
+        part: Part,
+        calls: String,
+    },
+    /// The constructor of a views class, by its class names. See `Finder::writers`.
+    ClassConstructor {
+        names: Vec<String>,
+        #[serde(default)]
+        part: Part,
+    },
+    /// The slot of the deleting destructor in the class tables of a views class, by its class
+    /// names. See `Finder::writers`.
+    ClassDestructorSlot {
+        names: Vec<String>,
+        #[serde(default)]
+        part: Part,
+    },
 }
 
 /// Which table of a views object a class description means.
@@ -207,7 +229,11 @@ impl How {
     /// The values this one is found from.
     pub fn needs(&self) -> Vec<&str> {
         match self {
-            How::Class { .. } | How::CalledWith { .. } => vec![],
+            How::Class { .. }
+            | How::CalledWith { .. }
+            | How::ClassConstructor { .. }
+            | How::ClassDestructorSlot { .. } => vec![],
+            How::ClassCalling { calls, .. } => vec![calls],
             How::Trace { steps, .. } => steps.iter().flat_map(Step::needs).collect(),
             How::TableOf { function, .. } => vec![function],
             How::TableSlot { table, .. } => vec![table],
@@ -249,7 +275,10 @@ pub fn parse(text: &str) -> Result<Vec<Description>, String> {
             ));
         }
         let empty = match &description.how {
-            How::Class { names, .. } => names.is_empty(),
+            How::Class { names, .. }
+            | How::ClassCalling { names, .. }
+            | How::ClassConstructor { names, .. }
+            | How::ClassDestructorSlot { names, .. } => names.is_empty(),
             How::Trace { texts, .. } | How::CalledWith { texts, .. } => texts.is_empty(),
             How::Linked {
                 calls,
@@ -529,14 +558,7 @@ impl Finder<'_, '_, '_> {
         let pe = self.pe;
         match how {
             How::Class { names, part, slot } => {
-                let mut tables = BTreeSet::new();
-                for name in names {
-                    let name = match part {
-                        Part::Object => name.clone(),
-                        Part::View => format!("{name}#view"),
-                    };
-                    tables.extend(row_class::class_tables(pe, &name));
-                }
+                let tables = self.class_tables_of(names, *part);
                 let table = one(&tables, "class tables")?;
                 match slot {
                     None => Ok(u64::from(table)),
@@ -610,6 +632,19 @@ impl Finder<'_, '_, '_> {
                 )
                 .map(u64::from),
             How::CalledWith { texts, lead } => self.called_with(texts, *lead).map(u64::from),
+            How::ClassCalling { names, part, calls } => {
+                let calls = self.need(calls)?;
+                let tables = self.named_tables(names, *part)?;
+                self.class_calling(&tables, calls).map(u64::from)
+            }
+            How::ClassConstructor { names, part } => {
+                let tables = self.named_tables(names, *part)?;
+                self.constructor_of(&tables).map(u64::from)
+            }
+            How::ClassDestructorSlot { names, part } => {
+                let tables = self.named_tables(names, *part)?;
+                self.destructor_slot_of(&tables).map(u64::from)
+            }
             How::TableOf { function, slot } => {
                 let function = self.need(function)?;
                 let holders = self.words_holding(function);
@@ -681,6 +716,122 @@ impl Finder<'_, '_, '_> {
         }
         pe.pointer_rva(table + slot * 8)
             .ok_or_else(|| format!("slot {slot} of the table at {table:#x} cannot be read"))
+    }
+
+    /// The class tables of a views class by its class names, every one of them.
+    fn class_tables_of(&self, names: &[String], part: Part) -> BTreeSet<u32> {
+        let mut tables = BTreeSet::new();
+        for name in names {
+            let name = match part {
+                Part::Object => name.clone(),
+                Part::View => format!("{name}#view"),
+            };
+            tables.extend(row_class::class_tables(self.pe, &name));
+        }
+        tables
+    }
+
+    /// The class tables of a views class, at least one. A subclass that declares no class name of
+    /// its own answers its base's, so a name may give the tables of both.
+    fn named_tables(&self, names: &[String], part: Part) -> Result<BTreeSet<u32>, String> {
+        let tables = self.class_tables_of(names, part);
+        match tables.is_empty() {
+            true => Err("no class tables".into()),
+            false => Ok(tables),
+        }
+    }
+
+    /// The functions a class table holds, in slot order, up to the first slot that is not code.
+    fn table_entries(&self, table: u32) -> Vec<u32> {
+        let mut entries = Vec::new();
+        for slot in 0..TABLE_SLOTS {
+            match self.pe.pointer_rva(table + slot * 8) {
+                Some(entry) if self.pe.is_code(entry) => entries.push(entry),
+                _ => break,
+            }
+        }
+        entries
+    }
+
+    /// Whether a word outside the code holds the function's address, as a class table does.
+    fn held(&self, function: u32) -> bool {
+        !self.words_holding(function).is_empty()
+    }
+
+    /// The one function the tables hold that calls or jumps to `calls`.
+    fn class_calling(&self, tables: &BTreeSet<u32>, calls: u32) -> Result<u32, String> {
+        let callers = self.callers(calls);
+        let calling: BTreeSet<u32> = tables
+            .iter()
+            .flat_map(|table| self.table_entries(*table))
+            .filter(|entry| callers.contains(entry))
+            .collect();
+        one(&calling, "functions of the class tables that call it")
+    }
+
+    /// The functions that write one of the tables into an object, by loading its address, split
+    /// into constructors and destructors. Both write the table: a constructor before the object
+    /// is used, a destructor before it runs the bases' destructors. A destructor is held by a class
+    /// table, as a deleting destructor, or called by a function a class table holds, as the
+    /// destructor the deleting destructor calls. A constructor is neither.
+    fn writers(&self, tables: &BTreeSet<u32>) -> Result<(BTreeSet<u32>, BTreeSet<u32>), String> {
+        let mut writers = BTreeSet::new();
+        for each in row_class::rip_uses(self.pe, tables) {
+            if each.word {
+                continue;
+            }
+            let function = self.function_at(each.at).ok_or_else(|| {
+                format!(
+                    "the code at {:#x} that loads a class table lies in no listed function",
+                    each.at
+                )
+            })?;
+            writers.insert(function);
+        }
+        let (destructors, constructors): (BTreeSet<u32>, BTreeSet<u32>) =
+            writers.into_iter().partition(|writer| {
+                self.held(*writer) || self.callers(*writer).iter().any(|caller| self.held(*caller))
+            });
+        Ok((constructors, destructors))
+    }
+
+    /// The class's own constructor: of the constructors that write its tables, the one every other
+    /// one calls. A subclass that shares the class name calls its base's constructor first.
+    fn constructor_of(&self, tables: &BTreeSet<u32>) -> Result<u32, String> {
+        let (constructors, _) = self.writers(tables)?;
+        let called: Vec<(u32, BTreeSet<u32>)> = constructors
+            .iter()
+            .map(|each| (*each, self.callers(*each)))
+            .collect();
+        let base: BTreeSet<u32> = called
+            .iter()
+            .filter(|(each, callers)| {
+                constructors
+                    .iter()
+                    .all(|other| other == each || callers.contains(other))
+            })
+            .map(|(each, _)| *each)
+            .collect();
+        one(&base, "constructors of the class")
+    }
+
+    /// The one slot of the tables whose function is a destructor or calls one: the deleting
+    /// destructor, which every class keeps in the slot its first base declared it in.
+    fn destructor_slot_of(&self, tables: &BTreeSet<u32>) -> Result<u32, String> {
+        let (_, destructors) = self.writers(tables)?;
+        let mut deleting = destructors.clone();
+        for each in &destructors {
+            deleting.extend(self.callers(*each));
+        }
+        let mut slots = BTreeSet::new();
+        for table in tables {
+            for (slot, entry) in self.table_entries(*table).into_iter().enumerate() {
+                if deleting.contains(&entry) {
+                    slots.insert(slot as u32);
+                }
+            }
+        }
+        one(&slots, "slots that destroy the object")
     }
 
     /// The first part of the listed function around an address.
@@ -1398,13 +1549,17 @@ mod tests {
             );
         }
         // Values measured to be wrong on some build stay without a description.
-        for refused in [
-            "omnibox.input_new",
-            "app_window.set_contents",
-            "side_panel.toggle",
-        ] {
+        for refused in ["omnibox.input_new", "side_panel.toggle"] {
             assert!(all.iter().all(|each| each.path != refused), "{refused}");
         }
+        // `ContentsWebView::SetWebContents` was once taken as the first caller of the traced base
+        // version, which two functions are. It is now the one function of the class's tables
+        // that calls it.
+        let set_contents = all
+            .iter()
+            .find(|each| each.path == "app_window.set_contents")
+            .expect("app_window.set_contents is described");
+        assert!(matches!(set_contents.how, How::ClassCalling { .. }));
     }
 
     #[test]
@@ -1633,6 +1788,165 @@ mod tests {
         };
         assert_eq!(lead(10).values["omnibox.classifier_for_profile"], 0x101100);
         assert!(lead(11).not_found["omnibox.classifier_for_profile"].starts_with("no caller leads"));
+    }
+
+    /// A finder over `pe` with no descriptions, to read class tables with.
+    fn bare_finder<'p, 'a>(pe: &'p PeFile<'a>) -> Finder<'static, 'p, 'a> {
+        Finder {
+            pe,
+            ranges: pe.function_ranges(),
+            by_path: BTreeMap::new(),
+            done: BTreeMap::new(),
+            busy: BTreeSet::new(),
+            cookie: pe.security_cookie(),
+        }
+    }
+
+    /// `lea rax, [table]; mov [rcx], rax` at `from`: a class table written into an object.
+    fn writes_table(from: u32, table_at: u32) -> Vec<u8> {
+        let mut code = lea(from, 0, table_at);
+        code.extend([0x48, 0x89, 0x01]);
+        code
+    }
+
+    const BASE_TABLE: u32 = 0x201000;
+    const SUB_TABLE: u32 = 0x201100;
+
+    /// A class and a subclass that answers the same class name, as Edge's subclass of
+    /// `ContentsWebView` does. The base's table at 0x201000 and the subclass's at 0x201100 hold
+    /// another virtual in slot 0, the deleting destructor in slot 1 and the base's override at
+    /// 0x101500, which calls the base class version at 0x101600, in slot 2. The base's constructor
+    /// is at 0x101000, the subclass's at 0x101100, and 0x101800 makes one of each.
+    fn shared_name_module() -> Vec<u8> {
+        let mut base_constructor = writes_table(0x101000, BASE_TABLE);
+        base_constructor.push(0xC3);
+        let mut sub_constructor = call(0x101100, 0x101000);
+        sub_constructor.extend(writes_table(0x101105, SUB_TABLE));
+        sub_constructor.push(0xC3);
+        let mut base_destructor = writes_table(0x101200, BASE_TABLE);
+        base_destructor.push(0xC3);
+        let mut base_deleting = call(0x101300, 0x101200);
+        base_deleting.push(0xC3);
+        let mut sub_deleting = writes_table(0x101400, SUB_TABLE);
+        sub_deleting.extend(call(0x10140a, 0x101200));
+        sub_deleting.push(0xC3);
+        let mut maker = call(0x101800, 0x101100);
+        maker.extend(call(0x101805, 0x101000));
+        maker.push(0xC3);
+        module(
+            &[
+                (0x101000, base_constructor),
+                (0x101100, sub_constructor),
+                (0x101200, base_destructor),
+                (0x101300, base_deleting),
+                (0x101400, sub_deleting),
+                (0x101500, caller(0x101500, 0x101600)),
+                (0x101600, vec![0xC3]),
+                (0x101700, vec![0xC3]),
+                (0x101800, maker),
+                (BASE_TABLE, table(&[0x101700, 0x101300, 0x101500])),
+                (SUB_TABLE, table(&[0x101700, 0x101400, 0x101500])),
+            ],
+            &[
+                (0x101000, 0x10100b),
+                (0x101100, 0x101110),
+                (0x101200, 0x10120b),
+                (0x101300, 0x101306),
+                (0x101400, 0x101410),
+                (0x101500, 0x10150e),
+                (0x101600, 0x101601),
+                (0x101700, 0x101701),
+                (0x101800, 0x10180b),
+            ],
+        )
+    }
+
+    #[test]
+    fn nfr6_a_class_gives_its_constructor_destructor_slot_and_override_from_its_tables() {
+        let bytes = shared_name_module();
+        let pe = PeFile::parse(&bytes).unwrap();
+        let finder = bare_finder(&pe);
+        let both = BTreeSet::from([BASE_TABLE, SUB_TABLE]);
+        // The base constructor writes the base table and the subclass's constructor calls it.
+        // The destructor the deleting destructors call writes it too, and is not a constructor.
+        assert_eq!(finder.constructor_of(&both), Ok(0x101000));
+        assert_eq!(finder.destructor_slot_of(&both), Ok(1));
+        // Both tables hold the base's override, which calls the base class version.
+        assert_eq!(finder.class_calling(&both, 0x101600), Ok(0x101500));
+        // A name that gives the base's table alone gives the same answers.
+        let base = BTreeSet::from([BASE_TABLE]);
+        assert_eq!(finder.constructor_of(&base), Ok(0x101000));
+        assert_eq!(finder.destructor_slot_of(&base), Ok(1));
+        // Two functions of the tables call the base destructor, so it names no one function.
+        assert!(finder
+            .class_calling(&both, 0x101200)
+            .unwrap_err()
+            .starts_with("2 functions"));
+        // A function no table function calls gives none.
+        assert!(finder
+            .class_calling(&both, 0x101700)
+            .unwrap_err()
+            .starts_with("no functions"));
+    }
+
+    #[test]
+    fn nfr6_two_constructors_that_do_not_call_each_other_give_no_constructor() {
+        let mut bytes = shared_name_module();
+        // The subclass's constructor no longer calls the base's: its call becomes five nops.
+        let at = 0x400 + (0x101100 - 0x100000);
+        assert_eq!(bytes[at], 0xE8);
+        bytes[at..at + 5].fill(0x90);
+        let pe = PeFile::parse(&bytes).unwrap();
+        let finder = bare_finder(&pe);
+        let both = BTreeSet::from([BASE_TABLE, SUB_TABLE]);
+        assert!(finder
+            .constructor_of(&both)
+            .unwrap_err()
+            .starts_with("no constructors"));
+    }
+
+    #[test]
+    fn nfr6_the_class_kinds_read_their_names_and_the_value_they_call() {
+        let text = json!({"schema": 1, "values": [
+            {"path": "a.set", "source": ["x.h"], "tag": "1.2.3.4", "kind": "class_calling",
+             "names": ["ContentsWebView"], "calls": "_base_set"},
+            {"path": "a.make", "source": ["x.h"], "tag": "1.2.3.4", "kind": "class_constructor",
+             "names": ["ContentsWebView"]},
+            {"path": "a.slot", "source": ["x.h"], "tag": "1.2.3.4",
+             "kind": "class_destructor_slot", "names": ["ContentsWebView"], "part": "view"}
+        ]})
+        .to_string();
+        let all = parse(&text).unwrap();
+        assert_eq!(
+            all[0].how,
+            How::ClassCalling {
+                names: vec!["ContentsWebView".into()],
+                part: Part::Object,
+                calls: "_base_set".into(),
+            }
+        );
+        assert_eq!(all[0].how.needs(), ["_base_set"]);
+        assert!(all[1].how.needs().is_empty());
+        assert_eq!(
+            all[2].how,
+            How::ClassDestructorSlot {
+                names: vec!["ContentsWebView".into()],
+                part: Part::View,
+            }
+        );
+        let nameless = json!({"schema": 1, "values": [
+            {"path": "a", "source": ["x.h"], "tag": "1.2.3.4", "kind": "class_constructor",
+             "names": []}
+        ]})
+        .to_string();
+        assert!(parse(&nameless).unwrap_err().contains("nothing to look for"));
+        // A module without the class names gives no tables, so nothing is taken.
+        let bytes = shared_name_module();
+        let pe = PeFile::parse(&bytes).unwrap();
+        let found = find(&pe, &all);
+        assert_eq!(found.not_found["a.make"], "no class tables");
+        assert_eq!(found.not_found["a.slot"], "no class tables");
+        assert!(found.not_found["a.set"].starts_with("needs _base_set"));
     }
 
     fn holders(
