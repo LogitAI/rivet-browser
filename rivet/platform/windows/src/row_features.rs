@@ -113,6 +113,24 @@ pub const ROW_FEATURES: &[RowFeature] = &[
         checks: &["sidebar", "sidebar-", "fullscreen-sidebar"],
     },
     RowFeature {
+        // The browser's own tab groups. Only the tab list's group rows, a space's saved groups and
+        // the group a folder row folds read these, and each reads them only while `tabs.groups` is
+        // true. Rivet's own folders do not need them. The allocator of the tabs section is called
+        // only to hand the browser a new group's tab list or a long group title.
+        name: "tab groups",
+        paths: &[
+            "tabs.get_group",
+            "tabs.has_group",
+            "tabs.lookup_group",
+            "tabs.change_group",
+            "tabs.add_to_new_group",
+            "tabs.allocate",
+        ],
+        off: &[Off::Flag("tabs.groups")],
+        clear: Clear::Absent,
+        checks: &[],
+    },
+    RowFeature {
         name: "app window",
         paths: &["app_window."],
         off: &[Off::Part("app_window")],
@@ -502,6 +520,37 @@ mod tests {
             "tabs": {"tab_at": "0x7fff0000"},
         });
         assert!(unused(&build, "tabs.tab_collection").is_none());
+    }
+
+    #[test]
+    fn nfr6_tab_groups_turn_off_without_tab_control() {
+        for path in [
+            "tabs.get_group",
+            "tabs.has_group",
+            "tabs.lookup_group",
+            "tabs.change_group",
+            "tabs.add_to_new_group",
+            "tabs.allocate",
+        ] {
+            assert_eq!(feature_of(path).unwrap().name, "tab groups", "{path}");
+        }
+        // Tab control itself has no switch.
+        for core in ["tabs.tab_count", "tabs.get_tab_model", "tabs.active_web_contents"] {
+            assert!(feature_of(core).is_none(), "{core}");
+        }
+        let mut build = json!({"tabs": {
+            "supported": true,
+            "groups": true,
+            "get_group": "0x2f5ba40",
+            "lookup_group": "0x9fa4a10",
+            "tab_count": "0x3481560",
+        }});
+        turn_off(&mut build, "tab groups");
+        assert_eq!(build["tabs"]["groups"], false);
+        assert_eq!(build["tabs"]["supported"], true);
+        assert_eq!(build["tabs"]["get_group"], ABSENT);
+        assert_eq!(build["tabs"]["lookup_group"], ABSENT);
+        assert_eq!(build["tabs"]["tab_count"], "0x3481560");
     }
 
     #[test]

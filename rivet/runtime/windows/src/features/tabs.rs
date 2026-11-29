@@ -20,9 +20,17 @@ pub(crate) fn needs(build: &Build) -> Needs {
         crate::builds::unchecked_reason(build, "tab control"),
         row.signatures
             .iter()
+            .filter(|(rva, _)| checks_signature(row, *rva))
             .map(|(rva, bytes)| Target::new("tab function", *rva, bytes))
             .collect(),
     )
+}
+
+/// Whether tab control checks the function a signature names. A row with tab groups off clears
+/// the group functions where they stand in the list, and nothing calls them then, so they do not
+/// hold back the rest of tab control. With groups on, a cleared one still refuses it.
+fn checks_signature(row: &crate::builds::Tabs, rva: usize) -> bool {
+    row.groups || (rva != 0 && rva != crate::builds::ABSENT)
 }
 
 /// Whether the loaded build's row has tab control.
@@ -219,8 +227,11 @@ pub unsafe fn tabs(window: HWND) -> Option<Vec<crate::tab_rows::Tab>> {
     };
     let mut tabs = Vec::with_capacity(titles.len());
     for (index, title) in titles.into_iter().enumerate() {
+        // A row with tab groups off may have no group functions at all, so none is called.
         let mut optional = [0u8; 24];
-        function::<GetGroup>(base, bv().get_group)(model, &mut optional, index as i32);
+        if !group_model.is_null() {
+            function::<GetGroup>(base, bv().get_group)(model, &mut optional, index as i32);
+        }
         let group = if optional[16] != 0 && !group_model.is_null() {
             let mut id = [0; 16];
             id.copy_from_slice(&optional[..16]);
@@ -812,6 +823,9 @@ type AddToNewGroup =
 fn group_calls_known() -> bool {
     static KNOWN: OnceLock<bool> = OnceLock::new();
     *KNOWN.get_or_init(|| unsafe {
+        if !bv().groups {
+            return false;
+        }
         let Some(image) = image::recorded() else {
             return false;
         };
@@ -945,6 +959,57 @@ mod first_page_tests {
         // Other builds and commands that carry an address keep the browser's command.
         assert_eq!(first_page(false, true, false, start()), None);
         assert_eq!(first_page(true, false, false, start()), None);
+    }
+}
+
+#[cfg(test)]
+mod group_switch_tests {
+    use super::needs;
+    use crate::builds;
+    use crate::row_data::RowValue;
+    use serde_json::json;
+
+    /// Chrome's row as a row with tab groups off holds it: the flag false, the group functions
+    /// cleared, and their signatures zero where they stand.
+    fn groups_off(row: &mut serde_json::Value) -> usize {
+        row["tabs"]["groups"] = json!(false);
+        let mut cleared = 0;
+        for key in [
+            "get_group",
+            "has_group",
+            "lookup_group",
+            "change_group",
+            "add_to_new_group",
+            "allocate",
+        ] {
+            let old = row["tabs"][key].clone();
+            row["tabs"][key] = json!("0x7fff0000");
+            for each in row["tabs"]["signatures"].as_array_mut().unwrap() {
+                if each[0] == old {
+                    each[0] = json!("0x0");
+                    cleared += 1;
+                }
+            }
+        }
+        cleared
+    }
+
+    #[test]
+    fn nfr6_tab_control_stays_on_in_a_row_with_tab_groups_off() {
+        let mut row = builds::CHROME.to_row();
+        let total = row["tabs"]["signatures"].as_array().unwrap().len();
+        let cleared = groups_off(&mut row);
+        assert!(cleared >= 4, "{cleared}");
+        let build = builds::Build::from_row(&row).unwrap();
+        let targets = needs(&build).targets;
+        assert_eq!(targets.len(), total - cleared);
+        assert!(targets.iter().all(|target| target.recorded()));
+        // With groups on, a cleared group function still refuses tab control.
+        row["tabs"]["groups"] = json!(true);
+        let build = builds::Build::from_row(&row).unwrap();
+        let targets = needs(&build).targets;
+        assert_eq!(targets.len(), total);
+        assert!(targets.iter().any(|target| !target.recorded()));
     }
 }
 
