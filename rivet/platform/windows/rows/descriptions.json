@@ -804,6 +804,16 @@
       "source": ["chrome/browser/ui/browser_web_contents_delegate/browser_web_contents_delegate.cc"],
       "tag": "156.0.8078.80",
       "note": "BrowserWebContentsDelegate overrides UpdateTargetURL to show the address in the status bubble of the page's view."
+    },
+    {
+      "path": "bubble_anchor",
+      "kind": "most_held",
+      "texts": ["kInternalPaddingKey"],
+      "named_static": 8,
+      "lead": 3,
+      "source": ["ui/views/bubble/bubble_dialog_delegate_view.cc", "ui/views/bubble/bubble_dialog_delegate_view.h", "ui/views/view_class_properties.cc", "ui/base/class_property.h"],
+      "tag": "156.0.8078.80",
+      "note": "DEFINE_OWNED_UI_CLASS_PROPERTY_KEY keeps the key's default value, then a pointer to its name. BubbleDialogDelegate::GetAnchorRect reads the anchor view's kInternalPaddingKey. It is a virtual of the bubble base that most bubbles keep, so the class tables of most bubble classes hold it, while the other users of the key are the views that set it."
     }
   ]
 }
