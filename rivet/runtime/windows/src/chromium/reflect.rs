@@ -261,12 +261,13 @@ const MAX_NODES: usize = 4000;
 /// `budget`, then derives the view list and parent fields from the view that holds it.
 pub(crate) fn find(ranges: &Ranges, handler: usize, budget: Duration) -> Result<Found, String> {
     let (browser_view, path, visited) = reach(ranges, handler, budget)?;
-    let (holder, children, parent, view) = own_view_list(browser_view).map_err(|error| {
-        format!(
-            "no single view part of the BrowserView: {error}; {}",
-            closest_view_list(browser_view)
-        )
-    })?;
+    let (holder, children, parent, view) =
+        own_view_list(ranges, browser_view).ok_or_else(|| {
+            format!(
+                "no view part of the BrowserView lists views that name it as their parent; {}",
+                closest_view_list(ranges, browser_view)
+            )
+        })?;
     Ok(Found {
         root_view: holder,
         path,
@@ -331,35 +332,47 @@ pub(crate) fn reach(
     Ok((browser_view, path, visited))
 }
 
-/// The BrowserView's `views::View` part and its member fields, found from its own view list.
-/// `BrowserView` lists `views::ClientView` after six other bases (`BrowserWindow`, the tab strip
-/// observer, the accelerator provider, `WidgetDelegate`, the widget observer and the page
-/// observer), so a pointer to the `BrowserView` or to an early base lies before its View part, and
-/// a pointer to a later base lies after it. The part is looked for on both sides of the object.
-/// Returns (parent view, view list field, parent field, View part).
-fn own_view_list(object: usize) -> Result<(usize, usize, usize, usize), String> {
-    let read = |address: usize| word(address);
-    let from = object.saturating_sub(BEFORE);
-    let parts = view_parts(&read, from, object + AFTER, 2);
-    let &[part] = parts.as_slice() else {
-        return Err(format!(
-            "{} view parts lie around the object, not one: {parts:x?}",
-            parts.len()
-        ));
-    };
-    if bounds_fit(&read, &part) == Some(false) {
-        return Err(format!(
-            "the bounds of the view part {part:x?} do not lie inside its parent's"
-        ));
+/// The BrowserView's `views::View` part and its member fields, found from its own view list. In
+/// `views::View` the parent pointer comes right before the list of children (`parent_`, then
+/// `children_`, a `std::vector` of views), and every child's parent field names the view. So the
+/// View part is the address near the object reached whose field `children` is a list of views
+/// each naming it at `children - 8`. Returns (parent view, view list field, parent field, View
+/// part).
+fn own_view_list(ranges: &Ranges, object: usize) -> Option<(usize, usize, usize, usize)> {
+    let (_, part) = name_and_part(ranges, object, 0x100)?;
+    let metadata = object + part;
+    for view in (metadata.saturating_sub(AROUND)..=metadata)
+        .rev()
+        .step_by(8)
+    {
+        for children in (8..FIELDS).step_by(8) {
+            let listed = children_of(view, children);
+            if listed.is_empty() || listed.len() > 64 {
+                continue;
+            }
+            let parent = children - 8;
+            if listed
+                .iter()
+                .all(|child| word(child + parent) == Some(view))
+            {
+                return Some((word(view + parent).unwrap_or(0), children, parent, view));
+            }
+        }
     }
-    Ok((part.holder, part.children, part.parent, part.view))
+    None
 }
-
-/// For a walk that found no view part: the candidate that came closest, as how many of its listed
+/// For a walk that found no view list: the candidate that came closest, as how many of its listed
 /// views name it back, so a trace tells what the build lays out differently.
-fn closest_view_list(object: usize) -> String {
-    let mut best: Option<(isize, usize, usize, usize)> = None;
-    for view in (object.saturating_sub(BEFORE)..=object + AFTER).step_by(8) {
+fn closest_view_list(ranges: &Ranges, object: usize) -> String {
+    let Some((_, part)) = name_and_part(ranges, object, 0x100) else {
+        return "the object has no metadata part within 0x100 bytes".into();
+    };
+    let metadata = object + part;
+    let mut best: Option<(usize, usize, usize, usize, Option<usize>)> = None;
+    for view in (metadata.saturating_sub(AROUND)..=metadata)
+        .rev()
+        .step_by(8)
+    {
         for children in (8..FIELDS).step_by(8) {
             let listed = children_of(view, children);
             if listed.is_empty() || listed.len() > 64 {
@@ -367,172 +380,37 @@ fn closest_view_list(object: usize) -> String {
             }
             let naming = listed
                 .iter()
-                .filter(|child| word(child.wrapping_add(children - 8)) == Some(view))
+                .filter(|child| word(*child + children - 8) == Some(view))
                 .count();
-            if best.is_none_or(|(_, _, _, most)| naming > most) {
+            // Where the first listed view names this view, if anywhere near.
+            let back = (0..FIELDS)
+                .step_by(8)
+                .find(|offset| word(listed[0] + offset) == Some(view));
+            if best.is_none_or(|(_, _, _, most, _)| naming > most) {
                 best = Some((
-                    view.wrapping_sub(object) as isize,
+                    view.wrapping_sub(object),
                     children,
                     listed.len(),
                     naming,
+                    back,
                 ));
             }
         }
     }
     match best {
-        Some((at, children, listed, naming)) => format!(
-            "closest: view part at {at:#x}, list at {children:#x} with {listed} views, {naming} \
-             of them naming it at {:#x}",
+        Some((at, children, listed, naming, back)) => format!(
+            "closest: view part at {:#x}, list at {children:#x} with {listed} views, {naming}              naming it at {:#x}, the first naming it at {back:x?}",
+            at as isize,
             children - 8
         ),
-        None => "no list of views around it".into(),
+        None => format!("metadata part at {part:#x}, no list of views near it"),
     }
 }
 
-/// How far before the object the walk reached its `views::View` part may begin: the object may be
-/// a later base of the view's class.
-const BEFORE: usize = 0x800;
-/// How far after the object the walk reached its `views::View` part may begin: the object may be
-/// the start of a class whose View part follows other bases, as `BrowserView`'s does.
-const AFTER: usize = 0x1000;
-
-/// A `views::View` found by the shape `ui/views/view.h` gives it: `parent_` comes right before
-/// `children_`, a `std::vector` of views, every child names the view in its own `parent_`, and
-/// the parent lists the view in its own `children_`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct ViewPart {
-    /// The start of the view.
-    pub view: usize,
-    /// Where a view keeps its parent.
-    pub parent: usize,
-    /// Where a view keeps its children.
-    pub children: usize,
-    /// The view's parent.
-    pub holder: usize,
-}
-
-/// The views a `std::vector` of views at `at` holds, read through `read`. Empty for anything that
-/// is not a vector of at most 256 pointers.
-pub(crate) fn list_at(read: &dyn Fn(usize) -> Option<usize>, at: usize) -> Vec<usize> {
-    let (Some(begin), Some(end)) = (read(at), read(at.wrapping_add(8))) else {
-        return Vec::new();
-    };
-    if begin == 0 || end < begin || (end - begin) % 8 != 0 || (end - begin) / 8 > 256 {
-        return Vec::new();
-    }
-    (begin..end).step_by(8).filter_map(read).collect()
-}
-
-/// The view at `view` with its children at `children`, when the memory has that shape: one to
-/// 64 children that all name the view 8 bytes before the list, and a parent that lists the view
-/// at the same field.
-pub(crate) fn view_part_at(
-    read: &dyn Fn(usize) -> Option<usize>,
-    view: usize,
-    children: usize,
-) -> Option<ViewPart> {
-    if children < 8 {
-        return None;
-    }
-    let parent = children - 8;
-    let listed = list_at(read, view.wrapping_add(children));
-    if listed.is_empty() || listed.len() > 64 {
-        return None;
-    }
-    if !listed
-        .iter()
-        .all(|child| read(child.wrapping_add(parent)) == Some(view))
-    {
-        return None;
-    }
-    let holder =
-        read(view.wrapping_add(parent)).filter(|holder| *holder != 0 && *holder != view)?;
-    list_at(read, holder.wrapping_add(children))
-        .contains(&view)
-        .then_some(ViewPart {
-            view,
-            parent,
-            children,
-            holder,
-        })
-}
-
-/// The view parts that begin between `from` and `to`, each with every field that gives it that
-/// shape, at most `limit` of them. A caller takes a value only when exactly one is found.
-pub(crate) fn view_parts(
-    read: &dyn Fn(usize) -> Option<usize>,
-    from: usize,
-    to: usize,
-    limit: usize,
-) -> Vec<ViewPart> {
-    let mut found = Vec::new();
-    let mut view = from & !7;
-    while view <= to {
-        for children in (8..FIELDS).step_by(8) {
-            if let Some(part) = view_part_at(read, view, children) {
-                found.push(part);
-                if found.len() >= limit {
-                    return found;
-                }
-            }
-        }
-        view += 8;
-    }
-    found
-}
-
-/// Where a view keeps its bounds, from where it keeps its parent: `parent_`, the `children_`
-/// vector, two flags and the optional preferred size come before `bounds_` in `ui/views/view.h`.
-pub(crate) const fn bounds_after_parent(parent: usize) -> usize {
-    parent + 0x30
-}
-
-/// The `gfx::Rect` at `at` as x, y, width and height.
-fn rect_at(read: &dyn Fn(usize) -> Option<usize>, at: usize) -> Option<[i32; 4]> {
-    let (first, second) = (read(at)?, read(at.wrapping_add(8))?);
-    Some([
-        first as u32 as i32,
-        (first >> 32) as u32 as i32,
-        second as u32 as i32,
-        (second >> 32) as u32 as i32,
-    ])
-}
-
-/// Whether the bounds of a laid out view part, read where `ui/views/view.h` keeps them, lie inside
-/// its parent's size. `None` while the view has no size yet, which neither confirms nor refutes.
-pub(crate) fn bounds_fit(read: &dyn Fn(usize) -> Option<usize>, part: &ViewPart) -> Option<bool> {
-    let field = bounds_after_parent(part.parent);
-    let [x, y, width, height] = rect_at(read, part.view.wrapping_add(field))?;
-    if width <= 0 || height <= 0 {
-        return None;
-    }
-    let [_, _, outer_width, outer_height] = rect_at(read, part.holder.wrapping_add(field))?;
-    Some(
-        x >= 0
-            && y >= 0
-            && x.checked_add(width)
-                .is_some_and(|right| right <= outer_width)
-            && y.checked_add(height)
-                .is_some_and(|bottom| bottom <= outer_height),
-    )
-}
-
-/// The parent and children fields of `child`, a view Rivet just added to `parent` itself: the
-/// fields of the child that name the parent, where the parent's vector right after the field
-/// lists the child, as (parent field, children field). A caller takes a value only when exactly
-/// one is found.
-pub(crate) fn fields_from_child(
-    read: &dyn Fn(usize) -> Option<usize>,
-    parent: usize,
-    child: usize,
-) -> Vec<(usize, usize)> {
-    (8..FIELDS)
-        .step_by(8)
-        .filter(|field| read(child.wrapping_add(*field)) == Some(parent))
-        .filter(|field| list_at(read, parent.wrapping_add(field + 8)).contains(&child))
-        .map(|field| (field, field + 8))
-        .collect()
-}
+/// How far around the object the walk reached its `views::View` part and parent field may lie. The
+/// object's metadata part, through which the walk named it, comes late among `View`'s bases, so the
+/// `View` part can begin before it.
+const AROUND: usize = 0x800;
 
 /// A build's fingerprint from its headers: the link time stamp and the image size.
 pub(crate) fn fingerprint(headers: &[u8]) -> Option<(u32, u32)> {
@@ -798,147 +676,6 @@ mod tests {
         headers[0x80 + 24 + 56..0x80 + 24 + 60].copy_from_slice(&0x0F00_0000u32.to_le_bytes());
         assert_eq!(fingerprint(&headers), Some((0x6543_2100, 0x0F00_0000)));
         assert_eq!(fingerprint(&[0u8; 8]), None);
-    }
-
-    /// Plain memory: words that are set, and zero inside a 64 KiB block where any word is set.
-    fn memory(words: &[(usize, usize)]) -> impl Fn(usize) -> Option<usize> {
-        let map: std::collections::HashMap<usize, usize> = words.iter().copied().collect();
-        move |address: usize| {
-            map.keys()
-                .any(|known| *known & !0xFFFF == address & !0xFFFF)
-                .then(|| map.get(&address).copied().unwrap_or(0))
-        }
-    }
-
-    const PARENT: usize = 0x198;
-    const CHILDREN: usize = 0x1A0;
-    /// A `BrowserView` whose `views::View` part lies 0x300 after its start, as `ClientView` follows
-    /// six other bases, in a parent view, with two children.
-    const OBJECT: usize = 0x10_0000;
-    const VIEW: usize = OBJECT + 0x300;
-    const HOLDER: usize = 0x20_0000;
-    const FIRST: usize = 0x30_0000;
-    const SECOND: usize = 0x40_0000;
-    const LISTS: usize = 0x50_0000;
-
-    fn rect(x: i32, y: i32, width: i32, height: i32) -> (usize, usize) {
-        (
-            (x as u32 as usize) | ((y as u32 as usize) << 32),
-            (width as u32 as usize) | ((height as u32 as usize) << 32),
-        )
-    }
-
-    fn browser_window(view_rect: [i32; 4], holder_rect: [i32; 4]) -> Vec<(usize, usize)> {
-        let (a, b) = rect(view_rect[0], view_rect[1], view_rect[2], view_rect[3]);
-        let (c, d) = rect(
-            holder_rect[0],
-            holder_rect[1],
-            holder_rect[2],
-            holder_rect[3],
-        );
-        vec![
-            (OBJECT, 0x1111),
-            (VIEW, 0x2222),
-            (VIEW + PARENT, HOLDER),
-            (VIEW + CHILDREN, LISTS),
-            (VIEW + CHILDREN + 8, LISTS + 16),
-            (LISTS, FIRST),
-            (LISTS + 8, SECOND),
-            (FIRST + PARENT, VIEW),
-            (SECOND + PARENT, VIEW),
-            (HOLDER + CHILDREN, LISTS + 0x100),
-            (HOLDER + CHILDREN + 8, LISTS + 0x110),
-            (LISTS + 0x100, 0x60_0000),
-            (LISTS + 0x108, VIEW),
-            (VIEW + 0x1C8, a),
-            (VIEW + 0x1D0, b),
-            (HOLDER + 0x1C8, c),
-            (HOLDER + 0x1D0, d),
-        ]
-    }
-
-    #[test]
-    fn nfr6_the_view_part_after_the_browser_view_start_gives_the_view_fields() {
-        let read = memory(&browser_window([0, 0, 1440, 824], [0, 0, 1440, 824]));
-        let parts = view_parts(&read, OBJECT.saturating_sub(BEFORE), OBJECT + AFTER, 2);
-        assert_eq!(
-            parts,
-            vec![ViewPart {
-                view: VIEW,
-                parent: PARENT,
-                children: CHILDREN,
-                holder: HOLDER
-            }]
-        );
-        // Searching only before the object, as the walk did, misses the part.
-        assert!(view_parts(&read, OBJECT - 0x800, OBJECT, 2).is_empty());
-        assert_eq!(bounds_after_parent(PARENT), 0x1C8);
-        assert_eq!(bounds_fit(&read, &parts[0]), Some(true));
-    }
-
-    #[test]
-    fn nfr6_a_view_part_needs_its_parent_to_list_it_and_a_second_part_leaves_it_unknown() {
-        let mut words = browser_window([0, 0, 1440, 824], [0, 0, 1440, 824]);
-        // A parent that does not list the view is no confirmation.
-        words.retain(|(address, _)| *address != LISTS + 0x108);
-        let read = memory(&words);
-        assert_eq!(view_part_at(&read, VIEW, CHILDREN), None);
-        // Two view parts in reach: the caller takes neither.
-        let mut words = browser_window([0, 0, 1440, 824], [0, 0, 1440, 824]);
-        let other = OBJECT + 0x900;
-        words.extend([
-            (other + PARENT, HOLDER),
-            (other + CHILDREN, LISTS + 0x200),
-            (other + CHILDREN + 8, LISTS + 0x208),
-            (LISTS + 0x200, 0x70_0000),
-            (0x70_0000 + PARENT, other),
-            (LISTS + 0x110, other),
-            (HOLDER + CHILDREN + 8, LISTS + 0x118),
-        ]);
-        let read = memory(&words);
-        assert_eq!(
-            view_parts(&read, OBJECT.saturating_sub(BEFORE), OBJECT + AFTER, 2).len(),
-            2
-        );
-    }
-
-    #[test]
-    fn nfr6_view_bounds_outside_the_parent_refute_the_fields() {
-        let part = ViewPart {
-            view: VIEW,
-            parent: PARENT,
-            children: CHILDREN,
-            holder: HOLDER,
-        };
-        let read = memory(&browser_window([0, 40, 1440, 824], [0, 0, 1440, 824]));
-        assert_eq!(bounds_fit(&read, &part), Some(false));
-        // A view that is not laid out yet neither confirms nor refutes.
-        let read = memory(&browser_window([0, 0, 0, 0], [0, 0, 1440, 824]));
-        assert_eq!(bounds_fit(&read, &part), None);
-    }
-
-    #[test]
-    fn nfr6_a_child_rivet_added_names_its_parent_at_the_parent_field() {
-        const CHILD: usize = 0x80_0000;
-        let mut words = browser_window([0, 0, 1440, 824], [0, 0, 1440, 824]);
-        words.extend([
-            (CHILD, 0x3333),
-            (CHILD + PARENT, VIEW),
-            // Another word of the child that holds the parent but has no list after it.
-            (CHILD + 0x40, VIEW),
-            (LISTS + 16, CHILD),
-            (VIEW + CHILDREN + 8, LISTS + 24),
-        ]);
-        let read = memory(&words);
-        assert_eq!(
-            fields_from_child(&read, VIEW, CHILD),
-            vec![(PARENT, CHILDREN)]
-        );
-        // Before the child is listed, nothing is learned from it.
-        words.retain(|(address, _)| *address != VIEW + CHILDREN + 8);
-        words.push((VIEW + CHILDREN + 8, LISTS + 16));
-        let read = memory(&words);
-        assert!(fields_from_child(&read, VIEW, CHILD).is_empty());
     }
 
     #[test]
