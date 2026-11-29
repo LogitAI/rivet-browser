@@ -502,6 +502,25 @@ pub const FIELDS: &[Field] = &[
             "omnibox.allocate",
         ]),
     ),
+    // Typed text and suggestions, from the autocomplete the browser keeps for the profile.
+    f("suggest.browser_context", Kind::Function(Bytes::Check)),
+    f(
+        "suggest.classifier_for_profile",
+        Kind::Function(Bytes::Check),
+    ),
+    f("suggest.classifier_controller", V),
+    f("suggest.classifier_scheme", V),
+    f("suggest.input_new", Kind::Function(Bytes::Check)),
+    f("suggest.input_page_argument", V),
+    f("suggest.input_drop", Kind::Function(Bytes::Check)),
+    f("suggest.input_prevent_inline", V),
+    f("suggest.input_omit_asynchronous", V),
+    f("suggest.start", Kind::Function(Bytes::Check)),
+    f("suggest.controller_published_result", V),
+    f("suggest.match_size", V),
+    f("suggest.match_destination", V),
+    f("suggest.match_contents", V),
+    f("suggest.match_description", V),
     // The security chip: the page's security level and the page info bubble it opens.
     f("page_info.security_level", Kind::Function(Bytes::Check)),
     f("page_info.show_dialog", Kind::Function(Bytes::Check)),
@@ -1065,6 +1084,7 @@ mod tests {
             "developer colours",
             "tab groups",
             "address suggestions",
+            "address bar functions",
             "security chip",
             "page tools",
             "bubble anchor",
@@ -1090,6 +1110,7 @@ mod tests {
         assert!(build["tabs"]["groups"] == false);
         assert_eq!(build["tabs"]["get_group"], ABSENT);
         assert!(build["omnibox"].is_null());
+        assert!(build["suggest"].is_null());
         assert!(build["page_info"].is_null());
         assert!(build["page_tools"].is_null());
         assert!(build["bubble_anchor"].is_null());
@@ -1220,6 +1241,40 @@ mod tests {
         .unwrap();
         assert_eq!(made.row["build"]["tabs"]["new_tab_prologue"], "");
         assert_eq!(made.notes.len(), 1);
+    }
+
+    #[test]
+    fn fr12_suggestions_from_the_browser_autocomplete_leave_the_older_part_off_unnamed() {
+        let mut found = window_values();
+        let mut next = 0x0500_0000u64;
+        for field in FIELDS
+            .iter()
+            .filter(|field| field.path.starts_with("suggest."))
+        {
+            let value = match field.kind {
+                Kind::Function(_) => {
+                    next += 0x100;
+                    next
+                }
+                _ => 0x2,
+            };
+            found.values.insert(field.path.to_owned(), value);
+        }
+        let made = assemble(&edge(), &found, &Fake { no_hook: vec![] }).unwrap();
+        assert!(!made.off.contains_key("address suggestions"));
+        // The older part needs constructors no description reads, and it is not needed here.
+        assert!(!made.off.contains_key("address bar functions"));
+        let build = &made.row["build"];
+        assert!(build["omnibox"].is_null());
+        assert_eq!(build["suggest"]["input_page_argument"], "0x2");
+        assert_eq!(build["suggest"]["browser_context"][0], "0x5000100");
+        assert!(!build["suggest"]["start"][1].as_str().unwrap().is_empty());
+        // Without its constructor the part is off and named, and so is the older one.
+        found.values.remove("suggest.input_new");
+        let made = assemble(&edge(), &found, &Fake { no_hook: vec![] }).unwrap();
+        assert!(made.off.contains_key("address suggestions"));
+        assert!(made.off.contains_key("address bar functions"));
+        assert!(made.row["build"]["suggest"].is_null());
     }
 
     #[test]

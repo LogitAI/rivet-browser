@@ -224,6 +224,55 @@ pub enum How {
         up: u32,
         lead: u32,
     },
+    /// What `AutocompleteClassifier::Classify`, which another value found, builds, reads and calls
+    /// around its one call to `AutocompleteController::Start`, `start`, which another value found.
+    /// See `classify_reads`.
+    ClassifyRead {
+        function: String,
+        start: String,
+        read: ClassifyPart,
+    },
+    /// What the copy assignment of `AutocompleteMatch`, which another value found, assigns. See
+    /// `match_assign_reads`.
+    MatchAssignRead { function: String, read: MatchPart },
+}
+
+/// What a `classify_read` description reads.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ClassifyPart {
+    /// Where the classifier keeps its `AutocompleteController`.
+    Controller,
+    /// Where the classifier keeps its `AutocompleteSchemeClassifier`.
+    SchemeClassifier,
+    /// The `AutocompleteInput` constructor it calls.
+    InputNew,
+    /// The argument that constructor takes the page classification in, counting `this` as 0.
+    InputPageArgument,
+    /// The `AutocompleteInput` destructor.
+    InputDrop,
+    /// Where the input keeps `prevent_inline_autocomplete_`.
+    PreventInline,
+    /// Where the input keeps `omit_asynchronous_matches_`.
+    OmitAsynchronous,
+    /// Where the controller keeps `published_result_`.
+    PublishedResult,
+    /// The copy assignment of `AutocompleteMatch`.
+    MatchAssign,
+}
+
+/// What a `match_assign_read` description reads.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MatchPart {
+    /// Where a match keeps `destination_url`.
+    Destination,
+    /// Where a match keeps `contents`.
+    Contents,
+    /// Where a match keeps `description`.
+    Description,
+    /// The size of a match.
+    Size,
 }
 
 /// Which table of a views object a class description means.
@@ -276,6 +325,11 @@ pub enum Step {
     /// The first function this one calls or jumps to directly, `__security_check_cookie` left
     /// out. A wrapper that passes its arguments on reaches its target first. Must be `true`.
     FirstBranch(bool),
+    /// Of the callers of this one, each taken up through its sole callers as `sole_caller` takes
+    /// it, at most `sole` times, the one called from the most places, when it has at least `lead`
+    /// times as many call sites as the next one. A small getter an optimiser inlined into one
+    /// large caller still has its own copy, which only the function above it calls.
+    MostCallersLeadAbove { lead: u32, sole: u32 },
 }
 
 impl Step {
@@ -321,6 +375,10 @@ impl How {
                 calls, called_by, ..
             } => calls.iter().chain(called_by).map(String::as_str).collect(),
             How::MostCalledAbove { function, .. } => function.iter().map(String::as_str).collect(),
+            How::ClassifyRead {
+                function, start, ..
+            } => vec![function, start],
+            How::MatchAssignRead { function, .. } => vec![function],
         }
     }
 }
@@ -1037,6 +1095,568 @@ fn covers(loads: &[(i64, i64)], from: i64) -> bool {
     })
 }
 
+/// The stack pointer, by its number in an instruction.
+const STACK_REGISTER: u8 = 4;
+/// The argument `AutocompleteClassifier::Classify` takes its `AutocompleteMatch*` in, counting
+/// `this` as 0: `Classify(text, in_keyword_mode, allow_exact_keyword_match, page_classification,
+/// match, alternate_nav_url)`.
+const CLASSIFY_MATCH_ARGUMENT: i64 = 5;
+/// How far apart `AutocompleteMatch` keeps `contents`, `contents_class`, `description`,
+/// `description_class`, `description_for_shortcuts` and `description_class_for_shortcuts`: each
+/// string and each list of classifications is three words.
+const MATCH_TEXT_STEP: i64 = 0x18;
+
+/// What a register holds, as the autocomplete readers follow it through a body.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Held {
+    /// `this`, as it came in `rcx`.
+    This,
+    /// The address `rsp + offset` after the prologue: an object on the stack.
+    Stack(i64),
+    /// A number.
+    Number(i64),
+    /// An argument the caller passed on its stack, counting `this` as 0.
+    Argument(i64),
+    /// The member of `this` at the offset, loaded whole.
+    Member(i64),
+    /// The address of the member of `this` at the offset.
+    MemberOf(i64),
+}
+
+/// What an autocomplete reader sees a body do, in the order of its code.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Seen {
+    /// A direct call, with what `rcx`, `rdx` and `r8` held.
+    Call {
+        target: u32,
+        rcx: Option<Held>,
+        rdx: Option<Held>,
+        r8: Option<Held>,
+    },
+    /// A one-byte store of `value` into memory addressed from `base` plus `displacement`.
+    StoreByte {
+        base: Option<Held>,
+        displacement: i64,
+        value: Option<Held>,
+    },
+    /// A load of eight bytes of the member of `this` at the offset.
+    LoadThis(i64),
+    /// A memory operand addressed from a register that holds the member of `this` at `member`.
+    /// `multiplied` is the factor when the instruction is `imul reg, [memory], factor`.
+    FromMember {
+        member: i64,
+        displacement: i64,
+        multiplied: Option<i64>,
+    },
+    /// `add reg, [this + member]` while `reg` held the number.
+    AddedTo { member: i64, number: i64 },
+    /// `imul reg, [memory], factor`.
+    Multiplied(i64),
+    /// A displacement from a register in a memory operand, or the offset of a member of `this`
+    /// whose address a register takes.
+    Offset(i64),
+}
+
+/// The opcode of an instruction of the one-byte map and where it is, after its legacy prefixes
+/// and REX byte, with that REX byte.
+fn opcode_of(bytes: &[u8]) -> Option<(u8, u8, usize)> {
+    let mut at = 0;
+    while matches!(
+        *bytes.get(at)?,
+        0x66 | 0xF3 | 0xF2 | 0xF0 | 0x26 | 0x2E | 0x36 | 0x3E | 0x64 | 0x65 | 0x67
+    ) {
+        at += 1;
+    }
+    let mut rex = 0;
+    if bytes.get(at)? & 0xF0 == 0x40 {
+        rex = bytes[at];
+        at += 1;
+    }
+    Some((rex, *bytes.get(at)?, at))
+}
+
+/// The immediate value of an instruction, read as a signed number of its size.
+fn immediate_of(bytes: &[u8]) -> Option<i64> {
+    let (at, size) = x64::decode_body(bytes)?.immediate?;
+    let raw = bytes.get(at..at + size)?;
+    Some(match size {
+        1 => i64::from(raw[0] as i8),
+        2 => i64::from(i16::from_le_bytes(raw.try_into().ok()?)),
+        4 => i64::from(i32::from_le_bytes(raw.try_into().ok()?)),
+        8 => i64::from_le_bytes(raw.try_into().ok()?),
+        _ => return None,
+    })
+}
+
+/// How many bytes the prologue moves `rsp` by: its pushes, then `sub rsp, size`. `None` when the
+/// body starts some other way.
+fn frame_bytes(ops: &[(u32, Vec<u8>)]) -> Option<i64> {
+    let mut pushes = 0;
+    for (_, bytes) in ops.iter().take(16) {
+        match bytes.as_slice() {
+            [0x50..=0x57] | [0x41, 0x50..=0x57] => pushes += 1,
+            [0x48, 0x81, 0xEC, ..] | [0x48, 0x83, 0xEC, _] => {
+                return Some(pushes * 8 + immediate_of(bytes)?);
+            }
+            _ => return None,
+        }
+    }
+    None
+}
+
+/// What a body does that the autocomplete readers look at, following the registers that hold
+/// `this`, objects on the stack, numbers, the caller's stack arguments and members of `this`. A
+/// call ends every register a call may change, and leaves `rax` unknown. A `pop` changes nothing:
+/// pops come before a return, and the code after a return goes on from a jump made earlier.
+fn seen_in(ops: &[(u32, Vec<u8>)]) -> Vec<Seen> {
+    let frame = frame_bytes(ops);
+    let mut held: BTreeMap<u8, Held> = BTreeMap::from([(THIS_REGISTER, Held::This)]);
+    let mut seen = Vec::new();
+    for (at, bytes) in ops {
+        let Some((rex, opcode, opcode_at)) = opcode_of(bytes) else {
+            continue;
+        };
+        let wide = rex & 8 != 0;
+        let low = (opcode & 7) | ((rex & 1) << 3);
+        if opcode == 0xE8 && bytes.len() == 5 && opcode_at == 0 {
+            let relative = i32::from_le_bytes(bytes[1..5].try_into().expect("four bytes"));
+            if let Ok(target) = u32::try_from(i64::from(*at) + 5 + i64::from(relative)) {
+                seen.push(Seen::Call {
+                    target,
+                    rcx: held.get(&THIS_REGISTER).copied(),
+                    rdx: held.get(&ARGUMENT_REGISTER).copied(),
+                    r8: held.get(&8).copied(),
+                });
+            }
+            held.retain(|register, _| !CALL_CHANGES.contains(register));
+            continue;
+        }
+        match opcode {
+            // `pop`, which only an epilogue has.
+            0x58..=0x5F => continue,
+            // `mov r8, imm8`. Without a REX byte, 4 to 7 are the high bytes of the first four.
+            0xB0..=0xB7 => {
+                match (rex != 0 || opcode < 0xB4, immediate_of(bytes)) {
+                    (true, Some(value)) => held.insert(low, Held::Number(value & 0xFF)),
+                    _ => held.remove(&(opcode & 3)),
+                };
+                continue;
+            }
+            // `mov r32, imm32`, which clears the upper half, or `mov r64, imm64`.
+            0xB8..=0xBF => {
+                match immediate_of(bytes) {
+                    Some(value) if wide => held.insert(low, Held::Number(value)),
+                    Some(value) => held.insert(low, Held::Number(value & 0xFFFF_FFFF)),
+                    None => held.remove(&low),
+                };
+                continue;
+            }
+            _ => {}
+        }
+        let Some(mut code) = Coded::read(bytes) else {
+            continue;
+        };
+        if code.map == 0 && code.vex.is_none() && matches!(opcode, 0x69 | 0x6B) {
+            code.modrm = Some(opcode_at + 1);
+        }
+        let operand = code.operand(bytes);
+        if code.calls(operand) {
+            held.retain(|register, _| !CALL_CHANGES.contains(register));
+            continue;
+        }
+        let Some(operand) = operand else {
+            continue;
+        };
+        let memory = operand.mode != 3;
+        let base = match (memory, operand.base) {
+            (true, Some(STACK_REGISTER)) => Some(Held::Stack(0)),
+            (true, Some(register)) => held.get(&register).copied(),
+            _ => None,
+        };
+        let displacement = operand.displacement;
+        if memory && operand.base.is_some() {
+            seen.push(Seen::Offset(displacement));
+        }
+        if let Some(Held::Member(member)) = base {
+            let multiplied = match opcode {
+                0x69 | 0x6B if code.map == 0 => immediate_of(bytes),
+                _ => None,
+            };
+            seen.push(Seen::FromMember {
+                member,
+                displacement,
+                multiplied,
+            });
+        }
+        let source = held.get(&operand.reg).copied();
+        let written: Option<(u8, Option<Held>)> = match (code.map, opcode, memory) {
+            (0, 0x88, true) => {
+                // Without a REX byte, 4 to 7 are the high bytes of the first four registers.
+                let value = (rex != 0 || operand.reg < 4).then_some(source).flatten();
+                seen.push(Seen::StoreByte {
+                    base,
+                    displacement,
+                    value,
+                });
+                None
+            }
+            (0, 0xC6, true) => {
+                let value = immediate_of(bytes).map(|value| Held::Number(value & 0xFF));
+                seen.push(Seen::StoreByte {
+                    base,
+                    displacement,
+                    value,
+                });
+                None
+            }
+            // `mov` from one register to another: a 32-bit one keeps only a number.
+            (0, 0x89 | 0x8B, false) => {
+                let (from, to) = match opcode {
+                    0x89 => (operand.reg, operand.base),
+                    _ => (operand.base.unwrap_or(0), Some(operand.reg)),
+                };
+                let value = held.get(&from).copied();
+                let value = match wide {
+                    true => value,
+                    false => value.filter(|value| matches!(value, Held::Number(_))),
+                };
+                to.map(|to| (to, value))
+            }
+            (0, 0x8B, true) => {
+                let value = match base {
+                    Some(Held::This) if wide => {
+                        seen.push(Seen::LoadThis(displacement));
+                        Some(Held::Member(displacement))
+                    }
+                    Some(Held::Stack(0)) if wide => frame
+                        .map(|frame| displacement - frame - 8)
+                        .filter(|from| *from >= 0 && from % 8 == 0)
+                        .map(|from| Held::Argument(from / 8)),
+                    _ => None,
+                };
+                Some((operand.reg, value))
+            }
+            (0, 0x8D, true) => {
+                let value = match base {
+                    Some(Held::Stack(offset)) => Some(Held::Stack(offset + displacement)),
+                    Some(Held::This) => {
+                        seen.push(Seen::Offset(displacement));
+                        Some(Held::MemberOf(displacement))
+                    }
+                    _ => None,
+                };
+                Some((operand.reg, value))
+            }
+            (0, 0x03, true) if wide => {
+                if let (Some(Held::This), Some(Held::Number(number))) = (base, source) {
+                    seen.push(Seen::AddedTo {
+                        member: displacement,
+                        number,
+                    });
+                }
+                Some((operand.reg, None))
+            }
+            // `add` of two registers: `this` and a number make the address of a member.
+            (0, 0x01 | 0x03, false) if wide => {
+                let (to, from) = match opcode {
+                    0x01 => (operand.base.unwrap_or(0), operand.reg),
+                    _ => (operand.reg, operand.base.unwrap_or(0)),
+                };
+                let value = match (held.get(&to).copied(), held.get(&from).copied()) {
+                    (Some(Held::This), Some(Held::Number(number)))
+                    | (Some(Held::Number(number)), Some(Held::This)) => {
+                        seen.push(Seen::Offset(number));
+                        Some(Held::MemberOf(number))
+                    }
+                    _ => None,
+                };
+                Some((to, value))
+            }
+            (0, 0x69 | 0x6B, _) => {
+                if memory {
+                    if let Some(factor) = immediate_of(bytes) {
+                        seen.push(Seen::Multiplied(factor));
+                    }
+                }
+                Some((operand.reg, None))
+            }
+            // `xor` of a register with itself makes zero.
+            (0, 0x31 | 0x33, false) if operand.base == Some(operand.reg) => {
+                Some((operand.reg, Some(Held::Number(0))))
+            }
+            // `mov r64, simm32` and `mov r32, imm32` into a register.
+            (0, 0xC7, false) => {
+                let value = immediate_of(bytes).map(|value| match wide {
+                    true => value,
+                    false => value & 0xFFFF_FFFF,
+                });
+                operand.base.map(|to| (to, value.map(Held::Number)))
+            }
+            // `or r64, -1`, another way to write all ones.
+            (0, 0x83, false) if wide && operand.reg & 7 == 1 && immediate_of(bytes) == Some(-1) => {
+                operand.base.map(|to| (to, Some(Held::Number(-1))))
+            }
+            _ => {
+                for register in code.written(Some(operand)).into_iter().flatten() {
+                    held.remove(&register);
+                }
+                None
+            }
+        };
+        if let Some((register, value)) = written {
+            match value {
+                Some(value) => held.insert(register, value),
+                None => held.remove(&register),
+            };
+        }
+    }
+    seen
+}
+
+/// What `AutocompleteClassifier::Classify` shows of the classifier, the input it builds and the
+/// controller it starts.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct ClassifyReads {
+    controller: i64,
+    scheme_classifier: i64,
+    input_new: u32,
+    page_argument: u64,
+    input_drop: u32,
+    prevent_inline: i64,
+    omit_asynchronous: i64,
+    published_result: i64,
+    match_assign: u32,
+}
+
+/// Reads `AutocompleteClassifier::Classify` as its source writes it:
+///
+/// ```text
+/// AutocompleteInput input(text, page_classification, *scheme_classifier_);
+/// input.set_prevent_inline_autocomplete(true);
+/// input.set_in_keyword_mode(in_keyword_mode);
+/// input.set_allow_exact_keyword_match(allow_exact_keyword_match);
+/// input.set_omit_asynchronous_matches(true);
+/// controller_->Start(input);
+/// auto* default_match = controller_->result().default_match();
+/// ...
+/// *match = *default_match;
+/// ```
+///
+/// The one call to `start` takes the controller, a member of `this`, and the input, an object on
+/// the stack. The constructor is the last call before it that takes the input as `this`, and the
+/// destructor the first one after it. The scheme classifier is the one member of `this` loaded
+/// between the call before the constructor and the constructor. A constructor that takes a cursor
+/// position first gets `std::u16string::npos`, all ones, in `r8`, and the page classification
+/// after it. The two flags set to true are the two one-byte stores of 1 into the input between
+/// the constructor and `start`: `prevent_inline_autocomplete_` first, `omit_asynchronous_matches_`
+/// last. Right after `start`, `published_result_` is read from the controller: as the address the
+/// call to `default_match` gets, the controller plus a number, or as its first word. Where that
+/// call is inlined, the code multiplies the vector's second word, its size, by the size of a
+/// match, and the vector starts a word before it. The copy assignment is the first call after
+/// `start` whose `this` is the `match` argument.
+fn classify_reads(ops: &[(u32, Vec<u8>)], start: u32) -> Result<ClassifyReads, String> {
+    let seen = seen_in(ops);
+    // Each call: where it is among what was seen, its target, and what `rcx`, `rdx` and `r8` held.
+    type Call = (usize, u32, Option<Held>, Option<Held>, Option<Held>);
+    let calls: Vec<Call> = seen
+        .iter()
+        .enumerate()
+        .filter_map(|(index, each)| match *each {
+            Seen::Call {
+                target,
+                rcx,
+                rdx,
+                r8,
+            } => Some((index, target, rcx, rdx, r8)),
+            _ => None,
+        })
+        .collect();
+    let starts: Vec<&Call> = calls.iter().filter(|call| call.1 == start).collect();
+    let [only] = starts.as_slice() else {
+        return Err(format!("{} calls to start, not one", starts.len()));
+    };
+    let (at_start, _, on, given, _) = **only;
+    let controller = match on {
+        Some(Held::Member(member)) => member,
+        other => return Err(format!("start runs on {other:?}, not on a member of this")),
+    };
+    let input = match given {
+        Some(Held::Stack(offset)) => offset,
+        other => {
+            return Err(format!(
+                "start is given {other:?}, not an object on the stack"
+            ))
+        }
+    };
+    let &(new_at, input_new, _, _, r8) = calls
+        .iter().rfind(|call| call.0 < at_start && call.2 == Some(Held::Stack(input)))
+        .ok_or("no call before start builds the input")?;
+    let page_argument = match r8 {
+        Some(Held::Number(-1)) => 3,
+        _ => 2,
+    };
+    let previous = calls
+        .iter()
+        .filter(|call| call.0 < new_at)
+        .map(|call| call.0)
+        .next_back()
+        .map_or(0, |index| index + 1);
+    let schemes: BTreeSet<i64> = seen[previous..new_at]
+        .iter()
+        .filter_map(|each| match *each {
+            Seen::LoadThis(member) => Some(member),
+            _ => None,
+        })
+        .collect();
+    let scheme_classifier = one(&schemes, "members of this loaded before the input is built")?;
+    let flags: Vec<i64> = seen[new_at + 1..at_start]
+        .iter()
+        .filter_map(|each| match *each {
+            Seen::StoreByte {
+                base: Some(Held::Stack(offset)),
+                displacement,
+                value: Some(Held::Number(1)),
+            } => Some(offset + displacement - input),
+            _ => None,
+        })
+        .collect();
+    let [prevent_inline, omit_asynchronous] = flags.as_slice() else {
+        return Err(format!(
+            "{} stores of true into the input before start, not two",
+            flags.len()
+        ));
+    };
+    let mut published_result = None;
+    for each in &seen[at_start + 1..] {
+        match *each {
+            Seen::Call { .. } => break,
+            Seen::AddedTo { member, number } if member == controller => {
+                published_result = Some(number);
+                break;
+            }
+            Seen::FromMember {
+                member,
+                displacement,
+                multiplied,
+            } if member == controller => {
+                published_result = Some(match multiplied {
+                    Some(_) => displacement - 8,
+                    None => displacement,
+                });
+                break;
+            }
+            _ => {}
+        }
+    }
+    let published_result =
+        published_result.ok_or("the controller's result is not read right after start")?;
+    let after: Vec<&Call> = calls.iter().filter(|call| call.0 > at_start).collect();
+    let input_drop = after
+        .iter()
+        .find(|call| call.2 == Some(Held::Stack(input)))
+        .map(|call| call.1)
+        .ok_or("no call after start takes the input")?;
+    let match_assign = after
+        .iter()
+        .find(|call| call.2 == Some(Held::Argument(CLASSIFY_MATCH_ARGUMENT)))
+        .map(|call| call.1)
+        .ok_or("no call after start takes the match argument")?;
+    Ok(ClassifyReads {
+        controller,
+        scheme_classifier,
+        input_new,
+        page_argument,
+        input_drop,
+        prevent_inline: *prevent_inline,
+        omit_asynchronous: *omit_asynchronous,
+        published_result,
+        match_assign,
+    })
+}
+
+/// What the copy assignment of `AutocompleteMatch` shows of a match.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct MatchReads {
+    destination: i64,
+    contents: i64,
+    description: i64,
+    size: i64,
+}
+
+/// Reads `AutocompleteMatch::operator=(const AutocompleteMatch&)`, which assigns the members in
+/// the order the class declares them. Its member calls take the address of a member of `this`.
+/// The first one assigns `fill_into_edit`, a `std::u16string`. The first member call to another
+/// function assigns `destination_url`, the first `GURL`, since only strings and plain values come
+/// before it. `contents`, `contents_class`, `description`, `description_class`,
+/// `description_for_shortcuts` and `description_class_for_shortcuts` follow each other three
+/// words apart: strings assigned by the string function and lists of classifications by another,
+/// six calls in a row, and only once. `duplicate_matches` is a `std::vector<AutocompleteMatch>`
+/// whose end is its size times the size of a match: that factor is larger than every member
+/// offset the function uses, and no other factor is.
+fn match_assign_reads(ops: &[(u32, Vec<u8>)]) -> Result<MatchReads, String> {
+    let seen = seen_in(ops);
+    let members: Vec<(i64, u32)> = seen
+        .iter()
+        .filter_map(|each| match *each {
+            Seen::Call {
+                target,
+                rcx: Some(Held::MemberOf(member)),
+                ..
+            } => Some((member, target)),
+            _ => None,
+        })
+        .collect();
+    let &(_, string) = members.first().ok_or("it makes no call on a member")?;
+    let destination = members
+        .iter()
+        .find(|(_, target)| *target != string)
+        .map(|(member, _)| *member)
+        .ok_or("every member call assigns a string")?;
+    let mut runs = BTreeSet::new();
+    for (index, window) in members.windows(6).enumerate() {
+        let (first, list) = (window[0].0, window[1].1);
+        let fits = list != string
+            && window.iter().enumerate().all(|(step, (member, target))| {
+                *member == first + MATCH_TEXT_STEP * step as i64
+                    && *target == if step % 2 == 0 { string } else { list }
+            });
+        if fits {
+            runs.insert((first, index));
+        }
+    }
+    let contents = match runs.len() {
+        1 => runs.iter().next().map(|run| run.0).unwrap_or_default(),
+        count => {
+            return Err(format!(
+                "{count} runs of three strings with their classifications, not one"
+            ))
+        }
+    };
+    let largest = seen
+        .iter()
+        .filter_map(|each| match *each {
+            Seen::Offset(offset) => Some(offset),
+            _ => None,
+        })
+        .chain(members.iter().map(|(member, _)| *member))
+        .max()
+        .ok_or("it uses no member")?;
+    let sizes: BTreeSet<i64> = seen
+        .iter()
+        .filter_map(|each| match *each {
+            Seen::Multiplied(factor) if factor > largest => Some(factor),
+            _ => None,
+        })
+        .collect();
+    let size = one(&sizes, "factors larger than every member offset")?;
+    Ok(MatchReads {
+        destination,
+        contents,
+        description: contents + 2 * MATCH_TEXT_STEP,
+        size,
+    })
+}
+
 impl Finder<'_, '_, '_> {
     fn value(&mut self, path: &str) -> Result<u64, String> {
         if let Some(done) = self.done.get(path) {
@@ -1251,7 +1871,50 @@ impl Finder<'_, '_, '_> {
                 };
                 self.most_called_above(start, *up, *lead).map(u64::from)
             }
+            How::ClassifyRead {
+                function,
+                start,
+                read,
+            } => {
+                let (function, start) = (self.need(function)?, self.need(start)?);
+                let reads = classify_reads(&self.body(function)?, start)?;
+                let offset = |value: i64| {
+                    u64::try_from(value).map_err(|_| format!("{value:#x} is no member offset"))
+                };
+                match read {
+                    ClassifyPart::Controller => offset(reads.controller),
+                    ClassifyPart::SchemeClassifier => offset(reads.scheme_classifier),
+                    ClassifyPart::InputNew => Ok(u64::from(reads.input_new)),
+                    ClassifyPart::InputPageArgument => Ok(reads.page_argument),
+                    ClassifyPart::InputDrop => Ok(u64::from(reads.input_drop)),
+                    ClassifyPart::PreventInline => offset(reads.prevent_inline),
+                    ClassifyPart::OmitAsynchronous => offset(reads.omit_asynchronous),
+                    ClassifyPart::PublishedResult => offset(reads.published_result),
+                    ClassifyPart::MatchAssign => Ok(u64::from(reads.match_assign)),
+                }
+            }
+            How::MatchAssignRead { function, read } => {
+                let function = self.need(function)?;
+                let reads = match_assign_reads(&self.body(function)?)?;
+                let value = match read {
+                    MatchPart::Destination => reads.destination,
+                    MatchPart::Contents => reads.contents,
+                    MatchPart::Description => reads.description,
+                    MatchPart::Size => reads.size,
+                };
+                u64::try_from(value).map_err(|_| format!("{value:#x} is no member offset"))
+            }
         }
+    }
+
+    /// The instructions of a function, as `walk` reads a listed one, each with its address.
+    fn body(&self, function: u32) -> Result<Vec<(u32, Vec<u8>)>, String> {
+        let mut ops = Vec::new();
+        self.walk(function, WALK_MOST, false, |op| {
+            ops.push((op.at, op.bytes.to_vec()));
+            true
+        })?;
+        Ok(ops)
     }
 
     /// Of the functions `up` levels of callers above `start`, the one called from the most places,
@@ -1607,24 +2270,44 @@ impl Finder<'_, '_, '_> {
         self.function_at(target) == Some(function)
     }
 
+    /// The function that calls `function` from its only call site, then the one that calls that
+    /// one, up to `times` times, while nothing takes the address of the one reached.
+    fn sole_caller_up(&self, function: u32, times: u32) -> u32 {
+        let mut at = function;
+        for _ in 0..times {
+            let sites = self.call_sites(at);
+            let [site] = sites.as_slice() else {
+                break;
+            };
+            if self.address_taken(at) {
+                break;
+            }
+            match self.function_at(*site) {
+                Some(caller) if caller != at => at = caller,
+                _ => break,
+            }
+        }
+        at
+    }
+
     fn step(&mut self, function: u32, step: &Step) -> Result<u32, String> {
         match *step {
-            Step::SoleCaller(times) => {
-                let mut at = function;
-                for _ in 0..times {
-                    let sites = self.call_sites(at);
-                    let [site] = sites.as_slice() else {
-                        break;
-                    };
-                    if self.address_taken(at) {
-                        break;
-                    }
-                    match self.function_at(*site) {
-                        Some(caller) if caller != at => at = caller,
-                        _ => break,
-                    }
-                }
-                Ok(at)
+            Step::SoleCaller(times) => Ok(self.sole_caller_up(function, times)),
+            Step::MostCallersLeadAbove { lead, sole } => {
+                // Two callers that lead up to the same function count it once.
+                let counted: BTreeSet<(usize, u32)> = self
+                    .callers(function)
+                    .into_iter()
+                    .map(|caller| self.sole_caller_up(caller, sole))
+                    .map(|above| (self.call_sites(above).len(), above))
+                    .collect();
+                leader(counted.into_iter().collect(), lead).map_err(|counts| match counts {
+                    None => "no callers".into(),
+                    Some((first, second)) => format!(
+                        "no caller leads by {lead} times once taken up through sole callers: \
+                         {first} call sites against {second}"
+                    ),
+                })
             }
             Step::OnlyCallerAtMostBytes(bytes) => {
                 let small: BTreeSet<u32> = self
@@ -2412,8 +3095,36 @@ fn verified_values(verified: &Value) -> BTreeMap<String, u64> {
 
 /// Values a verified row may keep only under another path, as the same function in a part made
 /// before the value had its own. A row from before the security chip had a part of its own keeps
-/// the page info function with the address bar's.
-const SAME_AS: &[(&str, &str)] = &[("page_info.show_dialog", "omnibox.show_page_info")];
+/// the page info function with the address bar's, and a row from before the suggestions used the
+/// browser's own autocomplete keeps the functions and members both parts read with the address
+/// bar's. The input constructor is left out: the one `Classify` calls may be the one that takes a
+/// cursor position, which the older part's constructor calls.
+const SAME_AS: &[(&str, &str)] = &[
+    ("page_info.show_dialog", "omnibox.show_page_info"),
+    ("suggest.browser_context", "omnibox.browser_context"),
+    (
+        "suggest.classifier_for_profile",
+        "omnibox.classifier_for_profile",
+    ),
+    ("suggest.start", "omnibox.start"),
+    ("suggest.input_drop", "omnibox.input_drop"),
+    (
+        "suggest.input_prevent_inline",
+        "omnibox.input_prevent_inline",
+    ),
+    (
+        "suggest.input_omit_asynchronous",
+        "omnibox.input_omit_asynchronous",
+    ),
+    (
+        "suggest.controller_published_result",
+        "omnibox.controller_published_result",
+    ),
+    ("suggest.match_size", "omnibox.match_size"),
+    ("suggest.match_destination", "omnibox.match_destination"),
+    ("suggest.match_contents", "omnibox.match_contents"),
+    ("suggest.match_description", "omnibox.match_description"),
+];
 
 /// Every number of a row part, by path, as `row_recipe::number` reads it.
 fn numbers(path: &str, value: &Value, out: &mut BTreeMap<String, u64>) {
@@ -3709,6 +4420,20 @@ mod tests {
     }
 
     #[test]
+    fn fr12_every_value_of_the_suggestions_part_is_described() {
+        let all = descriptions().unwrap();
+        let fields: Vec<&str> = crate::row_make::FIELDS
+            .iter()
+            .map(|field| field.path)
+            .filter(|path| path.starts_with("suggest."))
+            .collect();
+        assert_eq!(fields.len(), 15);
+        for path in fields {
+            assert!(all.iter().any(|each| each.path == path), "{path}");
+        }
+    }
+
+    #[test]
     fn nfr6_the_ways_to_open_an_address_are_described_and_the_checked_in_rows_are_read() {
         let all = descriptions().unwrap();
         for path in [
@@ -3787,7 +4512,7 @@ mod tests {
         assert_eq!(score.wrong(), 1);
         assert_eq!(score.groups[WINDOW].hit, 2);
         assert_eq!(
-            score.groups["address suggestions"].wrong,
+            score.groups["address bar functions"].wrong,
             ["omnibox.classify: found 0x63cd11, verified 0x63cd10"]
         );
         assert_eq!(
@@ -4783,5 +5508,297 @@ mod tests {
         assert_eq!(found.values["app_window.request_focus_slot"], 49);
         assert!(found.not_found["no_slot"].starts_with("no slots"));
         assert!(found.not_found["not_held"].contains("none of the texts"));
+    }
+
+    #[test]
+    fn nfr6_a_caller_is_taken_up_through_its_sole_callers_before_its_lead_is_read() {
+        // The factory at 0x101000 uses the service name. Its getter at 0x101100 is called only by
+        // 0x101300, which ten places call. A large function at 0x101200, which inlines another copy
+        // of the getter, calls the factory too, and only 0x101400 calls it.
+        let mut parts = vec![
+            (0x101000, user(0x101000, 0x201000)),
+            (0x101100, caller(0x101100, 0x101000)),
+            (0x101200, caller(0x101200, 0x101000)),
+            (0x101300, caller(0x101300, 0x101100)),
+            (0x101400, caller(0x101400, 0x101200)),
+            (0x201000, text("AutocompleteClassifier")),
+        ];
+        let mut ranges = vec![
+            (0x101000, 0x101008),
+            (0x101100, 0x10110e),
+            (0x101200, 0x10120e),
+            (0x101300, 0x10130e),
+            (0x101400, 0x10140e),
+        ];
+        for index in 0..10u32 {
+            let at = 0x102000 + index * 0x20;
+            parts.push((at, caller(at, 0x101300)));
+            ranges.push((at, at + 14));
+        }
+        let bytes = module(&parts, &ranges);
+        let pe = PeFile::parse(&bytes).unwrap();
+        let path = "suggest.classifier_for_profile";
+        let with = |step: Step| {
+            let how = trace(&["AutocompleteClassifier"], &[Step::SoleCaller(3), step]);
+            find(&pe, &[describe(path, how)])
+        };
+        // Read as they are, the two callers are called once each.
+        assert!(with(Step::MostCallersLead(10)).not_found[path].starts_with("no caller leads"));
+        let above = |lead| Step::MostCallersLeadAbove { lead, sole: 3 };
+        assert_eq!(with(above(10)).values[path], 0x101300);
+        assert!(with(above(11)).not_found[path].starts_with("no caller leads by 11 times"));
+    }
+
+    /// One instruction of a test body: its bytes, or a direct call to a target.
+    enum Laid {
+        Code(&'static [u8]),
+        Call(u32),
+    }
+
+    /// The instructions placed one after another from `start`, each with its address.
+    fn laid(start: u32, code: &[Laid]) -> Vec<(u32, Vec<u8>)> {
+        let mut at = start;
+        let mut out = Vec::new();
+        for each in code {
+            let bytes = match each {
+                Laid::Code(bytes) => bytes.to_vec(),
+                Laid::Call(to) => call(at, *to),
+            };
+            let length = bytes.len() as u32;
+            out.push((at, bytes));
+            at += length;
+        }
+        out
+    }
+
+    /// The eight registers `AutocompleteClassifier::Classify` pushes before its stack frame.
+    fn classify_pushes() -> Vec<Laid> {
+        vec![
+            Laid::Code(&[0x41, 0x57]),
+            Laid::Code(&[0x41, 0x56]),
+            Laid::Code(&[0x41, 0x55]),
+            Laid::Code(&[0x41, 0x54]),
+            Laid::Code(&[0x56]),
+            Laid::Code(&[0x57]),
+            Laid::Code(&[0x55]),
+            Laid::Code(&[0x53]),
+        ]
+    }
+
+    const MEMSET: u32 = 0x9000;
+    const INPUT_NEW: u32 = 0x9100;
+    const START: u32 = 0x9200;
+    const DEFAULT_MATCH: u32 = 0x9300;
+    const ASSIGN: u32 = 0x9400;
+    const INPUT_DROP: u32 = 0x9500;
+
+    /// `Classify` as Chrome 158 compiles it: the constructor takes the page second, and the
+    /// result's address goes to `default_match`.
+    fn classify_158(second_true: bool) -> Vec<(u32, Vec<u8>)> {
+        let mut code = classify_pushes();
+        code.extend([
+            Laid::Code(&[0x48, 0x81, 0xEC, 0x68, 0x05, 0x00, 0x00]),
+            Laid::Code(&[0x48, 0x89, 0xCE]),
+            Laid::Code(&[0xB3, 0x01]),
+            Laid::Code(&[0x88, 0x5E, 0x18]),
+            Laid::Code(&[0x4C, 0x8D, 0xAC, 0x24, 0xE0, 0x00, 0x00, 0x00]),
+            Laid::Code(&[0x41, 0xB8, 0x78, 0x04, 0x00, 0x00]),
+            Laid::Code(&[0x4C, 0x89, 0xE9]),
+            Laid::Code(&[0x31, 0xD2]),
+            Laid::Call(MEMSET),
+            Laid::Code(&[0x4C, 0x8B, 0x4E, 0x10]),
+            Laid::Code(&[0x4C, 0x89, 0xE9]),
+            Laid::Code(&[0x4C, 0x89, 0xF2]),
+            Laid::Code(&[0x41, 0x89, 0xE8]),
+            Laid::Call(INPUT_NEW),
+            Laid::Code(&[0x41, 0x88, 0x9D, 0xB0, 0x01, 0x00, 0x00]),
+            Laid::Code(&[0x8A, 0x44, 0x24, 0x3E]),
+            Laid::Code(&[0x41, 0x88, 0x85, 0xB2, 0x01, 0x00, 0x00]),
+            Laid::Code(&[0x8A, 0x44, 0x24, 0x3F]),
+            Laid::Code(&[0x41, 0x88, 0x85, 0xB1, 0x01, 0x00, 0x00]),
+        ]);
+        if second_true {
+            code.push(Laid::Code(&[0x41, 0x88, 0x9D, 0xB3, 0x01, 0x00, 0x00]));
+        }
+        code.extend([
+            Laid::Code(&[0x48, 0x8B, 0x4E, 0x08]),
+            Laid::Code(&[0x4C, 0x89, 0xEA]),
+            Laid::Call(START),
+            Laid::Code(&[0xB9, 0x48, 0x06, 0x00, 0x00]),
+            Laid::Code(&[0x48, 0x03, 0x4E, 0x08]),
+            Laid::Call(DEFAULT_MATCH),
+            Laid::Code(&[0x48, 0x85, 0xC0]),
+            Laid::Code(&[0x48, 0x8B, 0xBC, 0x24, 0xD8, 0x05, 0x00, 0x00]),
+            Laid::Code(&[0x48, 0x89, 0xF9]),
+            Laid::Code(&[0x48, 0x89, 0xC2]),
+            Laid::Call(ASSIGN),
+            Laid::Code(&[0x48, 0x8D, 0x8C, 0x24, 0xE0, 0x00, 0x00, 0x00]),
+            Laid::Call(INPUT_DROP),
+            Laid::Code(&[0x48, 0x81, 0xC4, 0x68, 0x05, 0x00, 0x00]),
+            Laid::Code(&[0x5B]),
+            Laid::Code(&[0xC3]),
+        ]);
+        laid(0x1000, &code)
+    }
+
+    #[test]
+    fn fr12_classify_shows_the_classifier_the_input_and_the_result_it_reads() {
+        let reads = classify_reads(&classify_158(true), START).unwrap();
+        assert_eq!(
+            reads,
+            ClassifyReads {
+                controller: 0x8,
+                scheme_classifier: 0x10,
+                input_new: INPUT_NEW,
+                page_argument: 2,
+                input_drop: INPUT_DROP,
+                prevent_inline: 0x1B0,
+                omit_asynchronous: 0x1B3,
+                published_result: 0x648,
+                match_assign: ASSIGN,
+            }
+        );
+        // Without the second flag set to true, nothing is taken for either.
+        let why = classify_reads(&classify_158(false), START).unwrap_err();
+        assert!(why.starts_with("1 stores of true"), "{why}");
+        // A body that never starts the controller gives nothing.
+        let why = classify_reads(&classify_158(true), 0x9900).unwrap_err();
+        assert!(why.starts_with("0 calls to start"), "{why}");
+    }
+
+    #[test]
+    fn fr12_classify_with_a_cursor_and_an_inlined_default_match_is_read_the_same() {
+        // As Chrome 156 compiles it: the constructor that takes a cursor position gets npos in
+        // r8 and the scheme classifier on the stack, and the result's size is multiplied by the
+        // size of a match right after Start.
+        let mut code = classify_pushes();
+        code.extend([
+            Laid::Code(&[0x48, 0x81, 0xEC, 0x78, 0x05, 0x00, 0x00]),
+            Laid::Code(&[0x48, 0x89, 0xCE]),
+            Laid::Code(&[0x40, 0xB7, 0x01]),
+            Laid::Code(&[0x4C, 0x8D, 0xAC, 0x24, 0xF0, 0x00, 0x00, 0x00]),
+            Laid::Code(&[0x4C, 0x89, 0xE9]),
+            Laid::Code(&[0x31, 0xD2]),
+            Laid::Call(MEMSET),
+            Laid::Code(&[0x48, 0x8B, 0x46, 0x10]),
+            Laid::Code(&[0x48, 0x89, 0x44, 0x24, 0x20]),
+            Laid::Code(&[0x4C, 0x89, 0xE9]),
+            Laid::Code(&[0x48, 0x8B, 0x54, 0x24, 0x48]),
+            Laid::Code(&[0x49, 0xC7, 0xC0, 0xFF, 0xFF, 0xFF, 0xFF]),
+            Laid::Code(&[0x41, 0x89, 0xE9]),
+            Laid::Call(INPUT_NEW),
+            Laid::Code(&[0x41, 0x88, 0xBD, 0xB0, 0x01, 0x00, 0x00]),
+            Laid::Code(&[0x8A, 0x44, 0x24, 0x46]),
+            Laid::Code(&[0x41, 0x88, 0x85, 0xB2, 0x01, 0x00, 0x00]),
+            Laid::Code(&[0x41, 0x88, 0xBD, 0xB3, 0x01, 0x00, 0x00]),
+            Laid::Code(&[0x48, 0x8B, 0x4E, 0x08]),
+            Laid::Code(&[0x4C, 0x89, 0xEA]),
+            Laid::Call(START),
+            Laid::Code(&[0x48, 0x8B, 0x46, 0x08]),
+            Laid::Code(&[
+                0x48, 0x69, 0x88, 0x50, 0x06, 0x00, 0x00, 0xC0, 0x06, 0x00, 0x00,
+            ]),
+            Laid::Code(&[0x48, 0x85, 0xC9]),
+            Laid::Code(&[0x48, 0x8D, 0x8C, 0x24, 0xF0, 0x00, 0x00, 0x00]),
+            Laid::Call(INPUT_DROP),
+            Laid::Code(&[0x48, 0x81, 0xC4, 0x78, 0x05, 0x00, 0x00]),
+            Laid::Code(&[0x5B]),
+            Laid::Code(&[0xC3]),
+            Laid::Code(&[0x48, 0x8B, 0xBC, 0x24, 0xE8, 0x05, 0x00, 0x00]),
+            Laid::Code(&[0x48, 0x89, 0xF9]),
+            Laid::Call(ASSIGN),
+        ]);
+        let reads = classify_reads(&laid(0x1000, &code), START).unwrap();
+        assert_eq!(reads.page_argument, 3);
+        assert_eq!(reads.scheme_classifier, 0x10);
+        assert_eq!(reads.controller, 0x8);
+        assert_eq!(
+            (reads.prevent_inline, reads.omit_asynchronous),
+            (0x1B0, 0x1B3)
+        );
+        assert_eq!(reads.published_result, 0x648);
+        assert_eq!(reads.input_drop, INPUT_DROP);
+        assert_eq!(reads.match_assign, ASSIGN);
+    }
+
+    const STRING: u32 = 0x8000;
+    const URL: u32 = 0x8100;
+    const CLASSES: u32 = 0x8200;
+    const MATCHES: u32 = 0x8300;
+    const TILES: u32 = 0x8400;
+
+    /// The copy assignment of `AutocompleteMatch`, with members addressed both as
+    /// `lea rcx, [rsi + offset]` and as `mov ecx, offset; add rcx, rsi`.
+    fn match_assign(shortcuts: bool) -> Vec<(u32, Vec<u8>)> {
+        let mut code = vec![
+            Laid::Code(&[0x56]),
+            Laid::Code(&[0x57]),
+            Laid::Code(&[0x48, 0x83, 0xEC, 0x28]),
+            Laid::Code(&[0x48, 0x89, 0xCE]),
+            Laid::Code(&[0x48, 0x89, 0xD7]),
+            Laid::Code(&[0x48, 0x8D, 0x57, 0x18]),
+            Laid::Code(&[0x48, 0x8D, 0x4E, 0x18]),
+            Laid::Call(STRING),
+            Laid::Code(&[0x48, 0x8D, 0x57, 0x30]),
+            Laid::Code(&[0x48, 0x8D, 0x4E, 0x30]),
+            Laid::Call(STRING),
+            Laid::Code(&[0x8B, 0x47, 0x60]),
+            Laid::Code(&[0x89, 0x46, 0x60]),
+            Laid::Code(&[0x48, 0x8D, 0x57, 0x68]),
+            Laid::Code(&[0x48, 0x8D, 0x4E, 0x68]),
+            Laid::Call(URL),
+            Laid::Code(&[0xB9, 0xA0, 0x02, 0x00, 0x00]),
+            Laid::Code(&[0x48, 0x8D, 0x14, 0x0F]),
+            Laid::Code(&[0x48, 0x01, 0xF1]),
+            Laid::Call(STRING),
+            Laid::Code(&[0x48, 0x8D, 0x8E, 0xB8, 0x02, 0x00, 0x00]),
+            Laid::Code(&[0x48, 0x8B, 0x97, 0xB8, 0x02, 0x00, 0x00]),
+            Laid::Call(CLASSES),
+            Laid::Code(&[0xB9, 0xD0, 0x02, 0x00, 0x00]),
+            Laid::Code(&[0x48, 0x8D, 0x14, 0x0F]),
+            Laid::Code(&[0x48, 0x01, 0xF1]),
+            Laid::Call(STRING),
+            Laid::Code(&[0x48, 0x8D, 0x8E, 0xE8, 0x02, 0x00, 0x00]),
+            Laid::Call(CLASSES),
+        ];
+        if shortcuts {
+            code.extend([
+                Laid::Code(&[0x48, 0x8D, 0x8E, 0x00, 0x03, 0x00, 0x00]),
+                Laid::Call(STRING),
+                Laid::Code(&[0x48, 0x8D, 0x8E, 0x18, 0x03, 0x00, 0x00]),
+                Laid::Call(CLASSES),
+            ]);
+        }
+        code.extend([
+            Laid::Code(&[
+                0x48, 0x69, 0x87, 0x28, 0x05, 0x00, 0x00, 0x98, 0x08, 0x00, 0x00,
+            ]),
+            Laid::Code(&[0x48, 0x8D, 0x8E, 0x20, 0x05, 0x00, 0x00]),
+            Laid::Call(MATCHES),
+            Laid::Code(&[
+                0x48, 0x69, 0x87, 0x40, 0x05, 0x00, 0x00, 0x98, 0x00, 0x00, 0x00,
+            ]),
+            Laid::Code(&[0x48, 0x8D, 0x8E, 0x38, 0x05, 0x00, 0x00]),
+            Laid::Call(TILES),
+            Laid::Code(&[0xC3]),
+        ]);
+        laid(0x2000, &code)
+    }
+
+    #[test]
+    fn fr12_the_match_copy_shows_where_a_match_keeps_what_the_list_shows() {
+        let reads = match_assign_reads(&match_assign(true)).unwrap();
+        assert_eq!(
+            reads,
+            MatchReads {
+                destination: 0x68,
+                contents: 0x2A0,
+                description: 0x2D0,
+                size: 0x898,
+            }
+        );
+        // Without the third string and its classifications the run is not there.
+        let why = match_assign_reads(&match_assign(false)).unwrap_err();
+        assert!(why.starts_with("0 runs"), "{why}");
     }
 }

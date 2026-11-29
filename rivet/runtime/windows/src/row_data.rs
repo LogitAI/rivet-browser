@@ -380,6 +380,37 @@ mod tests {
         assert!(!builds::in_order(vec![chip_only], builds::compiled())
             .iter()
             .any(|row| std::ptr::eq(*row, chip_only)));
+        // A row with the suggestions' and the chip's own parts has as many parts, and comes first.
+        let mut own = shipped.to_row();
+        own.as_object_mut().unwrap().remove("omnibox");
+        own["page_info"] = json!({
+            "security_level": ["0x1000", "5657"],
+            "show_dialog": ["0x2000", "4157"],
+        });
+        own["suggest"] = json!({
+            "browser_context": ["0x3000", "5657"],
+            "classifier_for_profile": ["0x3100", "5657"],
+            "classifier_controller": "0x8",
+            "classifier_scheme": "0x10",
+            "input_new": ["0x3200", "5657"],
+            "input_page_argument": "0x2",
+            "input_drop": ["0x3300", "5657"],
+            "input_prevent_inline": "0x1b0",
+            "input_omit_asynchronous": "0x1b3",
+            "start": ["0x3400", "5657"],
+            "controller_published_result": "0x648",
+            "match_size": "0x690",
+            "match_destination": "0x68",
+            "match_contents": "0x2a0",
+            "match_description": "0x2d0",
+        });
+        let own: &'static builds::Build =
+            Box::leak(Box::new(builds::Build::from_row(&own).unwrap()));
+        assert_eq!(own.suggest.unwrap().input_page_argument, 2);
+        assert!(std::ptr::eq(
+            builds::in_order(vec![own], builds::compiled())[0],
+            own
+        ));
         // A signed row with as many parts still comes first.
         let same: &'static builds::Build = Box::leak(Box::new(
             builds::Build::from_row(&shipped.to_row()).unwrap(),
@@ -597,7 +628,9 @@ mod tests {
             assert_eq!(part.web_view_size, 0x58);
             assert_eq!(build.tabs.new_tab_prologue.len(), 6);
             assert!(!build.tabs.new_tab_takes_address);
-            assert_eq!(build.omnibox.is_some(), all);
+            // The suggestions use the browser's own autocomplete, so the older part is not made.
+            assert!(build.omnibox.is_none(), "all {all}");
+            assert_eq!(build.suggest.is_some(), all);
             assert_eq!(build.page_info.is_some(), all);
             assert_eq!(build.page_tools.is_some(), all);
             assert_eq!(build.bubble_anchor.is_some(), all);

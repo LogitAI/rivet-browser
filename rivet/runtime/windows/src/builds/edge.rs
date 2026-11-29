@@ -38,6 +38,7 @@ const DEV_EDGE_156: DevMode = DevMode {
 
 pub static EDGE: Build = Build {
     omnibox: None,
+    suggest: None,
     page_info: None,
     page_tools: None,
     bubble_anchor: None,
