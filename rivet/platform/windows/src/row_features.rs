@@ -225,17 +225,28 @@ pub const ROW_FEATURES: &[RowFeature] = &[
         checks: &[],
     },
     RowFeature {
-        // Typed text, suggestions, and on rows without the security chip's own part, the chip.
+        // The browser's own autocomplete of the profile, for typed text and suggestions.
         name: "address suggestions",
-        paths: &["omnibox."],
-        off: &[Off::Part("omnibox")],
+        paths: &["suggest."],
+        off: &[Off::Part("suggest")],
         clear: Clear::Zero,
         checks: &["address-suggest"],
     },
     RowFeature {
+        // The older part for typed text and suggestions, with an autocomplete Rivet builds itself,
+        // and on rows without the security chip's own part, the chip. A row with the suggestions'
+        // own part does not need it, and one without that part has them off, so it excuses no
+        // check of its own.
+        name: "address bar functions",
+        paths: &["omnibox."],
+        off: &[Off::Part("omnibox")],
+        clear: Clear::Zero,
+        checks: &[],
+    },
+    RowFeature {
         // The page's security level and the page info bubble the security chip opens. A row whose
-        // address suggestions are on has them there as well, and the runtime reads them from that
-        // part when this one is off.
+        // address bar functions are on has them there as well, and the runtime reads them from
+        // that part when this one is off.
         name: "security chip",
         paths: &["page_info."],
         off: &[Off::Part("page_info")],
@@ -466,12 +477,23 @@ pub const UNUSED_WHEN: &[UnusedWhen] = &[UnusedWhen {
 /// Features a row leaves off without naming them among its switched-off features, while another
 /// value found in the build says the build answers the same question another way. The values of
 /// such a feature are then not values of the build, so one that is not found stops nothing.
-pub const NOT_NEEDED: &[(&str, When, &str)] = &[(
-    "window feature outer",
-    // The browser type is read from the Impl, so it is found only where the Impl is a function.
-    When::Valued("app_window.browser_type"),
-    "the build's own SupportsWindowFeatureImpl answers the window feature",
-)];
+pub const NOT_NEEDED: &[(&str, When, &str)] = &[
+    (
+        "window feature outer",
+        // The browser type is read from the Impl, so it is found only where the Impl is a function.
+        When::Valued("app_window.browser_type"),
+        "the build's own SupportsWindowFeatureImpl answers the window feature",
+    ),
+    (
+        "address bar functions",
+        When::AllRecorded(&[
+            "suggest.classifier_for_profile",
+            "suggest.input_new",
+            "suggest.start",
+        ]),
+        "the suggestions use the autocomplete the browser keeps for the profile",
+    ),
+];
 
 /// The features of `NOT_NEEDED` that a row of these values does not need.
 pub fn not_needed(build: &Value) -> Vec<&'static str> {
@@ -667,8 +689,12 @@ mod tests {
             "frame colour"
         );
         assert_eq!(
-            feature_of("omnibox.match_size").unwrap().name,
+            feature_of("suggest.match_size").unwrap().name,
             "address suggestions"
+        );
+        assert_eq!(
+            feature_of("omnibox.match_size").unwrap().name,
+            "address bar functions"
         );
         // The frame has no switch: the window cannot do without it.
         for core in ["frame.client_view_bounds", "tabs.tab_count"] {
@@ -976,6 +1002,18 @@ mod tests {
         }});
         assert!(not_needed(&kept_inside).is_empty());
         assert!(not_needed(&json!({})).is_empty());
+        // A build whose own autocomplete was found does not need the older address bar part.
+        let own_autocomplete = json!({"suggest": {
+            "classifier_for_profile": "0xa1fe010",
+            "input_new": "0x3267fa0",
+            "start": "0xbe043d0",
+        }});
+        assert_eq!(not_needed(&own_autocomplete), vec!["address bar functions"]);
+        let without_start = json!({"suggest": {
+            "classifier_for_profile": "0xa1fe010",
+            "input_new": "0x3267fa0",
+        }});
+        assert!(not_needed(&without_start).is_empty());
         // Turned off, the outer answer is one null field, and the Impl's fields stay.
         let mut build = json!({"app_window": {
             "feature_impl": "0x1e54e0",
@@ -1084,7 +1122,7 @@ mod tests {
         );
         assert_eq!(
             feature_of("omnibox.show_page_info").unwrap().name,
-            "address suggestions"
+            "address bar functions"
         );
         let mut build = json!({
             "page_info": {
@@ -1092,11 +1130,18 @@ mod tests {
                 "show_dialog": ["0xa6d3210", "4157"],
             },
             "omnibox": {"match_size": "0x1c8"},
+            "suggest": {"match_size": "0x690"},
         });
-        turn_off(&mut build, "address suggestions");
+        turn_off(&mut build, "address bar functions");
         assert!(build["omnibox"].is_null());
+        assert_eq!(build["suggest"]["match_size"], "0x690");
         assert_eq!(build["page_info"]["show_dialog"][0], "0xa6d3210");
-        // Suggestions that are off no longer excuse the chip, which has a part of its own.
+        // The older part excuses no check: suggestions and the chip have parts of their own.
+        let row = json!({"switched_off": [{"feature": "address bar functions"}]});
+        assert!(excused_checks(&row).is_empty());
+        turn_off(&mut build, "address suggestions");
+        assert!(build["suggest"].is_null());
+        // Suggestions that are off excuse their own check and not the chip's.
         let row = json!({"switched_off": [{"feature": "address suggestions"}]});
         let excused = excused_checks(&row);
         assert_eq!(

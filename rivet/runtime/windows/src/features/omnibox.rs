@@ -3,8 +3,9 @@
 //!
 //! An app window has no `OmniboxView`, but the services behind it belong to the profile:
 //! `AutocompleteClassifier` turns typed text into the address the browser would open, with the
-//! profile's default search engine for a search. The addresses come from the build's row, each
-//! checked against its first bytes before any call.
+//! profile's default search engine for a search, and owns the `AutocompleteController` that does
+//! it. Rivet's suggestions are a query on that controller, built as the classifier builds its own.
+//! The addresses come from the build's row, each checked against its first bytes before any call.
 
 use std::ffi::c_void;
 use std::sync::OnceLock;
@@ -13,6 +14,7 @@ use windows_sys::Win32::Foundation::HWND;
 
 use crate::builds::Omnibox as Functions;
 use crate::builds::PageInfo;
+use crate::builds::Suggest;
 
 /// The loaded build's address bar functions and module base, when its row records them and every
 /// first byte matches the loaded module.
@@ -43,6 +45,41 @@ fn chip() -> Option<(&'static PageInfo, usize)> {
         crate::trace::trace(&format!("security chip: recorded functions match: {ok}"));
         ok.then_some((part, image.base))
     })
+}
+
+/// The loaded build's part for the autocomplete the browser keeps for the profile, and the module
+/// base, when its row carries the part, its input constructor takes a known shape and the first
+/// bytes of every function in it match the loaded module.
+fn own() -> Option<(&'static Suggest, usize)> {
+    static OWN: OnceLock<Option<(&'static Suggest, usize)>> = OnceLock::new();
+    *OWN.get_or_init(|| unsafe {
+        let part = crate::builds::current()?.suggest.as_ref()?;
+        let image = crate::chromium::image::recorded()?;
+        let ok = fits(part)
+            && first_bytes_match(
+                &[
+                    part.browser_context,
+                    part.classifier_for_profile,
+                    part.input_new,
+                    part.input_drop,
+                    part.start,
+                ],
+                |rva, length| image.bytes(rva, length),
+            );
+        crate::trace::trace(&format!(
+            "suggestions: the browser's autocomplete functions match: {ok}"
+        ));
+        ok.then_some((part, image.base))
+    })
+}
+
+/// Whether the part's input constructor takes a known shape and its flags lie inside the room
+/// Rivet gives the input.
+fn fits(part: &Suggest) -> bool {
+    input_shape(part.input_page_argument).is_some()
+        && part.input_prevent_inline < INPUT_ROOM
+        && part.input_omit_asynchronous < INPUT_ROOM
+        && part.match_size > 0
 }
 
 /// Whether every function starts with its recorded bytes. A function recorded without bytes is
@@ -126,6 +163,16 @@ pub(crate) unsafe fn classify(window: HWND, text: &str) -> Option<String> {
 /// The address the browser's address bar would open for `text`, with the profile of the page
 /// `contents`.
 unsafe fn classify_in(contents: *mut c_void, text: &str) -> Option<String> {
+    if own().is_some() {
+        // `Classify` asks this query of the same controller: no inline completion and only the
+        // providers that answer at once. The default match comes first.
+        let found = query_in(contents, text, false, false, true)?;
+        return found
+            .into_iter()
+            .next()
+            .map(|first| first.destination)
+            .filter(|url| !url.is_empty());
+    }
     let (f, base) = loaded()?;
     let context = at::<Pointer>(base, f.browser_context)(contents);
     let profile = at::<Pointer>(base, f.profile_from_context)(context);
@@ -306,8 +353,121 @@ thread_local! {
     static AUTOCOMPLETE: std::cell::RefCell<Vec<Autocomplete>> = const { std::cell::RefCell::new(Vec::new()) };
 }
 
-unsafe fn profile_of(f: &Functions, base: usize, window: HWND) -> Option<*mut c_void> {
-    let contents = active_contents(window)?;
+/// How many bytes Rivet gives an `AutocompleteInput` it builds.
+const INPUT_ROOM: usize = 0x1000;
+
+/// Where the input constructor takes the page classification: right after the text, or after a
+/// cursor position that follows the text.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum InputShape {
+    AfterText,
+    AfterCursor,
+}
+
+/// The shape of a constructor that takes the page classification as this argument, counting
+/// `this` as 0.
+fn input_shape(page_argument: usize) -> Option<InputShape> {
+    match page_argument {
+        2 => Some(InputShape::AfterText),
+        3 => Some(InputShape::AfterCursor),
+        _ => None,
+    }
+}
+
+/// `AutocompleteInput(text, page_classification, scheme_classifier, https, port, fake_https)`.
+/// Every argument after the scheme classifier is a zero word, which reads as false or 0 at any
+/// width, and one more zero word than these is harmless to a constructor that reads fewer.
+type InputAfterText = unsafe extern "system" fn(
+    *mut c_void,
+    *const [usize; 3],
+    u64,
+    *const c_void,
+    u64,
+    u64,
+    u64,
+    u64,
+) -> *mut c_void;
+/// The same constructor with `cursor_position` after the text.
+type InputAfterCursor = unsafe extern "system" fn(
+    *mut c_void,
+    *const [usize; 3],
+    u64,
+    u64,
+    *const c_void,
+    u64,
+    u64,
+    u64,
+    u64,
+) -> *mut c_void;
+
+/// `std::u16string::npos`: the input does not come with a cursor.
+const NO_CURSOR: u64 = u64::MAX;
+
+/// The controller and scheme classifier the profile's `AutocompleteClassifier` owns, for the
+/// profile of the page `contents`. A classifier that was shut down holds no controller.
+unsafe fn own_autocomplete(
+    part: &Suggest,
+    base: usize,
+    contents: *mut c_void,
+) -> Option<(*mut c_void, *const c_void)> {
+    // `Profile` has `content::BrowserContext` as its only base, so the page's browser context is
+    // its profile.
+    let profile = at::<Pointer>(base, part.browser_context.0)(contents);
+    if profile.is_null() {
+        return None;
+    }
+    let classifier = at::<Pointer>(base, part.classifier_for_profile.0)(profile);
+    if classifier.is_null() {
+        return None;
+    }
+    let classifier = classifier.cast::<u8>();
+    let controller = classifier
+        .add(part.classifier_controller)
+        .cast::<*mut c_void>()
+        .read_unaligned();
+    let scheme = classifier
+        .add(part.classifier_scheme)
+        .cast::<*const c_void>()
+        .read_unaligned();
+    (!controller.is_null() && !scheme.is_null()).then_some((controller, scheme))
+}
+
+/// Starts a query of `text` on the browser's own controller, with an input built as `Classify`
+/// builds its own: a page that is not the new tab page and no cursor, then the two flags as the
+/// caller asks.
+unsafe fn start_own(
+    part: &Suggest,
+    base: usize,
+    controller: *mut c_void,
+    scheme: *const c_void,
+    text: &str,
+    inline: bool,
+    asynchronous: bool,
+) -> Option<()> {
+    let shape = input_shape(part.input_page_argument)?;
+    let wide: Vec<u16> = text.encode_utf16().collect();
+    let string = borrowed_u16(&wide);
+    let mut input = Box::new(Raw::<INPUT_ROOM>([0; INPUT_ROOM]));
+    let input = input.0.as_mut_ptr().cast::<c_void>();
+    let page = PAGE_OTHER as u64;
+    match shape {
+        InputShape::AfterText => {
+            at::<InputAfterText>(base, part.input_new.0)(input, &string, page, scheme, 0, 0, 0, 0);
+        }
+        InputShape::AfterCursor => {
+            at::<InputAfterCursor>(base, part.input_new.0)(
+                input, &string, NO_CURSOR, page, scheme, 0, 0, 0, 0,
+            );
+        }
+    }
+    *input.cast::<u8>().add(part.input_prevent_inline) = u8::from(!inline);
+    *input.cast::<u8>().add(part.input_omit_asynchronous) = u8::from(!asynchronous);
+    at::<Start>(base, part.start.0)(controller, input);
+    at::<Construct>(base, part.input_drop.0)(input);
+    Some(())
+}
+
+unsafe fn profile_in(f: &Functions, base: usize, contents: *mut c_void) -> Option<*mut c_void> {
     let context = at::<Pointer>(base, f.browser_context)(contents);
     let profile = at::<Pointer>(base, f.profile_from_context)(context);
     (!profile.is_null()).then_some(profile)
@@ -384,11 +544,46 @@ pub(crate) unsafe fn suggest_with(
     asynchronous: bool,
     start: bool,
 ) -> Option<Vec<Suggestion>> {
+    query_in(active_contents(window)?, text, inline, asynchronous, start)
+}
+
+/// Where a match keeps what the list shows, and how far apart the matches lie.
+#[derive(Debug, Clone, Copy)]
+struct MatchLayout {
+    size: usize,
+    destination: usize,
+    contents: usize,
+    description: usize,
+}
+
+/// The browser's suggestions for `text` with the profile of the page `contents`, as
+/// [`suggest_with`] asks.
+unsafe fn query_in(
+    contents: *mut c_void,
+    text: &str,
+    inline: bool,
+    asynchronous: bool,
+    start: bool,
+) -> Option<Vec<Suggestion>> {
+    if let Some((part, base)) = own() {
+        let (controller, scheme) = own_autocomplete(part, base, contents)?;
+        // Without `start` the result of the query last started is read again, as its
+        // asynchronous providers add to it, and nothing new is asked.
+        if start {
+            start_own(part, base, controller, scheme, text, inline, asynchronous)?;
+        }
+        let layout = MatchLayout {
+            size: part.match_size,
+            destination: part.match_destination,
+            contents: part.match_contents,
+            description: part.match_description,
+        };
+        let result = (controller as usize + part.controller_published_result) as *const usize;
+        return read_result(result, layout, text, inline);
+    }
     let (f, base) = loaded()?;
-    let profile = profile_of(f, base, window)?;
+    let profile = profile_in(f, base, contents)?;
     let (controller, classifier) = autocomplete_for(f, base, profile);
-    // Without `start` the result of the query last started is read again, as its asynchronous
-    // providers add to it, and nothing new is asked.
     if start {
         let wide: Vec<u16> = text.encode_utf16().collect();
         let string = borrowed_u16(&wide);
@@ -412,14 +607,30 @@ pub(crate) unsafe fn suggest_with(
         at::<Construct>(base, f.input_drop)(input);
     }
 
-    // `AutocompleteResult` starts with its `std::vector<AutocompleteMatch>`.
+    let layout = MatchLayout {
+        size: f.match_size,
+        destination: f.match_destination,
+        contents: f.match_contents,
+        description: f.match_description,
+    };
     let result = (controller + f.controller_published_result) as *const usize;
-    let count = match_count(*result, *result.add(1), f.match_size)?;
+    read_result(result, layout, text, inline)
+}
+
+/// The suggestions an `AutocompleteResult` at `result` holds, for the typed `text`.
+/// `AutocompleteResult` starts with its `std::vector<AutocompleteMatch>`.
+unsafe fn read_result(
+    result: *const usize,
+    layout: MatchLayout,
+    text: &str,
+    inline: bool,
+) -> Option<Vec<Suggestion>> {
+    let count = match_count(*result, *result.add(1), layout.size)?;
     let begin = *result;
     let mut out = Vec::new();
     for index in 0..count {
-        let one = (begin + index * f.match_size) as *const u8;
-        let head = f.match_destination == MATCH_DESTINATION_WITH_HEAD;
+        let one = (begin + index * layout.size) as *const u8;
+        let head = layout.destination == MATCH_DESTINATION_WITH_HEAD;
         let fill = if head {
             u16_text(one.add(MATCH_FILL_INTO_EDIT))
         } else {
@@ -436,9 +647,9 @@ pub(crate) unsafe fn suggest_with(
             String::new()
         };
         out.push(Suggestion {
-            contents: u16_text(one.add(f.match_contents)),
-            description: u16_text(one.add(f.match_description)),
-            destination: spec(one.add(f.match_destination)).unwrap_or_default(),
+            contents: u16_text(one.add(layout.contents)),
+            description: u16_text(one.add(layout.description)),
+            destination: spec(one.add(layout.destination)).unwrap_or_default(),
             fill,
             inline,
         });
@@ -476,6 +687,95 @@ mod tests {
         assert_eq!(match_count(begin, begin + 5, 0x6F0), None);
         assert_eq!(match_count(begin, begin + 65 * 0x6F0, 0x6F0), None);
         assert_eq!(match_count(0, 3, 0x6C0), None);
+    }
+
+    /// Writes a libc++ string in its long form, `length` units at `data`, at `at` of a match.
+    fn put_string(words: &mut [usize], at: usize, data: usize, length: usize) {
+        words[at / 8] = data;
+        words[at / 8 + 1] = length;
+        words[at / 8 + 2] = (length + 1) | (1usize << 63);
+    }
+
+    #[test]
+    fn fr12_suggestions_are_read_from_a_published_result_with_the_rows_match_layout() {
+        let layout = MatchLayout {
+            size: 0x100,
+            destination: MATCH_DESTINATION_WITH_HEAD,
+            contents: 0xA0,
+            description: 0xB8,
+        };
+        let units = |text: &str| -> Vec<u16> { text.encode_utf16().collect() };
+        let (fill, rest, shown, title, typed) = (
+            units("example.com"),
+            units("mple.com"),
+            units("example.com"),
+            units("Example"),
+            units("exa"),
+        );
+        let page = b"https://example.com/";
+        let search = b"https://search.example/?q=exa";
+        let mut words = vec![0usize; 2 * 0x100 / 8];
+        put_string(&mut words, MATCH_FILL_INTO_EDIT, fill.as_ptr() as usize, fill.len());
+        put_string(&mut words, 0x30, rest.as_ptr() as usize, rest.len());
+        put_string(&mut words, 0x68, page.as_ptr() as usize, page.len());
+        put_string(&mut words, 0xA0, shown.as_ptr() as usize, shown.len());
+        put_string(&mut words, 0xB8, title.as_ptr() as usize, title.len());
+        let second = &mut words[0x100 / 8..];
+        put_string(second, 0x68, search.as_ptr() as usize, search.len());
+        put_string(second, 0xA0, typed.as_ptr() as usize, typed.len());
+        // A sized vector: its data, two matches and its capacity.
+        let result = [words.as_ptr() as usize, 2, 2];
+        let found = unsafe { read_result(result.as_ptr(), layout, "exa", true) }.unwrap();
+        assert_eq!(found.len(), 2);
+        assert_eq!(found[0].destination, "https://example.com/");
+        assert_eq!(found[0].contents, "example.com");
+        assert_eq!(found[0].description, "Example");
+        assert_eq!(found[0].fill, "example.com");
+        assert_eq!(found[0].inline, "mple.com");
+        assert_eq!(found[1].destination, "https://search.example/?q=exa");
+        assert_eq!(found[1].contents, "exa");
+        assert_eq!(found[1].description, "");
+        // Only the default match completes the typed text.
+        assert_eq!(found[1].inline, "");
+        let found = unsafe { read_result(result.as_ptr(), layout, "exa", false) }.unwrap();
+        assert_eq!(found[0].inline, "");
+    }
+
+    const CODE: &[u8] = &[0x56, 0x57];
+
+    fn suggest_part(page_argument: usize, prevent_inline: usize) -> Suggest {
+        let function = (0x1000, CODE);
+        Suggest {
+            browser_context: function,
+            classifier_for_profile: function,
+            classifier_controller: 0x8,
+            classifier_scheme: 0x10,
+            input_new: function,
+            input_page_argument: page_argument,
+            input_drop: function,
+            input_prevent_inline: prevent_inline,
+            input_omit_asynchronous: prevent_inline + 3,
+            start: function,
+            controller_published_result: 0x648,
+            match_size: 0x690,
+            match_destination: 0x68,
+            match_contents: 0x2A0,
+            match_description: 0x2D0,
+        }
+    }
+
+    #[test]
+    fn fr12_the_input_is_built_with_the_page_classification_where_the_constructor_takes_it() {
+        assert_eq!(input_shape(2), Some(InputShape::AfterText));
+        assert_eq!(input_shape(3), Some(InputShape::AfterCursor));
+        for unknown in [0, 1, 4, 0x58] {
+            assert_eq!(input_shape(unknown), None, "{unknown}");
+        }
+        assert!(fits(&suggest_part(2, 0x1B0)));
+        assert!(fits(&suggest_part(3, 0x228)));
+        // An unknown shape, or a flag past the room the input gets, leaves the part unused.
+        assert!(!fits(&suggest_part(0x58, 0x1B0)));
+        assert!(!fits(&suggest_part(2, INPUT_ROOM - 1)));
     }
 
     #[test]

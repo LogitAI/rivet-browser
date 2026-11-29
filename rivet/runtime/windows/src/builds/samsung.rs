@@ -7,6 +7,7 @@ use super::*;
 /// versioned launcher. The file version resource names the Samsung release, not Chromium's.
 pub static SAMSUNG: Build = Build {
     omnibox: Some(super::omnibox_rows::OMNIBOX_SAMSUNG_29),
+    suggest: None,
     page_info: None,
     page_tools: None,
     bubble_anchor: None,

@@ -48,6 +48,9 @@ pub struct Build {
     pub app_window: Option<AppWindow>,
     /// Chromium's address bar functions, for the builds whose addresses were found.
     pub omnibox: Option<Omnibox>,
+    /// The autocomplete the browser keeps for the profile, for typed text and suggestions, when
+    /// the row carries it in a part of its own.
+    pub suggest: Option<Suggest>,
     /// The page's security level and its page info bubble, for the security chip, when the row
     /// carries them apart from the address bar's functions.
     pub page_info: Option<PageInfo>,
@@ -112,6 +115,42 @@ pub struct Omnibox {
     pub match_description: usize,
     /// The first bytes of every function above, compared with the loaded module before any call.
     pub signatures: &'static [(usize, &'static [u8])],
+}
+}
+
+row_struct! {
+/// What Rivet's address bar asks of the autocomplete the browser keeps for the profile: its
+/// `AutocompleteClassifier`, the `AutocompleteController` and scheme classifier that classifier
+/// owns, the query Rivet builds as `AutocompleteClassifier::Classify` builds its own, and the
+/// matches of the controller's published result. Each first-bytes check is made against the
+/// loaded module before any call.
+#[derive(Debug, Clone, Copy)]
+pub struct Suggest {
+    /// `WebContents::GetBrowserContext`. A `Profile` is its own `BrowserContext`.
+    pub browser_context: page_tool_rows::Function,
+    /// `AutocompleteClassifierFactory::GetForProfile`, and where the classifier keeps its
+    /// controller and its scheme classifier.
+    pub classifier_for_profile: page_tool_rows::Function,
+    pub classifier_controller: usize,
+    pub classifier_scheme: usize,
+    /// The `AutocompleteInput` constructor `Classify` calls, which argument it takes the page
+    /// classification in, counting `this` as 0, its destructor and where it keeps
+    /// `prevent_inline_autocomplete_` and `omit_asynchronous_matches_`. A constructor that takes
+    /// the page classification third takes a cursor position before it.
+    pub input_new: page_tool_rows::Function,
+    pub input_page_argument: usize,
+    pub input_drop: page_tool_rows::Function,
+    pub input_prevent_inline: usize,
+    pub input_omit_asynchronous: usize,
+    /// `AutocompleteController::Start` and where the controller keeps `published_result_`.
+    pub start: page_tool_rows::Function,
+    pub controller_published_result: usize,
+    /// The size of an `AutocompleteMatch`, and where it keeps `destination_url`, `contents` and
+    /// `description`.
+    pub match_size: usize,
+    pub match_destination: usize,
+    pub match_contents: usize,
+    pub match_description: usize,
 }
 }
 
@@ -769,11 +808,12 @@ pub fn bubble_anchor_of(build: &Build) -> Option<(usize, &'static [u8])> {
 /// The rows that came as data with this binary, which needed no code change to add.
 pub const CHECKED_IN: &str = include_str!("../../rows/table.json");
 
-/// How many optional parts a row has: the app window, the address bar functions and the security
-/// chip. The address bar functions hold the chip's own as well, so a row with them has the chip.
-fn parts(build: &Build) -> usize {
+/// How many optional parts a row has: the app window, the suggestions and the security chip.
+/// The address bar functions give both the suggestions and the chip, and the suggestions' own part
+/// gives the suggestions.
+pub(crate) fn parts(build: &Build) -> usize {
     usize::from(build.app_window.is_some())
-        + usize::from(build.omnibox.is_some())
+        + usize::from(build.omnibox.is_some() || build.suggest.is_some())
         + usize::from(build.page_info.is_some() || build.omnibox.is_some())
 }
 

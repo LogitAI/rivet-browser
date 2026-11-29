@@ -17,6 +17,7 @@ pub const WHALE_ADD_TAB_AT: (usize, &[u8]) = (
 /// Naver Whale 5.39.412.57 (Chromium 150.0.7871.252). Only Chromium's functions are recorded.
 pub static WHALE: Build = Build {
     omnibox: Some(super::omnibox_rows::OMNIBOX_WHALE_57),
+    suggest: None,
     page_info: None,
     page_tools: None,
     bubble_anchor: None,
