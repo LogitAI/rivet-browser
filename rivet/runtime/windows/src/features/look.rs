@@ -62,9 +62,7 @@ pub(crate) fn step(
         return Step::Show;
     }
     match (settled, was_settled) {
-        (true, Some(false)) if waited_ms < LONGEST_SETTLE_MS => {
-            Step::DrawThenShow(REVEAL_AFTER_MS)
-        }
+        (true, Some(false)) if waited_ms < LONGEST_SETTLE_MS => Step::DrawThenShow(REVEAL_AFTER_MS),
         (true, _) => Step::Show,
         (false, _) if waited_ms >= LONGEST_SETTLE_MS => Step::GiveUp,
         (false, _) => Step::Again(SETTLE_POLL_MS.min(LONGEST_SETTLE_MS - waited_ms)),
@@ -357,10 +355,19 @@ mod tests {
         // Settled at the first look after the layout: shown at once, as before.
         assert_eq!(step(true, true, None, REVEAL_AFTER_MS), Step::Show);
         // Not settled: looked at again, still cloaked.
-        assert_eq!(step(true, false, None, REVEAL_AFTER_MS), Step::Again(SETTLE_POLL_MS));
-        assert_eq!(step(true, false, Some(false), 900), Step::Again(SETTLE_POLL_MS));
+        assert_eq!(
+            step(true, false, None, REVEAL_AFTER_MS),
+            Step::Again(SETTLE_POLL_MS)
+        );
+        assert_eq!(
+            step(true, false, Some(false), 900),
+            Step::Again(SETTLE_POLL_MS)
+        );
         // Just settled: drawn first, then shown a moment later.
-        assert_eq!(step(true, true, Some(false), 900), Step::DrawThenShow(REVEAL_AFTER_MS));
+        assert_eq!(
+            step(true, true, Some(false), 900),
+            Step::DrawThenShow(REVEAL_AFTER_MS)
+        );
         assert_eq!(step(true, true, Some(true), 1020), Step::Show);
     }
 
@@ -375,12 +382,21 @@ mod tests {
 
     #[test]
     fn fr12_an_unsettled_look_is_shown_after_the_longest_settle() {
-        assert_eq!(step(true, false, Some(false), LONGEST_SETTLE_MS), Step::GiveUp);
-        assert_eq!(step(true, false, None, LONGEST_SETTLE_MS + 500), Step::GiveUp);
+        assert_eq!(
+            step(true, false, Some(false), LONGEST_SETTLE_MS),
+            Step::GiveUp
+        );
+        assert_eq!(
+            step(true, false, None, LONGEST_SETTLE_MS + 500),
+            Step::GiveUp
+        );
         // A look that settles only then shows at once rather than waiting longer.
         assert_eq!(step(true, true, Some(false), LONGEST_SETTLE_MS), Step::Show);
         // The last poll never reaches past the longest settle.
-        assert_eq!(step(true, false, Some(false), LONGEST_SETTLE_MS - 10), Step::Again(10));
+        assert_eq!(
+            step(true, false, Some(false), LONGEST_SETTLE_MS - 10),
+            Step::Again(10)
+        );
         // Every wait ends: walking the timer from the layout on with a look that never settles
         // gives up, and no window stays cloaked longer than the longest settle and one draw.
         let mut waited = REVEAL_AFTER_MS;
