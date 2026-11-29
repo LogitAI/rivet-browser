@@ -610,19 +610,8 @@ impl Coded {
                 code.opcode = *bytes.get(at + 1)?;
                 if matches!(
                     code.opcode,
-                    0x10 | 0x12
-                        | 0x16
-                        | 0x28
-                        | 0x40..=0x4F
-                        | 0x50
-                        | 0x6F
-                        | 0x7E
-                        | 0xAF
-                        | 0xB6
-                        | 0xB7
-                        | 0xBE
-                        | 0xBF
-                        | 0xD7
+                    0x10 | 0x12 | 0x16 | 0x28 | 0x40
+                        ..=0x4F | 0x50 | 0x6F | 0x7E | 0xAF | 0xB6 | 0xB7 | 0xBE | 0xBF | 0xD7
                 ) {
                     code.modrm = Some(at + 2);
                 }
@@ -776,8 +765,27 @@ impl Coded {
             ) => one(reg),
             (
                 0,
-                0x00 | 0x01 | 0x08 | 0x09 | 0x10 | 0x11 | 0x18 | 0x19 | 0x20 | 0x21 | 0x28 | 0x29
-                | 0x30 | 0x31 | 0x88 | 0x89 | 0xC0 | 0xC1 | 0xC6 | 0xC7 | 0xD0..=0xD3,
+                0x00
+                | 0x01
+                | 0x08
+                | 0x09
+                | 0x10
+                | 0x11
+                | 0x18
+                | 0x19
+                | 0x20
+                | 0x21
+                | 0x28
+                | 0x29
+                | 0x30
+                | 0x31
+                | 0x88
+                | 0x89
+                | 0xC0
+                | 0xC1
+                | 0xC6
+                | 0xC7
+                | 0xD0..=0xD3,
             ) => one(register),
             (0, 0x80..=0x83) if extension != Some(7) => one(register),
             (0, 0xF6 | 0xF7 | 0xFE | 0xFF) if extension.is_some_and(|extension| extension <= 3) => {

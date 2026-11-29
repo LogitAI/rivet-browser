@@ -1144,7 +1144,10 @@ mod tests {
         let mut found = window_values();
         found.values.remove("layout.view_bounds_offset");
         let error = assemble(&edge(), &found, &Fake { no_hook: vec![] }).unwrap_err();
-        assert!(error.contains("layout.view_bounds_offset: not found"), "{error}");
+        assert!(
+            error.contains("layout.view_bounds_offset: not found"),
+            "{error}"
+        );
         let mut found = window_values();
         found.values.remove("frame.client_view_bounds");
         let error = assemble(&edge(), &found, &Fake { no_hook: vec![] }).unwrap_err();
