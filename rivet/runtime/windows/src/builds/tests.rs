@@ -508,7 +508,10 @@ fn fr3_a_build_with_tabs_checks_only_functions_it_has() {
                     build.module
                 );
             }
-            assert!(build.tabs.browser_in_view.is_none_or(|field| field >= 0x100));
+            assert!(build
+                .tabs
+                .browser_in_view
+                .is_none_or(|field| field >= 0x100));
         }
     }
     // The Edge row reads the Browser at another offset in the browser view, and not its groups.

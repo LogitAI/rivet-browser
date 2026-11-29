@@ -143,7 +143,9 @@ fn page_of<M: Memory>(memory: &M, tab: usize, model: usize) -> Option<(usize, us
     if !holds(memory, tab, TAB_REACH, model) {
         return None;
     }
-    let pages = pointers(memory, tab, TAB_REACH, &mut |word: usize| memory.is_page(word));
+    let pages = pointers(memory, tab, TAB_REACH, &mut |word: usize| {
+        memory.is_page(word)
+    });
     let candidates: Vec<_> = pages
         .into_iter()
         .map(|(field, page)| (field, page, ()))
@@ -563,7 +565,10 @@ mod tests {
     #[test]
     fn nfr6_a_pointer_is_found_among_an_objects_words() {
         let memory = window();
-        assert_eq!(fields_holding(&memory, TAB, 0x200, PAGE), [0x18, 0x30, 0x38]);
+        assert_eq!(
+            fields_holding(&memory, TAB, 0x200, PAGE),
+            [0x18, 0x30, 0x38]
+        );
         assert_eq!(fields_holding(&memory, MODEL, 0x200, TAB), [0x70, 0x78]);
         assert!(fields_holding(&memory, MODEL, 0x200, OTHER_TAB).is_empty());
         // Reading stops where the object's memory stops.

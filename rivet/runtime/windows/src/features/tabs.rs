@@ -154,8 +154,7 @@ unsafe fn row_agrees(
     count: usize,
 ) -> Result<(), String> {
     let build = crate::builds::get();
-    let sidebar =
-        recorded(build.side_panel.browser_offset).filter(|_| build.side_panel.supported);
+    let sidebar = recorded(build.side_panel.browser_offset).filter(|_| build.side_panel.supported);
     for (name, field) in [
         ("tabs.browser_in_view", recorded(bv().browser_in_view)),
         ("side_panel.browser_offset", sidebar),
@@ -209,9 +208,8 @@ pub(crate) fn browser_field() -> Option<usize> {
 /// The active page of the browser view at `view`: the learned path through its browser, its model
 /// and its active tab, or the row's `GetActiveWebContents` until learning has settled.
 unsafe fn active_page(base: usize, view: *mut c_void) -> Option<*mut c_void> {
-    let read = |address: usize| {
-        crate::chromium::memory::read_word(address).filter(|word| *word != 0)
-    };
+    let read =
+        |address: usize| crate::chromium::memory::read_word(address).filter(|word| *word != 0);
     let page = match tab_fields::settled() {
         Settled::Known(fields) => {
             let browser = read(view as usize + fields.browser_in_view)?;

@@ -457,7 +457,9 @@ mod tests {
         assert_eq!(build.side_panel.browser_offset, None);
         // A row that has them keeps them, written as addresses.
         assert_eq!(
-            builds::CHROME.to_row()["tabs"]["get_tab_model"].as_str().map(|text| &text[..2]),
+            builds::CHROME.to_row()["tabs"]["get_tab_model"]
+                .as_str()
+                .map(|text| &text[..2]),
             Some("0x")
         );
     }

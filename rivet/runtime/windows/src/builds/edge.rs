@@ -90,10 +90,10 @@ pub static EDGE: Build = Build {
         browser_view_for_window: 0x010CDAE8, // ?GetBrowserViewForNativeWindow@BrowserView@@SAPEAV1@PEAVWindow@aura@@@Z
         active_web_contents: Some(0x0CAE5550), // ?GetActiveWebContents@BrowserView@@QEAAPEAVWebContents@content@@XZ
         browser_in_view: Some(0x618),          // where the browser view keeps the browser
-        groups: false,                   // the group model's layout is not checked on Edge
+        groups: false,                         // the group model's layout is not checked on Edge
         get_tab_model: Some(0x055E0CE0),
         tab_count: Some(0x010CBBCE), // ?count@TabStripModel@@QEBAHXZ
-        tab_at: 0x0105E38E,    // ?GetWebContentsAt@TabStripModel@@QEBAPEAVWebContents@content@@H@Z
+        tab_at: 0x0105E38E, // ?GetWebContentsAt@TabStripModel@@QEBAPEAVWebContents@content@@H@Z
         tab_object: ABSENT,
         tab_collection: 0,
         tab_contents: 0,
