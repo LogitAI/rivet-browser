@@ -135,7 +135,8 @@ pub enum How {
         calls: Option<String>,
         #[serde(default)]
         called_by_texts: Option<Vec<String>>,
-        /// It calls or jumps to no function directly other than `calls`.
+        /// It calls or jumps to no function directly other than `calls`. Without `calls`, it calls
+        /// or jumps to no function directly at all.
         #[serde(default)]
         only_call: bool,
         /// The table slots of its virtual calls, in order, are exactly these.
@@ -195,6 +196,17 @@ pub enum How {
     /// The one table slot the virtual calls of a function another value found read, as a thunk
     /// for a pointer to a virtual member function reads it.
     VirtualSlot { function: String },
+    /// Of the listed functions that use one of the texts, or with `named_static` the static that
+    /// names one, the one the most words outside the code hold, when at least `lead` times as many
+    /// hold it as the next. A virtual function of a base class that its many subclasses inherit is
+    /// held by the class table of each of them. A use in code the exception table does not list
+    /// is left out, as such code is no function a table can hold apart from its own start.
+    MostHeld {
+        texts: Vec<String>,
+        #[serde(default)]
+        named_static: Option<u32>,
+        lead: u32,
+    },
 }
 
 /// Which table of a views object a class description means.
@@ -269,7 +281,8 @@ impl How {
             | How::ClassConstructor { .. }
             | How::ClassDestructorSlot { .. }
             | How::TestedBeforeText { .. }
-            | How::TableAfterText { .. } => vec![],
+            | How::TableAfterText { .. }
+            | How::MostHeld { .. } => vec![],
             How::ClassCalling { calls, .. } => vec![calls],
             How::ThisMember { function, .. }
             | How::CalledNextAfter { function, .. }
@@ -324,6 +337,7 @@ pub fn parse(text: &str) -> Result<Vec<Description>, String> {
             | How::CalledWith { texts, .. }
             | How::TestedBeforeText { texts }
             | How::TableAfterText { texts, .. } => texts.is_empty(),
+            How::MostHeld { texts, lead, .. } => texts.is_empty() || *lead == 0,
             How::CalledNextAfter {
                 called_by_texts, ..
             } => called_by_texts.is_empty(),
@@ -331,11 +345,10 @@ pub fn parse(text: &str) -> Result<Vec<Description>, String> {
             How::Linked {
                 calls,
                 called_by_texts,
-                only_call,
                 ..
             } => {
                 called_by_texts.as_ref().is_some_and(Vec::is_empty)
-                    || (calls.is_none() && (called_by_texts.is_none() || *only_call))
+                    || (calls.is_none() && called_by_texts.is_none())
             }
             _ => false,
         };
@@ -1184,7 +1197,64 @@ impl Finder<'_, '_, '_> {
                 let slots: BTreeSet<u32> = self.virtual_slots(at)?.into_iter().collect();
                 one(&slots, "slots its virtual calls read").map(u64::from)
             }
+            How::MostHeld {
+                texts,
+                named_static,
+                lead,
+            } => self
+                .most_held(texts, *named_static, *lead)
+                .map(u64::from),
         }
+    }
+
+    /// Of the listed functions that use the texts, the one the most words outside the code hold,
+    /// as `How::MostHeld` says.
+    fn most_held(
+        &self,
+        texts: &[String],
+        named_static: Option<u32>,
+        lead: u32,
+    ) -> Result<u32, String> {
+        let places = self.places_of(texts, named_static)?;
+        let users: BTreeSet<u32> = row_class::rip_uses(self.pe, &places)
+            .iter()
+            .filter(|each| !each.word)
+            .filter_map(|each| self.function_at(each.at))
+            .collect();
+        let held = self.holding_counts(&users);
+        let counted = users
+            .iter()
+            .map(|function| (held.get(function).copied().unwrap_or(0), *function))
+            .collect();
+        leader(counted, lead).map_err(|counts| match counts {
+            None => "no listed function uses the texts".to_owned(),
+            Some((first, second)) => format!(
+                "no function that uses the texts is held {lead} times as often as the next: \
+                 {first} words against {second}"
+            ),
+        })
+    }
+
+    /// How many words outside the code hold each of `functions`, read in one pass.
+    fn holding_counts(&self, functions: &BTreeSet<u32>) -> BTreeMap<u32, usize> {
+        let base = self.pe.image_base();
+        let wanted: BTreeSet<u64> = functions
+            .iter()
+            .map(|function| base + u64::from(*function))
+            .collect();
+        let mut counts = BTreeMap::new();
+        for (_, bytes, is_code) in self.pe.sections() {
+            if is_code {
+                continue;
+            }
+            for at in (0..bytes.len().saturating_sub(7)).step_by(8) {
+                let word = u64::from_le_bytes(bytes[at..at + 8].try_into().expect("in range"));
+                if wanted.contains(&word) {
+                    *counts.entry((word - base) as u32).or_default() += 1;
+                }
+            }
+        }
+        counts
     }
 
     /// The function at `slot` of the table at `table`, where every slot up to it is code.
@@ -1327,9 +1397,9 @@ impl Finder<'_, '_, '_> {
         row_class::enclosing(&self.ranges, rva).map(|part| self.pe.primary_part(part))
     }
 
-    /// The functions that load the address of one of the texts, or with `named_static`, of a
-    /// static that keeps a pointer to one of them that many bytes in.
-    fn users_of(
+    /// Where the texts are, or with `named_static`, the statics that keep a pointer to one of them
+    /// that many bytes in.
+    fn places_of(
         &self,
         texts: &[String],
         named_static: Option<u32>,
@@ -1352,6 +1422,17 @@ impl Finder<'_, '_, '_> {
             }
             places = statics;
         }
+        Ok(places)
+    }
+
+    /// The functions that load the address of one of the texts, or with `named_static`, of a
+    /// static that keeps a pointer to one of them that many bytes in.
+    fn users_of(
+        &self,
+        texts: &[String],
+        named_static: Option<u32>,
+    ) -> Result<BTreeSet<u32>, String> {
+        let places = self.places_of(texts, named_static)?;
         let mut holders = BTreeSet::new();
         for each in row_class::rip_uses(self.pe, &places) {
             if each.word {
@@ -1893,10 +1974,11 @@ impl Finder<'_, '_, '_> {
         let mut linked = BTreeSet::new();
         for candidate in candidates {
             let branches: BTreeSet<u32> = self.branches_in(candidate)?.into_iter().collect();
-            if let Some(calls) = calls {
-                if !branches.contains(&calls) || (only_call && branches.len() != 1) {
-                    continue;
-                }
+            if calls.is_some_and(|calls| !branches.contains(&calls)) {
+                continue;
+            }
+            if only_call && branches.len() != usize::from(calls.is_some()) {
+                continue;
             }
             if let Some(wanted) = virtual_slots {
                 if self.virtual_slots(candidate)? != wanted {
@@ -2949,6 +3031,54 @@ mod tests {
     }
 
     #[test]
+    fn nfr6_the_user_of_a_key_that_most_tables_hold_is_the_inherited_virtual() {
+        // The key at 0x202000 names "kInternalPaddingKey". The base class's virtual at 0x101000,
+        // which six subclass tables inherit, an override at 0x101100 that two hold and a
+        // constructor at 0x101200 that none holds all use it. So does code at 0x101800 that the
+        // exception table does not list, which ten words hold.
+        let mut key = vec![0u8; 8];
+        key.extend(table(&[0x201000]));
+        let bytes = module(
+            &[
+                (0x101000, user(0x101000, 0x202000)),
+                (0x101100, user(0x101100, 0x202000)),
+                (0x101200, user(0x101200, 0x202000)),
+                (0x101800, user(0x101800, 0x202000)),
+                (0x201000, text("kInternalPaddingKey")),
+                (0x202000, key),
+                (0x203000, table(&[0x101000; 6])),
+                (0x203100, table(&[0x101100; 2])),
+                (0x203200, table(&[0x101800; 10])),
+            ],
+            &[
+                (0x101000, 0x101008),
+                (0x101100, 0x101108),
+                (0x101200, 0x101208),
+            ],
+        );
+        let pe = PeFile::parse(&bytes).unwrap();
+        let path = "bubble_anchor";
+        let run = |named_static, lead| {
+            let how = How::MostHeld {
+                texts: vec!["kInternalPaddingKey".into()],
+                named_static,
+                lead,
+            };
+            find(&pe, &[describe(path, how)])
+        };
+        // Six against two, and the unlisted code is left out.
+        assert_eq!(run(Some(8), 3).values[path], 0x101000);
+        // A lead the tables do not show gives nothing.
+        assert!(run(Some(8), 4).not_found[path].contains("4 times as often"));
+        // The text itself is used by no code, only named by the key.
+        assert!(run(None, 3).not_found[path].contains("no listed function"));
+        // A lead of zero is refused with the file.
+        let zero = json!({"schema": 1, "values": [{"path": "p", "source": ["x.cc"],
+            "tag": "1.2.3.4", "kind": "most_held", "texts": ["A"], "lead": 0}]});
+        assert!(parse(&zero.to_string()).unwrap_err().contains("nothing"));
+    }
+
+    #[test]
     fn nfr6_a_slot_found_in_one_table_reads_the_same_slot_of_another() {
         // The frame view's OnPaint at 0x101020 is slot 2 of its table at 0x203000. The corner's
         // table at 0x203100 starts with 0x101040, which only it holds, and keeps its own OnPaint,
@@ -3650,10 +3780,10 @@ mod tests {
         )
         .contains("set to false"));
         assert!(refused(json!({"kind": "linked", "only_call": true})).contains("nothing"));
-        assert!(
-            refused(json!({"kind": "linked", "called_by_texts": ["A"], "only_call": true}))
-                .contains("nothing")
-        );
+        // A function the texts' user calls that itself calls nothing has something to look for.
+        let leaf = json!({"schema": 1, "values": [{"path": "p", "source": ["x.cc"],
+            "tag": "1.2.3.4", "kind": "linked", "called_by_texts": ["A"], "only_call": true}]});
+        assert!(parse(&leaf.to_string()).is_ok());
         assert!(
             refused(json!({"kind": "linked", "calls": "a", "called_by_texts": []}))
                 .contains("nothing")
@@ -3924,6 +4054,16 @@ mod tests {
                     called_by: None,
                 },
             ),
+            describe(
+                "leaf",
+                How::Linked {
+                    calls: None,
+                    called_by_texts: Some(vec!["ContextualTasks.BackButton".into()]),
+                    only_call: true,
+                    virtual_slots: Some(vec![]),
+                    called_by: None,
+                },
+            ),
         ];
         let found = find(&pe, &descriptions);
         assert_eq!(found.values["tabs.tab_at"], 0x101100);
@@ -3934,6 +4074,9 @@ mod tests {
         assert!(found.not_found["four"].starts_with("4 functions linked"));
         // The side panel action's function calls two functions, and nothing narrows them.
         assert!(found.not_found["pool"].starts_with("2 functions linked"));
+        // Of those two, only 0x101700 calls nothing, as a function that only fills in a small
+        // value does.
+        assert_eq!(found.values["leaf"], 0x101700);
     }
 
     #[test]

@@ -18,14 +18,12 @@ pub struct PageTools {
     /// const DevToolsToggleAction&, const std::string& settings, DevToolsOpenedByAction,
     /// const DevToolsManagerDelegate::DevToolsOptions&)`, the private static that every way of
     /// opening DevTools ends in. A new DevTools window applies `settings` to the profile's DevTools
-    /// preferences before its frontend loads.
+    /// preferences before its frontend loads. Given no profile, it takes the page's own, as
+    /// Chromium's own `OpenDevToolsWindow` for a page asks it to.
     pub toggle_devtools: Function,
     /// `DevToolsToggleAction::Show()`. Its bytes are the whole function: it writes type 0 and no
     /// reveal parameters, which is the action Rivet builds in place.
     pub show_action: Function,
-    /// `WebContents::GetBrowserContext` and `Profile::FromBrowserContext`.
-    pub browser_context: Function,
-    pub profile_from_context: Function,
     /// `BrowserWebContentsDelegate::UpdateTargetURL(WebContents*, const GURL&)`: the address of the
     /// link under the pointer, which the browser shows in its status bubble. The prologue ends on an
     /// instruction boundary and holds no address relative to itself.
@@ -38,8 +36,6 @@ const SHOW: &[u8] = &[
     0x48, 0x89, 0xC8, 0xC7, 0x01, 0x00, 0x00, 0x00, 0x00, 0x48, 0xC7, 0x41, 0x08, 0x00, 0x00, 0x00,
     0x00, 0xC3,
 ];
-const PROFILE_FROM_CONTEXT: &[u8] = &[0x48, 0x89, 0xC8, 0xC3];
-const BROWSER_CONTEXT: &[u8] = &[0x48, 0x8B, 0x81, 0x90, 0x02, 0x00, 0x00, 0xC3];
 /// `push` of eight registers and `sub rsp, imm32`.
 const TOGGLE_156: &[u8] = &[
     0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54, 0x56, 0x57, 0x53, 0x48, 0x81, 0xEC, 0xB0, 0x00,
@@ -54,8 +50,6 @@ const TARGET_URL_156: &[u8] = &[
 pub const CHROME_156_80: PageTools = PageTools {
     toggle_devtools: (0x0BA5_1330, TOGGLE_156),
     show_action: (0x05B3_C1F0, SHOW),
-    browser_context: (0x0557_5630, BROWSER_CONTEXT),
-    profile_from_context: (0x04BC_8250, PROFILE_FROM_CONTEXT),
     update_target_url: (0x02F4_78B0, TARGET_URL_156),
 };
 
@@ -63,8 +57,6 @@ pub const CHROME_156_80: PageTools = PageTools {
 pub const BRAVE_63: PageTools = PageTools {
     toggle_devtools: (0x0CE7_7E50, TOGGLE_156),
     show_action: (0x0708_77C0, SHOW),
-    browser_context: (0x06AC_7B40, BROWSER_CONTEXT),
-    profile_from_context: (0x0613_B670, PROFILE_FROM_CONTEXT),
     update_target_url: (0x02E8_6660, TARGET_URL_156),
 };
 
@@ -72,8 +64,6 @@ pub const BRAVE_63: PageTools = PageTools {
 pub const CHROME_157_38: PageTools = PageTools {
     toggle_devtools: (0x0BE6_3C80, TOGGLE_156),
     show_action: (0x0600_BE20, SHOW),
-    browser_context: (0x0586_00A0, BROWSER_CONTEXT),
-    profile_from_context: (0x04FC_8630, PROFILE_FROM_CONTEXT),
     update_target_url: (0x031D_7670, TARGET_URL_156),
 };
 
@@ -81,8 +71,6 @@ pub const CHROME_157_38: PageTools = PageTools {
 pub const BRAVE_157_55: PageTools = PageTools {
     toggle_devtools: (0x0D2A_FCC0, TOGGLE_156),
     show_action: (0x075A_2E50, SHOW),
-    browser_context: (0x06DB_DCA0, BROWSER_CONTEXT),
-    profile_from_context: (0x0658_9680, PROFILE_FROM_CONTEXT),
     update_target_url: (0x030A_9EF0, TARGET_URL_156),
 };
 
@@ -96,8 +84,6 @@ pub const EDGE_156_50: PageTools = PageTools {
         ],
     ),
     show_action: (0x0659_14D0, SHOW),
-    browser_context: (0x0116_4510, BROWSER_CONTEXT),
-    profile_from_context: (0x00FD_EEE0, PROFILE_FROM_CONTEXT),
     update_target_url: (
         0x02F8_0280,
         &[
@@ -117,8 +103,6 @@ pub const EDGE_156_58: PageTools = PageTools {
         ],
     ),
     show_action: (0x0659_F590, SHOW),
-    browser_context: (0x0119_2390, BROWSER_CONTEXT),
-    profile_from_context: (0x0100_CD60, PROFILE_FROM_CONTEXT),
     update_target_url: (
         0x02FB_7390,
         &[
@@ -131,16 +115,10 @@ pub const EDGE_156_58: PageTools = PageTools {
 /// Naver Whale 5.39.412.57, which publishes no symbols. Each function was found by its Chromium
 /// shape. `ToggleDevToolsWindow` is the one function that names both "DevTools_InspectRenderer"
 /// and "DevTools.OpenedByAction", with the same argument use as Chrome 156's. `UpdateTargetURL`
-/// is the one that names its own trace event "UpdateTargetURL". The browser context getter and
-/// `Profile::FromBrowserContext` are the address bar row's.
+/// is the one that names its own trace event "UpdateTargetURL".
 pub const WHALE_57: PageTools = PageTools {
     toggle_devtools: (0x0E9F_0B90, TOGGLE_156),
     show_action: (0x0515_39E0, SHOW),
-    browser_context: (
-        0x0662_8330,
-        &[0x48, 0x8B, 0x81, 0x68, 0x02, 0x00, 0x00, 0xC3],
-    ),
-    profile_from_context: (0x005D_5480, PROFILE_FROM_CONTEXT),
     update_target_url: (
         0x0E46_0DA0,
         &[
@@ -152,9 +130,8 @@ pub const WHALE_57: PageTools = PageTools {
 
 /// Samsung Internet 143.0.4.29 (Chromium 143), which publishes no symbols, found the same way as
 /// Whale's. Its `ToggleDevToolsWindow` takes the same registers and the same integer in the sixth
-/// argument. The browser context is kept at +0x258 of the web contents, as the app window row
-/// records. `DevToolsToggleAction::Show` and `Profile::FromBrowserContext` are folded with other
-/// functions of the same bytes, so any copy behaves the same.
+/// argument. `DevToolsToggleAction::Show` is folded with other functions of the same bytes, so any
+/// copy behaves the same.
 pub const SAMSUNG_29: PageTools = PageTools {
     toggle_devtools: (
         0x0D6C_E340,
@@ -164,11 +141,6 @@ pub const SAMSUNG_29: PageTools = PageTools {
         ],
     ),
     show_action: (0x02DD_F2E0, SHOW),
-    browser_context: (
-        0x02EB_BE70,
-        &[0x48, 0x8B, 0x81, 0x58, 0x02, 0x00, 0x00, 0xC3],
-    ),
-    profile_from_context: (0x00F9_21F0, PROFILE_FROM_CONTEXT),
     update_target_url: (0x0386_9E30, TARGET_URL_156),
 };
 
@@ -217,12 +189,10 @@ mod tests {
         })
     }
 
-    fn every(tools: &PageTools) -> [(&'static str, Function); 5] {
+    fn every(tools: &PageTools) -> [(&'static str, Function); 3] {
         [
             ("ToggleDevToolsWindow", tools.toggle_devtools),
             ("DevToolsToggleAction::Show", tools.show_action),
-            ("GetBrowserContext", tools.browser_context),
-            ("Profile::FromBrowserContext", tools.profile_from_context),
             ("UpdateTargetURL", tools.update_target_url),
         ]
     }
