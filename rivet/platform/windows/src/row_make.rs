@@ -223,7 +223,8 @@ pub const FIELDS: &[Field] = &[
             "tabs.activate_tab",
             "tabs.close_tab",
             "tabs.title",
-            "tabs.new_tab",
+            // The new tab command is left out: Rivet detours it before tab control checks its
+            // functions, and its own prologue check covers it.
             "tabs.last_committed_url",
             "tabs.visible_url",
         ]),
@@ -1119,6 +1120,9 @@ mod tests {
         let tab_at = address(found.values["tabs.tab_at"]);
         assert!(signed.contains(&tab_at.as_str().unwrap()));
         assert!(!signed.contains(&"0x2000000"));
+        // A function Rivet detours changes once hooked, so it is never one tab control checks.
+        let new_tab = address(found.values["tabs.new_tab"]);
+        assert!(!signed.contains(&new_tab.as_str().unwrap()));
         // The new tab command is hooked with bytes read where the finder found it.
         assert!(!build["tabs"]["new_tab_prologue"]
             .as_str()
