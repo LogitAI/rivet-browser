@@ -50,9 +50,10 @@ const TYPED_IN_ADDRESS_BAR: u32 = 0x0200_0001;
 /// overloads, which return the same controller.
 const OPEN_URL_SLOT: usize = 1;
 const GET_CONTROLLER_SLOT: usize = 5;
-/// Where `NavigationController` keeps `LoadURL`: after its destructor and the fifteen virtuals
-/// it declares before it, `GetLastCommittedEntry` counted twice for its two overloads.
-const LOAD_URL_SLOT: usize = 16;
+/// How many slots of the controller's class table are looked through for `LoadURL`. Chromium
+/// declares it as the seventeenth virtual of `NavigationController`, and a browser may declare
+/// virtuals of its own before it, so its slot is not fixed.
+const LOAD_URL_REACH: usize = 64;
 
 type Pointer = unsafe extern "system" fn(*const c_void) -> *mut c_void;
 type GurlFromText = unsafe extern "system" fn(*mut c_void, *const [usize; 2]) -> *mut c_void;
@@ -160,6 +161,11 @@ fn holds_at(words: &[usize], base: usize, expected: &[(usize, usize)]) -> bool {
     expected
         .iter()
         .all(|(slot, rva)| words.get(*slot) == Some(&(base + rva)))
+}
+
+/// Whether the class table words hold the function at `rva` in any slot.
+fn holds_anywhere(words: &[usize], base: usize, rva: usize) -> bool {
+    words.contains(&(base + rva))
 }
 
 /// The first `count` words of the class table of the live object at `object`.
@@ -290,8 +296,8 @@ unsafe fn controller(base: usize, contents: *mut c_void) -> Option<*mut c_void> 
     if controller.is_null() {
         return None;
     }
-    let table = table_words(controller as usize, LOAD_URL_SLOT + 1)?;
-    if !holds_at(&table, base, &[(LOAD_URL_SLOT, load)]) {
+    let table = table_words(controller as usize, LOAD_URL_REACH)?;
+    if !holds_anywhere(&table, base, load) {
         crate::trace::trace("navigation: the controller's class table does not hold LoadURL");
         return None;
     }
@@ -497,7 +503,7 @@ mod tests {
     #[test]
     fn fr3_a_live_class_table_confirms_a_function_only_at_its_slot() {
         let base = 0x7ff6_0000_0000;
-        let mut table = vec![base + 0x10; LOAD_URL_SLOT + 1];
+        let mut table = vec![base + 0x10; 17];
         table[OPEN_URL_SLOT] = base + 0x81c7a40;
         table[GET_CONTROLLER_SLOT] = base + 0x81ba2e0;
         let expected = [(OPEN_URL_SLOT, 0x81c7a40), (GET_CONTROLLER_SLOT, 0x81ba2e0)];
@@ -511,6 +517,10 @@ mod tests {
         assert!(!holds_at(&table[..GET_CONTROLLER_SLOT], base, &expected));
         // So is the same function in another image.
         assert!(!holds_at(&table, base + 0x1000, &expected));
+        // LoadURL may sit in any slot of the controller's table, where a browser adds virtuals.
+        table[16] = base + 0x7a7fae0;
+        assert!(holds_anywhere(&table, base, 0x7a7fae0));
+        assert!(!holds_anywhere(&table, base, 0x7a7faf0));
     }
 
     #[test]
@@ -519,9 +529,8 @@ mod tests {
         // the two GetController overloads before GetBrowserContext in slot 7.
         assert_eq!(OPEN_URL_SLOT, 1);
         assert_eq!(GET_CONTROLLER_SLOT, 5);
-        // NavigationController: LoadURL comes right before LoadURLWithParamsForResult, whose
-        // trace finds the controller's table at slot 17.
-        assert_eq!(LOAD_URL_SLOT + 1, 17);
+        // NavigationController: LoadURL is looked for well past its slot 16 in Chromium.
+        assert!(LOAD_URL_REACH > 17);
         assert_eq!(REFERRER_SIZE, 0x80);
     }
 }

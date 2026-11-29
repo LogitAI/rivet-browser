@@ -164,7 +164,28 @@ fn tab_of<M: Memory>(memory: &M, model: usize) -> Option<(Vec<usize>, usize, (us
             candidates.push((field, tab, page));
         }
     }
-    only_one(candidates)
+    active_of(candidates)
+}
+
+/// The active tab among the tabs a model's fields hold. One tab, held at one or more fields, is
+/// the active tab. Two tabs are the active and the anchor tab of the selection only when each is
+/// held at one field and those fields are next to each other: `ListSelectionModel` declares
+/// `active_tab_` right before `anchor_tab_`, so the first is the active one. Anything else gives
+/// nothing.
+pub(crate) fn active_of<T>(candidates: Vec<(usize, usize, T)>) -> Option<(Vec<usize>, usize, T)> {
+    let objects: std::collections::BTreeSet<usize> =
+        candidates.iter().map(|(_, object, _)| *object).collect();
+    if objects.len() != 2 || candidates.len() != 2 {
+        return only_one(candidates);
+    }
+    let mut sorted = candidates;
+    sorted.sort_by_key(|(field, _, _)| *field);
+    let (first, second) = (sorted[0].0, sorted[1].0);
+    if second != first + 8 {
+        return None;
+    }
+    let (field, object, with) = sorted.swap_remove(0);
+    Some((vec![field], object, with))
 }
 
 /// Whether `model` holds an object other than the browser that holds `browser` back, as the
@@ -649,11 +670,31 @@ mod tests {
     }
 
     #[test]
-    fn nfr6_learning_waits_while_the_anchor_is_another_tab() {
-        // A selection whose anchor is not the active tab holds two tabs, so nothing is learned.
-        let mut memory = window();
-        memory.set(MODEL + 0x78, OTHER_TAB);
-        assert_eq!(learn(&memory, VIEW), None);
+    fn nfr6_the_active_tab_is_the_first_of_a_selection_with_another_anchor() {
+        // A selection whose anchor is another tab holds two tabs side by side: the first field,
+        // `active_tab_`, gives the active tab.
+        assert_eq!(
+            active_of(vec![(0x78, 0xB000, ()), (0x70, 0xA000, ())]),
+            Some((vec![0x70], 0xA000, ()))
+        );
+        // Two tabs apart, or a tab held twice beside another, give nothing.
+        assert_eq!(
+            active_of(vec![(0x70, 0xA000, ()), (0x88, 0xB000, ())]),
+            None
+        );
+        assert_eq!(
+            active_of(vec![
+                (0x70, 0xA000, ()),
+                (0x78, 0xB000, ()),
+                (0x80, 0xA000, ())
+            ]),
+            None
+        );
+        // One tab is the active one wherever it is held.
+        assert_eq!(
+            active_of(vec![(0x70, 0xA000, ()), (0x78, 0xA000, ())]),
+            Some((vec![0x70, 0x78], 0xA000, ()))
+        );
     }
 
     #[test]
