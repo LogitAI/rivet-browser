@@ -1201,9 +1201,7 @@ impl Finder<'_, '_, '_> {
                 texts,
                 named_static,
                 lead,
-            } => self
-                .most_held(texts, *named_static, *lead)
-                .map(u64::from),
+            } => self.most_held(texts, *named_static, *lead).map(u64::from),
         }
     }
 
