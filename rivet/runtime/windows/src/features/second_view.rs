@@ -485,6 +485,12 @@ pub(crate) unsafe fn floating_client_rect(window: HWND) -> Option<[i32; 4]> {
     Some([to_px(x), to_px(y), to_px(x + width), to_px(y + height)])
 }
 
+/// Whether the window asked for a bar row above its page and its view that keeps the row free is
+/// not open yet. Until it opens, the page view still fills the area under the bar.
+pub(crate) fn opens_later(window: HWND) -> bool {
+    available() && split().is_none() && top_of(window as isize) > 0
+}
+
 /// Whether the window shows an extra view now.
 pub(crate) fn is_open(window: HWND) -> bool {
     split().is_some_and(|split| split.window == window as isize)

@@ -4302,6 +4302,7 @@ unsafe fn handle(window: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> 
             crate::features::widgets::forget(window);
             crate::side_rail::forget(window);
             crate::features::mini_window::forget(window);
+            crate::features::look::forget(window);
             LAYOUT_DPI.with(|layouts| layouts.borrow_mut().remove(&(window as isize)));
             let key = wide(ORIGINAL_PROC);
             let original = GetPropW(window, key.as_ptr());

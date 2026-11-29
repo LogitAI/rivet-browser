@@ -18,9 +18,91 @@ const FIRST_LOOK_TIMER: usize = 0x5249_4631;
 /// again for Rivet's frame within a few frames of the attach; this leaves it a handful more.
 const REVEAL_AFTER_MS: u32 = 120;
 
-/// The latest a window may stay cloaked, whatever else happens. A window must never stay hidden
-/// because a step after the attach failed.
+/// The latest a window may stay cloaked while the browser has not laid it out for Rivet's frame. A
+/// window must never stay hidden because a step after the attach failed.
 pub(crate) const LONGEST_HIDE_MS: u32 = 1500;
+
+/// The latest a window the browser laid out for Rivet's frame stays cloaked while what its first
+/// look shows is not settled yet: its active page, and with it the tab list and the address, and
+/// the view that keeps the bar row free above the page. A build without the tab getters learns
+/// where a window keeps its tabs from live objects, which takes a moment after the attach.
+pub(crate) const LONGEST_SETTLE_MS: u32 = 3000;
+
+/// How often a cloaked window looks again whether its first look is settled.
+const SETTLE_POLL_MS: u32 = 40;
+
+/// What the reveal timer does next.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Step {
+    /// Show the window now.
+    Show,
+    /// Look again after this many milliseconds, still cloaked.
+    Again(u32),
+    /// Draw the settled look now and show it after this many milliseconds.
+    DrawThenShow(u32),
+    /// Show the window although its look is not settled: the wait ran out.
+    GiveUp,
+}
+
+/// What the reveal timer does, from whether the browser laid the window out for Rivet's frame,
+/// whether its first look is settled now and was at the last look, if there was one, and how long
+/// it has been since the attach reached the window's UI thread.
+///
+/// A window that was never laid out for Rivet's frame shows at the longest hide, as it always did.
+/// A settled look shows at once, unless it only just settled: then it is drawn first and shown a
+/// moment later, so no frame holds the look from before. An unsettled look is looked at again
+/// until the longest settle, and then shown anyway.
+pub(crate) fn step(
+    laid_out: bool,
+    settled: bool,
+    was_settled: Option<bool>,
+    waited_ms: u32,
+) -> Step {
+    if !laid_out {
+        return Step::Show;
+    }
+    match (settled, was_settled) {
+        (true, Some(false)) if waited_ms < LONGEST_SETTLE_MS => Step::DrawThenShow(REVEAL_AFTER_MS),
+        (true, _) => Step::Show,
+        (false, _) if waited_ms >= LONGEST_SETTLE_MS => Step::GiveUp,
+        (false, _) => Step::Again(SETTLE_POLL_MS.min(LONGEST_SETTLE_MS - waited_ms)),
+    }
+}
+
+/// Where a cloaked window's first look stands.
+struct Waiting {
+    /// When the attach reached the window's UI thread.
+    since: std::time::Instant,
+    /// Whether the browser laid the window out for Rivet's frame.
+    laid_out: bool,
+    /// Whether its look was settled at the last look, if there was one.
+    was_settled: Option<bool>,
+}
+
+thread_local! {
+    /// The windows of this UI thread that are cloaked for their first look.
+    static WAITING: std::cell::RefCell<std::collections::HashMap<isize, Waiting>> =
+        std::cell::RefCell::new(std::collections::HashMap::new());
+}
+
+/// Set once a window was shown before its look settled. A build where that happened once is not
+/// waited for again, so later windows show after their layout as before.
+static SETTLE_GAVE_UP: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Whether the first look of `window` is settled: its active page is known, or never will be, and
+/// a bar row it asked for has its view.
+unsafe fn look_settled(window: HWND) -> bool {
+    if SETTLE_GAVE_UP.load(std::sync::atomic::Ordering::Relaxed) {
+        return true;
+    }
+    crate::features::tabs::page_known_or_never(window)
+        && !crate::features::second_view::opens_later(window)
+}
+
+/// Forgets a window's first look, as when the window is destroyed.
+pub(crate) fn forget(window: HWND) {
+    WAITING.with(|all| all.borrow_mut().remove(&(window as isize)));
+}
 
 /// A moment in a window's first look.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -62,6 +144,25 @@ pub(crate) fn reveal_in(moment: FirstLook) -> Option<u32> {
 /// Moves a window's first look on. `Attached` runs on the thread that attached the window, every
 /// other moment on the window's UI thread.
 pub(crate) unsafe fn first_look(window: HWND, moment: FirstLook) {
+    match moment {
+        FirstLook::UiThread => WAITING.with(|all| {
+            all.borrow_mut().insert(
+                window as isize,
+                Waiting {
+                    since: std::time::Instant::now(),
+                    laid_out: false,
+                    was_settled: None,
+                },
+            );
+        }),
+        FirstLook::LaidOut => WAITING.with(|all| {
+            if let Some(waiting) = all.borrow_mut().get_mut(&(window as isize)) {
+                waiting.laid_out = true;
+            }
+        }),
+        FirstLook::AttachFailed | FirstLook::Timer => forget(window),
+        FirstLook::Attached => {}
+    }
     if let Some(hidden) = cloak_at(moment) {
         let value: i32 = i32::from(hidden);
         DwmSetWindowAttribute(
@@ -87,8 +188,56 @@ pub(crate) unsafe fn on_timer(window: HWND, timer: usize) -> bool {
     if timer != FIRST_LOOK_TIMER {
         return false;
     }
-    first_look(window, FirstLook::Timer);
+    let state = WAITING.with(|all| {
+        all.borrow()
+            .get(&(window as isize))
+            .map(|waiting| (waiting.since, waiting.laid_out, waiting.was_settled))
+    });
+    // A window whose first look is not tracked shows as it always did.
+    let Some((since, laid_out, was_settled)) = state else {
+        first_look(window, FirstLook::Timer);
+        return true;
+    };
+    let settled = laid_out && look_settled(window);
+    let waited = u32::try_from(since.elapsed().as_millis()).unwrap_or(u32::MAX);
+    match step(laid_out, settled, was_settled, waited) {
+        Step::Show => first_look(window, FirstLook::Timer),
+        Step::Again(ms) => {
+            remember_settled(window, settled);
+            SetTimer(window, FIRST_LOOK_TIMER, ms, None);
+        }
+        Step::DrawThenShow(ms) => {
+            remember_settled(window, settled);
+            crate::trace::trace(&format!(
+                "first look: window {:#x} settled after {waited} ms",
+                window as usize
+            ));
+            crate::frame::update_appbar(window);
+            SetTimer(window, FIRST_LOOK_TIMER, ms, None);
+        }
+        Step::GiveUp => {
+            SETTLE_GAVE_UP.store(true, std::sync::atomic::Ordering::Relaxed);
+            crate::trace::trace(&format!(
+                "first look: warning, window {:#x} shown after waiting {waited} ms for its look to \
+                 settle: tab fields {:?}, active page known {}, bar row view to open {}",
+                window as usize,
+                crate::chromium::tab_fields::settled(),
+                crate::features::tabs::page_known_or_never(window),
+                crate::features::second_view::opens_later(window)
+            ));
+            first_look(window, FirstLook::Timer);
+        }
+    }
     true
+}
+
+/// Records whether the first look of `window` was settled at this look.
+fn remember_settled(window: HWND, settled: bool) {
+    WAITING.with(|all| {
+        if let Some(waiting) = all.borrow_mut().get_mut(&(window as isize)) {
+            waiting.was_settled = Some(settled);
+        }
+    });
 }
 
 /// Runs `work` with every colour of the provider at `provider` replaced by what `map` returns for
@@ -199,6 +348,73 @@ mod tests {
         const { assert!(REVEAL_AFTER_MS < LONGEST_HIDE_MS) };
         // The timer itself shows the window and stops.
         assert_eq!(reveal_in(FirstLook::Timer), None);
+    }
+
+    #[test]
+    fn fr12_a_laid_out_window_stays_cloaked_until_its_look_settles() {
+        // Settled at the first look after the layout: shown at once, as before.
+        assert_eq!(step(true, true, None, REVEAL_AFTER_MS), Step::Show);
+        // Not settled: looked at again, still cloaked.
+        assert_eq!(
+            step(true, false, None, REVEAL_AFTER_MS),
+            Step::Again(SETTLE_POLL_MS)
+        );
+        assert_eq!(
+            step(true, false, Some(false), 900),
+            Step::Again(SETTLE_POLL_MS)
+        );
+        // Just settled: drawn first, then shown a moment later.
+        assert_eq!(
+            step(true, true, Some(false), 900),
+            Step::DrawThenShow(REVEAL_AFTER_MS)
+        );
+        assert_eq!(step(true, true, Some(true), 1020), Step::Show);
+    }
+
+    #[test]
+    fn fr12_a_window_never_laid_out_shows_at_the_longest_hide_as_before() {
+        for settled in [false, true] {
+            for was in [None, Some(false), Some(true)] {
+                assert_eq!(step(false, settled, was, LONGEST_HIDE_MS), Step::Show);
+            }
+        }
+    }
+
+    #[test]
+    fn fr12_an_unsettled_look_is_shown_after_the_longest_settle() {
+        assert_eq!(
+            step(true, false, Some(false), LONGEST_SETTLE_MS),
+            Step::GiveUp
+        );
+        assert_eq!(
+            step(true, false, None, LONGEST_SETTLE_MS + 500),
+            Step::GiveUp
+        );
+        // A look that settles only then shows at once rather than waiting longer.
+        assert_eq!(step(true, true, Some(false), LONGEST_SETTLE_MS), Step::Show);
+        // The last poll never reaches past the longest settle.
+        assert_eq!(
+            step(true, false, Some(false), LONGEST_SETTLE_MS - 10),
+            Step::Again(10)
+        );
+        // Every wait ends: walking the timer from the layout on with a look that never settles
+        // gives up, and no window stays cloaked longer than the longest settle and one draw.
+        let mut waited = REVEAL_AFTER_MS;
+        let mut was = None;
+        loop {
+            match step(true, false, was, waited) {
+                Step::Again(ms) => {
+                    assert!(ms > 0);
+                    waited += ms;
+                    was = Some(false);
+                }
+                Step::GiveUp => break,
+                other => panic!("{other:?} at {waited} ms"),
+            }
+        }
+        assert_eq!(waited, LONGEST_SETTLE_MS);
+        const { assert!(LONGEST_HIDE_MS < LONGEST_SETTLE_MS) };
+        const { assert!(SETTLE_POLL_MS < REVEAL_AFTER_MS) };
     }
 
     #[test]
