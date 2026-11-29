@@ -680,8 +680,7 @@ unsafe fn open_first_page(window: HWND, wanted: bool) -> Option<*mut c_void> {
         own,
         crate::frame::start_url_of(window),
     )?;
-    let active = crate::features::navigation::active_contents(window)?;
-    let contents = crate::features::navigation::open_in_new_tab(active, &page);
+    let contents = crate::features::navigation::open_in_new_tab(window, &page);
     crate::trace::trace(&format!(
         "new tab in a Rivet window opens {page} through OpenURL: {}",
         !contents.is_null()
@@ -737,11 +736,18 @@ unsafe fn add_in_app_window(
 /// The Rivet window whose browser object `browser` stands for. `chrome::NewTab` takes the
 /// `Browser` itself, and a build that records `new_tab_address` passes a pointer that far into it.
 unsafe fn rivet_window_of(target: *mut c_void) -> Option<HWND> {
-    let past = bv().new_tab_address.unwrap_or(0);
     let base = base()?;
     crate::frame::rivet_windows().into_iter().find(|window| {
-        browser(base, *window).is_some_and(|holder| holder as usize + past == target as usize)
+        browser(base, *window).is_some_and(|holder| {
+            browser_interface(holder as usize, bv().new_tab_address) == target as usize
+        })
     })
+}
+
+/// Where the pointer `chrome::NewTab` takes for a browser lies: at the browser the browser view
+/// holds, or `past` bytes into it on a build that passes its window interface.
+pub(crate) fn browser_interface(holder: usize, past: Option<usize>) -> usize {
+    holder + past.unwrap_or(0)
 }
 
 type NewTab2 = unsafe extern "system" fn(*mut c_void, i32, *const c_void) -> *mut c_void;
@@ -1070,7 +1076,7 @@ pub unsafe fn toggle_group(window: HWND, id: &[u8; 16]) -> bool {
 
 #[cfg(test)]
 mod first_page_tests {
-    use super::first_page;
+    use super::{browser_interface, first_page};
 
     #[test]
     fn fr13_a_new_tab_beside_the_second_view_never_loads_the_browsers_new_tab_page() {
@@ -1092,6 +1098,13 @@ mod first_page_tests {
         // Other builds and commands that carry an address keep the browser's command.
         assert_eq!(first_page(false, true, false, start()), None);
         assert_eq!(first_page(true, false, false, start()), None);
+    }
+
+    #[test]
+    fn fr3_a_new_tab_is_added_with_the_browser_pointer_the_new_tab_command_takes() {
+        // Chrome and Edge 156 pass the browser itself; Whale passes its window interface.
+        assert_eq!(browser_interface(0x2a0_0000, None), 0x2a0_0000);
+        assert_eq!(browser_interface(0x2a0_0000, Some(0x68)), 0x2a0_0068);
     }
 }
 

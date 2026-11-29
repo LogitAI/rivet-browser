@@ -233,19 +233,54 @@ pub const REFLECTED: &[&str] = &[
     "frame.hwnd_for_view_prologue",
 ];
 
-/// Values the runtime finds itself only while another value of the row says so, and a row may
-/// then leave them out as it leaves out a reflected value. Unlike a value `UNUSED_WHEN` names, the
-/// row does not hold zero for them: a runtime from before this would call a zero address, while a
-/// row without the field is one it refuses.
-pub const REFLECTED_WHEN: &[(&str, When, &str)] = &[(
-    "tabs.tab_count",
-    When::Recorded("tabs.tab_at"),
-    "the runtime counts the tabs where GetWebContentsAt first answers null",
-)];
+/// Values the runtime finds itself, or does without, only while other values of the row say so,
+/// and a row may then leave them out as it leaves out a reflected value. Unlike a value
+/// `UNUSED_WHEN` names, the row does not hold zero for them: a runtime from before this would call
+/// a zero address, while a row without the field is one it refuses.
+pub const REFLECTED_WHEN: &[(&str, When, &str)] = &[
+    (
+        "tabs.tab_count",
+        When::Recorded("tabs.tab_at"),
+        "the runtime counts the tabs where GetWebContentsAt first answers null",
+    ),
+    (
+        "navigation.open_url_params",
+        When::AllRecorded(OWN_WAYS_TO_OPEN),
+        OPENS_WITHOUT_PARAMS,
+    ),
+    (
+        "navigation.open_url_params_drop",
+        When::AllRecorded(OWN_WAYS_TO_OPEN),
+        OPENS_WITHOUT_PARAMS,
+    ),
+];
+
+/// The functions the runtime opens an address with in place of `OpenURLParams`: the page's
+/// controller and its `LoadURL` for the current tab, and `AddAndReturnTabAt` for a new tab.
+const OWN_WAYS_TO_OPEN: &[&str] = &[
+    "navigation.get_controller",
+    "navigation.load_url",
+    "navigation.add_tab_at",
+];
+const OPENS_WITHOUT_PARAMS: &str =
+    "the runtime opens addresses through GetController, LoadURL and AddAndReturnTabAt";
 
 /// Whether the runtime finds a value by reflection, so a row may leave it out.
 pub fn is_reflected(path: &str) -> bool {
     REFLECTED.contains(&field_of(path))
+}
+
+/// Why a row may leave out a value that is not found: the runtime finds it in the browser's
+/// memory, or another value of the row lets the runtime find it or do without it. `None` when
+/// the row needs it.
+pub fn left_out_why(build: &Value, path: &str) -> Option<&'static str> {
+    if is_reflected(path) {
+        return Some("the runtime finds it in the browser's memory");
+    }
+    REFLECTED_WHEN
+        .iter()
+        .find(|(rule, when, _)| covers(rule, path) && holds(build, *when))
+        .map(|(_, _, why)| *why)
 }
 
 /// Whether the runtime finds a value of this row by reflection: always, or because another value
@@ -287,6 +322,8 @@ pub struct UnusedWhen {
 pub enum When {
     /// An address the build records.
     Recorded(&'static str),
+    /// Addresses the build records, every one of them.
+    AllRecorded(&'static [&'static str]),
     /// An address the build does not record.
     Absent(&'static str),
     /// A flag that is false.
@@ -347,6 +384,9 @@ pub fn unused(build: &Value, path: &str) -> Option<&'static str> {
 fn holds(build: &Value, when: When) -> bool {
     match when {
         When::Recorded(address) => at(build, address).is_some_and(is_recorded),
+        When::AllRecorded(addresses) => addresses
+            .iter()
+            .all(|address| at(build, address).is_some_and(is_recorded)),
         When::Absent(address) => at(build, address).is_some_and(|value| !is_recorded(value)),
         When::False(flag) => at(build, flag).and_then(Value::as_bool) == Some(false),
         When::NotTrue(flag) => at(build, flag).and_then(Value::as_bool) != Some(true),
@@ -593,6 +633,40 @@ mod tests {
         ] {
             assert!(!is_reflected(path), "{path}");
         }
+    }
+
+    #[test]
+    fn nfr6_open_url_params_are_left_out_once_the_row_has_its_own_ways_to_open() {
+        let own = json!({"navigation": {
+            "get_controller": "0x81ba2e0",
+            "load_url": "0xcd5330",
+            "add_tab_at": "0xbaab620",
+        }});
+        let no_new_tab = json!({"navigation": {
+            "get_controller": "0x81ba2e0",
+            "load_url": "0xcd5330",
+            "add_tab_at": "0x7fff0000",
+        }});
+        for path in [
+            "navigation.open_url_params",
+            "navigation.open_url_params_drop",
+        ] {
+            assert!(is_reflected_in(&own, path), "{path}");
+            assert_eq!(left_out_why(&own, path), Some(OPENS_WITHOUT_PARAMS));
+            assert!(!is_reflected_in(&no_new_tab, path), "{path}");
+            assert!(!is_reflected_in(&json!({}), path), "{path}");
+            assert!(left_out_why(&no_new_tab, path).is_none());
+            // Opening addresses has no switch: the row keeps needing a way to open.
+            assert!(feature_of(path).is_none(), "{path}");
+        }
+        // The ways themselves stay values of the row.
+        for path in OWN_WAYS_TO_OPEN.iter().chain(&["navigation.open_url"]) {
+            assert!(!is_reflected_in(&own, path), "{path}");
+        }
+        assert_eq!(
+            left_out_why(&own, "tabs.get_tab_model"),
+            Some("the runtime finds it in the browser's memory")
+        );
     }
 
     #[test]

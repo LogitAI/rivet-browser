@@ -58,8 +58,11 @@ pub static CHROME: Build = Build {
         gurl_wide: false,
         gurl_empty: 0x0588_DF10,           // ??0GURL@@QEAA@XZ
         gurl_drop: 0x03E0_01F0,            // ??1GURL@@QEAA@XZ
-        open_url_params: 0x072E_8660, // ??0OpenURLParams@content@@QEAA@AEBVGURL@@AEBUReferrer@1@W4WindowOpenDisposition@@W4PageTransition@ui
-        open_url_params_drop: 0x0204_54C0, // ??1OpenURLParams@content@@QEAA@XZ
+        open_url_params: Some(0x072E_8660), // ??0OpenURLParams@content@@QEAA@AEBVGURL@@AEBUReferrer@1@W4WindowOpenDisposition@@W4PageTransition@ui
+        open_url_params_drop: Some(0x0204_54C0), // ??1OpenURLParams@content@@QEAA@XZ
+        get_controller: None,
+        load_url: None,
+        add_tab_at: None,
         open_url: 0x0366_BC50, // ?OpenURL@WebContentsImpl@content@@UEAAPEAVWebContents@2@AEBUOpenURLParams@2@V?$OnceCallback@$$A6AXAE
         signatures: &[
             (0x00D5_64A0, &[0x56, 0x48, 0x83, 0xec, 0x20, 0xe8]),
@@ -374,8 +377,11 @@ pub static CHROME_156_74: Build = Build {
         gurl_wide: false,
         gurl_empty: 0x054D_1240,           // ??0GURL@@QEAA@XZ
         gurl_drop: 0x03BA_A460,            // ??1GURL@@QEAA@XZ
-        open_url_params: 0x0700_9CC0, // ??0OpenURLParams@content@@QEAA@AEBVGURL@@AEBUReferrer@1@W4WindowOpenDisposition@@W4PageTransition@ui
-        open_url_params_drop: 0x020C_7F60, // ??1OpenURLParams@content@@QEAA@XZ
+        open_url_params: Some(0x0700_9CC0), // ??0OpenURLParams@content@@QEAA@AEBVGURL@@AEBUReferrer@1@W4WindowOpenDisposition@@W4PageTransition@ui
+        open_url_params_drop: Some(0x020C_7F60), // ??1OpenURLParams@content@@QEAA@XZ
+        get_controller: None,
+        load_url: None,
+        add_tab_at: None,
         open_url: 0x081D_4FC0, // ?OpenURL@WebContentsImpl@content@@UEAAPEAVWebContents@2@AEBUOpenURLParams@2@V?$OnceCallback@$$A6AXAE
         signatures: &[
             (0x02F4_6B00, &[0x56, 0x48, 0x83, 0xec, 0x20, 0xe8]),
@@ -693,8 +699,11 @@ pub static CHROME_156_80: Build = Build {
         gurl_wide: false,
         gurl_empty: 0x054B_BA70,           // ??0GURL@@QEAA@XZ
         gurl_drop: 0x03BC_5750,            // ??1GURL@@QEAA@XZ
-        open_url_params: 0x06FF_87B0, // ??0OpenURLParams@content@@QEAA@AEBVGURL@@AEBUReferrer@1@W4WindowOpenDisposition@@W4PageTransition@ui
-        open_url_params_drop: 0x0214_4DD0, // ??1OpenURLParams@content@@QEAA@XZ
+        open_url_params: Some(0x06FF_87B0), // ??0OpenURLParams@content@@QEAA@AEBVGURL@@AEBUReferrer@1@W4WindowOpenDisposition@@W4PageTransition@ui
+        open_url_params_drop: Some(0x0214_4DD0), // ??1OpenURLParams@content@@QEAA@XZ
+        get_controller: None,
+        load_url: None,
+        add_tab_at: None,
         open_url: 0x081C_7A40, // ?OpenURL@WebContentsImpl@content@@UEAAPEAVWebContents@2@AEBUOpenURLParams@2@V?$OnceCallback@$$A6AXAE
         signatures: &[
             (0x02F9_C1F0, &[0x56, 0x48, 0x83, 0xec, 0x20, 0xe8]),
@@ -1044,8 +1053,11 @@ pub static CHROME_157_38: Build = Build {
         gurl_wide: false,
         gurl_empty: 0x059C_4BF0,           // ??0GURL@@QEAA@XZ
         gurl_drop: 0x03EA_2C10,            // ??1GURL@@QEAA@XZ
-        open_url_params: 0x0744_1C10, // ??0OpenURLParams@content@@QEAA@AEBVGURL@@AEBUReferrer@1@W4WindowOpenDisposition@@W4PageTransition@ui
-        open_url_params_drop: 0x0225_DB70, // ??1OpenURLParams@content@@QEAA@XZ
+        open_url_params: Some(0x0744_1C10), // ??0OpenURLParams@content@@QEAA@AEBVGURL@@AEBUReferrer@1@W4WindowOpenDisposition@@W4PageTransition@ui
+        open_url_params_drop: Some(0x0225_DB70), // ??1OpenURLParams@content@@QEAA@XZ
+        get_controller: None,
+        load_url: None,
+        add_tab_at: None,
         open_url: 0x085D_FCE0, // ?OpenURL@WebContentsImpl@content@@UEAAPEAVWebContents@2@AEBUOpenURLParams@2@V?$OnceCallback@$$A6AXAE
         signatures: &[
             (0x00E1_3BC0, &[0x56, 0x48, 0x83, 0xEC, 0x20, 0xE8]),

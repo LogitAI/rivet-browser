@@ -499,6 +499,50 @@
       "note": "NetworkProfileBubbleView::LinkClicked builds OpenURLParams for that address, opens it, updates a pref and closes the widget; the params go out of scope last, so ~OpenURLParams is its last call."
     },
     {
+      "path": "navigation.get_controller",
+      "kind": "table_slot",
+      "table": "_web_contents_table",
+      "slot": 5,
+      "source": ["content/public/browser/web_contents.h", "content/browser/web_contents/web_contents_impl.cc"],
+      "tag": "156.0.8078.80",
+      "note": "WebContents declares GetController in a non-const and a const overload after GetDelegate, SetDelegate and GetSurfaceEmbedConnector, so they take slots 5 and 6 and GetBrowserContext slot 7. WebContentsImpl answers the same controller from both."
+    },
+    {
+      "path": "_load_url_with_params_for_result",
+      "kind": "trace",
+      "texts": ["NavigationControllerImpl::LoadURLWithParamsForResult"],
+      "source": ["content/browser/renderer_host/navigation_controller_impl.cc"],
+      "tag": "156.0.8078.80",
+      "note": "NavigationControllerImpl::LoadURLWithParamsForResult opens with TRACE_EVENT1(\"browser,navigation\", \"NavigationControllerImpl::LoadURLWithParamsForResult\", ...)."
+    },
+    {
+      "path": "_navigation_controller_table",
+      "kind": "table_of",
+      "function": "_load_url_with_params_for_result",
+      "slot": 17,
+      "source": ["content/public/browser/navigation_controller.h", "content/browser/renderer_host/navigation_controller_impl.h"],
+      "tag": "156.0.8078.80",
+      "note": "NavigationControllerImpl derives only from NavigationController, whose virtual destructor is slot 0. GetBrowserContext through GetPendingEntryIndex take slots 1 to 15, GetLastCommittedEntry twice for its two overloads, then LoadURL 16 and LoadURLWithParamsForResult 17. LoadURLWithParams is not virtual."
+    },
+    {
+      "path": "navigation.load_url",
+      "kind": "table_slot",
+      "table": "_navigation_controller_table",
+      "slot": 16,
+      "source": ["content/public/browser/navigation_controller.h", "content/browser/renderer_host/navigation_controller_impl.cc"],
+      "tag": "156.0.8078.80",
+      "note": "NavigationController::LoadURL is declared right before LoadURLWithParamsForResult. NavigationControllerImpl::LoadURL fills LoadURLParams and calls LoadURLWithParams, which calls LoadURLWithParamsForResult."
+    },
+    {
+      "path": "navigation.add_tab_at",
+      "kind": "from",
+      "function": "tabs.new_tab",
+      "steps": [{"callee_before": {"function": "navigation.gurl_drop", "back": 1}}],
+      "source": ["chrome/browser/ui/browser_commands.cc", "chrome/browser/ui/browser_tabstrip.cc", "url/gurl.h"],
+      "tag": "156.0.8078.80",
+      "note": "chrome::NewTab calls AddAndReturnTabAt(browser, GURL(), -1, true, std::nullopt, false, window_action): the GURL() temporary is made right before that call and destroyed right after it, so AddAndReturnTabAt is the call right before the first GURL::~GURL."
+    },
+    {
       "path": "split.allocate",
       "kind": "from",
       "function": "tabs.allocate",
