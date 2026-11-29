@@ -1208,6 +1208,27 @@ mod tests {
     }
 
     #[test]
+    fn nfr6_page_focus_stays_on_with_the_request_focus_slot_alone() {
+        // The finder reads the slot of the virtual View::RequestFocus, and no address of it.
+        let mut found = window_values();
+        found
+            .values
+            .insert("app_window.request_focus_slot".into(), 0x31);
+        let made = assemble(&edge(), &found, &Fake { no_hook: vec![] }).unwrap();
+        assert!(!made.off.contains_key("page focus"), "{:?}", made.off);
+        let part = &made.row["build"]["app_window"];
+        assert_eq!(part["request_focus_slot"], "0x31");
+        // The runtime calls through the page view's class table, so the address is left out and
+        // nothing is compared.
+        assert!(part.get("request_focus").is_none());
+        assert_eq!(part["request_focus_prologue"], "");
+        // Without the slot, page focus is off as before.
+        let made = assemble(&edge(), &window_values(), &Fake { no_hook: vec![] }).unwrap();
+        assert!(made.off.contains_key("page focus"));
+        assert!(made.row["build"]["app_window"]["request_focus_slot"].is_null());
+    }
+
+    #[test]
     fn nfr6_a_detour_copies_whole_instructions_that_hold_no_relative_address() {
         // push rsi; push rdi; push rbx; sub rsp, 20h; mov ebx, r8d; mov esi, edx; mov rdi, rcx
         let plain = crate::chrome_build::hex("5657534883ec204489c389d64889cf90909090").unwrap();
