@@ -2,8 +2,8 @@
 //!
 //! Each value has a description in `rows/descriptions.json`, written from Chromium's public
 //! source: the class name its `ui::metadata` gives a views class, the name a `TRACE_EVENT` gives a
-//! function, a slot that a public header's declaration order gives, and the readers of
-//! `row_recipe`. A description names the source file and the release tag it was written from. No
+//! function, a slot that a public header's declaration order gives, the order of the calls a
+//! function's source makes, and the readers of `row_recipe`. A description names the source file and the release tag it was written from. No
 //! other build is read, and no address of another row is used as an answer.
 //!
 //! Every step must leave exactly one candidate. A step that leaves none, or more than one, gives
@@ -31,6 +31,10 @@ const TABLE_SLOTS: u32 = 512;
 const BODY_MOST: u32 = 0x4000;
 /// How many parts a chain of moved function parts may have before it counts as broken.
 const PATH_DEPTH: usize = 32;
+/// How far a function body is read for its instructions other than calls.
+const WALK_MOST: u32 = 0x6000;
+/// How far a function the exception table does not list is read, up to its padding.
+const LEAF_MOST: u32 = 0x400;
 
 /// The description file.
 #[derive(Debug, Clone, Deserialize)]
@@ -105,6 +109,42 @@ pub enum How {
     FirstLoad { function: String },
     /// The size every direct caller of a constructor another value found allocates it with.
     AllocationSize { constructor: String },
+    /// A function another value found, then the steps.
+    From {
+        function: String,
+        #[serde(default)]
+        steps: Vec<Step>,
+    },
+    /// A slot another value found, moved by the number of virtuals a public header declares
+    /// between the two.
+    SlotAdd { slot: String, add: i32 },
+    /// The function at `slot` of every class table that holds `function` at slot `at`, all found
+    /// by other values. Every such table must hold the same function there.
+    SlotWith {
+        function: String,
+        at: String,
+        slot: String,
+    },
+    /// The one function linked to others by its calls: a caller of `calls`, a direct callee of a
+    /// function that uses one of `called_by_texts`, or both, narrowed by the options.
+    Linked {
+        #[serde(default)]
+        calls: Option<String>,
+        #[serde(default)]
+        called_by_texts: Option<Vec<String>>,
+        /// It calls or jumps to no function directly other than `calls`.
+        #[serde(default)]
+        only_call: bool,
+        /// The table slots of its virtual calls, in order, are exactly these.
+        #[serde(default)]
+        virtual_slots: Option<Vec<u32>>,
+        /// A function another value found calls or jumps to it directly.
+        #[serde(default)]
+        called_by: Option<String>,
+    },
+    /// The function that most code using one of the texts calls next, as the call that takes the
+    /// text, when it is called after a use at least `lead` times as often as the next function.
+    CalledWith { texts: Vec<String>, lead: u32 },
 }
 
 /// Which table of a views object a class description means.
@@ -118,8 +158,10 @@ pub enum Part {
     View,
 }
 
-/// A step from one function to another.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+/// A step from one function to another. The steps that read a function's calls leave out its
+/// calls to `__security_check_cookie`, which the compiler adds to every guarded stack frame,
+/// except `callee_before`, which counts the calls as the code makes them.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Step {
     /// Up to this many times, the function that calls this one from its only call site, while
@@ -133,19 +175,54 @@ pub enum Step {
     MostCallersLead(u32),
     /// The function this one calls at this place, counting its direct calls from 0.
     CalleeNth(usize),
+    /// The first function this one calls directly. Must be `true`.
+    FirstCallee(bool),
+    /// The last function this one calls directly. Must be `true`.
+    LastCallee(bool),
+    /// The function this one calls `back` calls before its first call to `function`, which
+    /// another value found.
+    CalleeBefore { function: String, back: usize },
+    /// The function this one calls that is called from the most places, when it has at least
+    /// `lead` times as many call sites as the next one. The functions `except` names, which
+    /// other values found, are left out.
+    MostCalledCallee {
+        lead: u32,
+        #[serde(default)]
+        except: Vec<String>,
+    },
+}
+
+impl Step {
+    /// The values this step is found from.
+    fn needs(&self) -> Vec<&str> {
+        match self {
+            Step::CalleeBefore { function, .. } => vec![function],
+            Step::MostCalledCallee { except, .. } => except.iter().map(String::as_str).collect(),
+            _ => vec![],
+        }
+    }
 }
 
 impl How {
     /// The values this one is found from.
     pub fn needs(&self) -> Vec<&str> {
         match self {
-            How::Class { .. } | How::Trace { .. } => vec![],
+            How::Class { .. } | How::CalledWith { .. } => vec![],
+            How::Trace { steps, .. } => steps.iter().flat_map(Step::needs).collect(),
             How::TableOf { function, .. } => vec![function],
             How::TableSlot { table, .. } => vec![table],
             How::SlotOf { table, function } => vec![table, function],
             How::SlotIn { table, slot } => vec![table, slot],
             How::FirstLoad { function } => vec![function],
             How::AllocationSize { constructor } => vec![constructor],
+            How::From { function, steps } => std::iter::once(function.as_str())
+                .chain(steps.iter().flat_map(Step::needs))
+                .collect(),
+            How::SlotAdd { slot, .. } => vec![slot],
+            How::SlotWith { function, at, slot } => vec![function, at, slot],
+            How::Linked {
+                calls, called_by, ..
+            } => calls.iter().chain(called_by).map(String::as_str).collect(),
         }
     }
 }
@@ -173,11 +250,30 @@ pub fn parse(text: &str) -> Result<Vec<Description>, String> {
         }
         let empty = match &description.how {
             How::Class { names, .. } => names.is_empty(),
-            How::Trace { texts, .. } => texts.is_empty(),
+            How::Trace { texts, .. } | How::CalledWith { texts, .. } => texts.is_empty(),
+            How::Linked {
+                calls,
+                called_by_texts,
+                only_call,
+                ..
+            } => {
+                called_by_texts.as_ref().is_some_and(Vec::is_empty)
+                    || (calls.is_none() && (called_by_texts.is_none() || *only_call))
+            }
             _ => false,
         };
         if empty {
             return Err(format!("{} has nothing to look for", description.path));
+        }
+        let steps: &[Step] = match &description.how {
+            How::Trace { steps, .. } | How::From { steps, .. } => steps.as_slice(),
+            _ => &[],
+        };
+        if steps
+            .iter()
+            .any(|step| matches!(step, Step::FirstCallee(false) | Step::LastCallee(false)))
+        {
+            return Err(format!("{} has a step set to false", description.path));
         }
     }
     // A value may need one that has no description yet. It is then reported as not found, with
@@ -219,6 +315,7 @@ pub fn find(pe: &PeFile, descriptions: &[Description]) -> Found {
             .collect(),
         done: BTreeMap::new(),
         busy: BTreeSet::new(),
+        cookie: pe.security_cookie(),
     };
     for description in descriptions {
         let _ = finder.value(&description.path);
@@ -262,6 +359,73 @@ struct Finder<'d, 'p, 'a> {
     by_path: BTreeMap<&'d str, &'d Description>,
     done: BTreeMap<String, Result<u64, String>>,
     busy: BTreeSet<String>,
+    /// Where the module keeps its stack cookie, which names `__security_check_cookie`.
+    cookie: Option<u32>,
+}
+
+/// One instruction of a function body, at `at`.
+struct Op<'a> {
+    at: u32,
+    bytes: &'a [u8],
+    instruction: x64::Instruction,
+}
+
+impl Op<'_> {
+    /// The REX byte, the opcode and where the opcode is, for an instruction of the one-byte map.
+    fn one_byte(&self) -> Option<(u8, u8, usize)> {
+        let mut at = 0;
+        while matches!(
+            *self.bytes.get(at)?,
+            0x66 | 0x67 | 0xF2 | 0xF3 | 0x2E | 0x3E | 0x26 | 0x36 | 0x64 | 0x65 | 0xF0
+        ) {
+            at += 1;
+        }
+        let mut rex = 0;
+        if *self.bytes.get(at)? & 0xF0 == 0x40 {
+            rex = self.bytes[at];
+            at += 1;
+        }
+        let opcode = *self.bytes.get(at)?;
+        match opcode {
+            0x0F | 0x62 | 0xC4 | 0xC5 => None,
+            _ => Some((rex, opcode, at)),
+        }
+    }
+
+    /// The displacement from a register, as in `[rcx + 0x18]`.
+    fn displacement(&self) -> Option<i64> {
+        let (at, size) = self.instruction.displacement?;
+        let raw = self.bytes.get(at..at + size)?;
+        match size {
+            1 => Some(i64::from(raw[0] as i8)),
+            4 => Some(i64::from(i32::from_le_bytes(raw.try_into().ok()?))),
+            _ => None,
+        }
+    }
+
+    /// The target of a direct `call`, or with `jumps` of a direct `jmp` too.
+    fn branch(&self, jumps: bool) -> Option<u32> {
+        let opcode = *self.bytes.first()?;
+        if self.bytes.len() != 5 || !(opcode == 0xE8 || (jumps && opcode == 0xE9)) {
+            return None;
+        }
+        let relative = i32::from_le_bytes(self.bytes[1..5].try_into().ok()?);
+        u32::try_from(i64::from(self.at) + 5 + i64::from(relative)).ok()
+    }
+}
+
+/// The candidate counted the most times, when it is counted at least `lead` times as often as
+/// the next one. Otherwise the two highest counts, or nothing when there are no candidates.
+fn leader(mut counted: Vec<(usize, u32)>, lead: u32) -> Result<u32, Option<(usize, usize)>> {
+    counted.sort_unstable_by(|a, b| b.cmp(a));
+    match counted.as_slice() {
+        [] => Err(None),
+        [(_, only)] => Ok(*only),
+        [(first, top), (second, _), ..] => match *first >= (lead as usize) * (*second).max(1) {
+            true => Ok(*top),
+            false => Err(Some((*first, *second))),
+        },
+    }
 }
 
 impl Finder<'_, '_, '_> {
@@ -321,10 +485,62 @@ impl Finder<'_, '_, '_> {
                 let mut function =
                     self.holder(texts, also, *named_static, *outside_tables, *smallest_lead)?;
                 for step in steps {
-                    function = self.step(function, *step)?;
+                    function = self.step(function, step)?;
                 }
                 Ok(u64::from(function))
             }
+            How::From { function, steps } => {
+                let mut function = self.need(function)?;
+                for step in steps {
+                    function = self.step(function, step)?;
+                }
+                Ok(u64::from(function))
+            }
+            How::SlotAdd { slot, add } => {
+                let slot = self.need(slot)?;
+                let moved = i64::from(slot) + i64::from(*add);
+                if !(0..i64::from(TABLE_SLOTS)).contains(&moved) {
+                    return Err(format!(
+                        "slot {slot} moved by {add} is {moved}, outside the {TABLE_SLOTS} slots read"
+                    ));
+                }
+                Ok(moved as u64)
+            }
+            How::SlotWith { function, at, slot } => {
+                let (function, at, slot) = (self.need(function)?, self.need(at)?, self.need(slot)?);
+                let last = at.max(slot);
+                if last >= TABLE_SLOTS {
+                    return Err(format!("slot {last} is past the {TABLE_SLOTS} slots read"));
+                }
+                let mut found = BTreeSet::new();
+                for word in self.words_holding(function) {
+                    let Some(table) = word.checked_sub(at * 8) else {
+                        continue;
+                    };
+                    // Every slot up to both must be code, so both lie inside one table.
+                    if self.slot_function(table, last).is_err() {
+                        continue;
+                    }
+                    found.extend(pe.pointer_rva(table + slot * 8));
+                }
+                one(&found, "functions in that slot of the tables that hold it").map(u64::from)
+            }
+            How::Linked {
+                calls,
+                called_by_texts,
+                only_call,
+                virtual_slots,
+                called_by,
+            } => self
+                .linked(
+                    calls.as_deref(),
+                    called_by_texts.as_deref(),
+                    *only_call,
+                    virtual_slots.as_deref(),
+                    called_by.as_deref(),
+                )
+                .map(u64::from),
+            How::CalledWith { texts, lead } => self.called_with(texts, *lead).map(u64::from),
             How::TableOf { function, slot } => {
                 let function = self.need(function)?;
                 let holders = self.words_holding(function);
@@ -509,8 +725,8 @@ impl Finder<'_, '_, '_> {
             .map_or(0, |end| end.saturating_sub(function))
     }
 
-    fn step(&self, function: u32, step: Step) -> Result<u32, String> {
-        match step {
+    fn step(&mut self, function: u32, step: &Step) -> Result<u32, String> {
+        match *step {
             Step::SoleCaller(times) => {
                 let mut at = function;
                 for _ in 0..times {
@@ -537,25 +753,17 @@ impl Finder<'_, '_, '_> {
                 one(&small, &format!("callers of at most {bytes:#x} bytes"))
             }
             Step::MostCallersLead(times) => {
-                let mut counted: Vec<(usize, u32)> = self
+                let counted = self
                     .callers(function)
                     .into_iter()
                     .map(|caller| (self.call_sites(caller).len(), caller))
                     .collect();
-                counted.sort_unstable_by(|a, b| b.cmp(a));
-                match counted.as_slice() {
-                    [] => Err("no callers".into()),
-                    [(_, only)] => Ok(*only),
-                    [(first, top), (second, _), ..] => {
-                        if *first >= (times as usize) * (*second).max(1) {
-                            Ok(*top)
-                        } else {
-                            Err(format!(
-                                "no caller leads by {times} times: {first} call sites against {second}"
-                            ))
-                        }
-                    }
-                }
+                leader(counted, times).map_err(|counts| match counts {
+                    None => "no callers".into(),
+                    Some((first, second)) => format!(
+                        "no caller leads by {times} times: {first} call sites against {second}"
+                    ),
+                })
             }
             Step::CalleeNth(index) => {
                 let calls = self.calls_in(function)?;
@@ -567,46 +775,290 @@ impl Finder<'_, '_, '_> {
                     )
                 })
             }
+            Step::FirstCallee(_) | Step::LastCallee(_) => {
+                let calls: Vec<u32> = self
+                    .calls_in(function)?
+                    .into_iter()
+                    .filter(|callee| !self.is_cookie_check(*callee))
+                    .collect();
+                let callee = match step {
+                    Step::FirstCallee(_) => calls.first(),
+                    _ => calls.last(),
+                };
+                callee
+                    .copied()
+                    .ok_or_else(|| format!("{function:#x} makes no direct call"))
+            }
+            Step::CalleeBefore {
+                function: ref target,
+                back,
+            } => {
+                let target = self.need(target)?;
+                let calls = self.calls_in(function)?;
+                let first = calls
+                    .iter()
+                    .position(|callee| *callee == target)
+                    .ok_or_else(|| format!("{function:#x} does not call {target:#x}"))?;
+                first.checked_sub(back).map(|at| calls[at]).ok_or_else(|| {
+                    format!(
+                        "{function:#x} makes {first} direct calls before {target:#x}, not {back}"
+                    )
+                })
+            }
+            Step::MostCalledCallee { lead, ref except } => {
+                let mut left_out = BTreeSet::new();
+                for path in except {
+                    left_out.insert(self.need(path)?);
+                }
+                let callees: BTreeSet<u32> = self
+                    .calls_in(function)?
+                    .into_iter()
+                    .filter(|callee| !left_out.contains(callee) && !self.is_cookie_check(*callee))
+                    .collect();
+                let counted = callees
+                    .into_iter()
+                    .map(|callee| (self.call_sites(callee).len(), callee))
+                    .collect();
+                leader(counted, lead).map_err(|counts| match counts {
+                    None => format!("{function:#x} makes no direct call that counts"),
+                    Some((first, second)) => format!(
+                        "no callee leads by {lead} times: {first} call sites against {second}"
+                    ),
+                })
+            }
         }
+    }
+
+    /// Whether `function` is `__security_check_cookie`, which starts by comparing its argument
+    /// with the stack cookie the load config names: `cmp rcx, [rip + cookie]`.
+    fn is_cookie_check(&self, function: u32) -> bool {
+        let (Some(cookie), Some(head)) = (self.cookie, self.pe.read(function, 7)) else {
+            return false;
+        };
+        let relative = i32::from_le_bytes(head[3..7].try_into().expect("four bytes"));
+        head[..3] == [0x48, 0x3B, 0x0D]
+            && i64::from(function) + 7 + i64::from(relative) == i64::from(cookie)
+    }
+
+    /// Reads the instructions of a function in order and gives each to `visit` until it returns
+    /// false. A listed function is read to its end or `most` bytes, and an instruction that cannot
+    /// be read stops it with the reason. With `leaf`, a function the exception table does not list
+    /// is read too, up to the padding after its last return or jump, or to the first instruction
+    /// that cannot be read.
+    fn walk(
+        &self,
+        function: u32,
+        most: u32,
+        leaf: bool,
+        mut visit: impl FnMut(&Op) -> bool,
+    ) -> Result<(), String> {
+        let (length, listed) = match self.ranges.get(&function) {
+            Some(end) => (end.saturating_sub(function).min(most), true),
+            None if leaf && self.pe.is_code(function) => (LEAF_MOST.min(most), false),
+            None => return Err(format!("{function:#x} is not a listed function start")),
+        };
+        let bytes = self
+            .pe
+            .read(function, length as usize)
+            .ok_or_else(|| format!("{function:#x} cannot be read"))?;
+        let mut at = 0;
+        while at < bytes.len() {
+            if !listed && bytes[at] == 0xCC {
+                break;
+            }
+            let Some(instruction) =
+                x64::decode_body(&bytes[at..]).filter(|instruction| instruction.length > 0)
+            else {
+                if !listed {
+                    break;
+                }
+                return Err(format!(
+                    "an instruction at {:#x} cannot be read",
+                    function + at as u32
+                ));
+            };
+            let end = at + instruction.length;
+            if end > bytes.len() {
+                break;
+            }
+            let op = Op {
+                at: function + at as u32,
+                bytes: &bytes[at..end],
+                instruction,
+            };
+            if !visit(&op) {
+                break;
+            }
+            let leaves = matches!(op.one_byte(), Some((_, 0xC3 | 0xE9 | 0xEB, _)));
+            at = end;
+            if !listed && leaves && bytes.get(at).is_none_or(|next| *next == 0xCC) {
+                break;
+            }
+        }
+        Ok(())
     }
 
     /// The functions `function` calls directly, in the order of its code.
     fn calls_in(&self, function: u32) -> Result<Vec<u32>, String> {
-        let end = self
-            .ranges
-            .get(&function)
-            .copied()
-            .ok_or_else(|| format!("{function:#x} is not a listed function start"))?;
-        let length = end.saturating_sub(function).min(BODY_MOST) as usize;
-        let bytes = self
-            .pe
-            .read(function, length)
-            .ok_or_else(|| format!("{function:#x} cannot be read"))?;
         let mut calls = Vec::new();
-        let mut at = 0;
-        while at < bytes.len() {
-            let instruction = x64::decode_body(&bytes[at..])
-                .filter(|instruction| instruction.length > 0)
-                .ok_or_else(|| {
-                    format!(
-                        "an instruction at {:#x} cannot be read",
-                        function + at as u32
-                    )
-                })?;
-            if bytes[at] == 0xE8 && instruction.length == 5 && at + 5 <= bytes.len() {
-                let relative =
-                    i32::from_le_bytes(bytes[at + 1..at + 5].try_into().expect("four bytes"));
-                let target = i64::from(function) + at as i64 + 5 + i64::from(relative);
-                if let Some(target) = u32::try_from(target)
-                    .ok()
-                    .filter(|target| self.pe.is_code(*target))
-                {
-                    calls.push(target);
+        self.walk(function, BODY_MOST, false, |op| {
+            calls.extend(op.branch(false).filter(|target| self.pe.is_code(*target)));
+            true
+        })?;
+        Ok(calls)
+    }
+
+    /// The code `function` calls or jumps to directly, in the order of its code.
+    fn branches_in(&self, function: u32) -> Result<Vec<u32>, String> {
+        let mut branches = Vec::new();
+        self.walk(function, WALK_MOST, true, |op| {
+            branches.extend(op.branch(true).filter(|target| self.pe.is_code(*target)));
+            true
+        })?;
+        Ok(branches)
+    }
+
+    /// The table slots of the virtual calls of `function`, in order. Under Control Flow Guard a
+    /// virtual call loads its target with `mov reg, [vptr + slot * 8]` and then calls through the
+    /// guard's pointer, `call [rip + guard]`, so the slot is the displacement of the last such
+    /// load before it. Without the guard it is `call [vptr + slot * 8]`.
+    fn virtual_slots(&self, function: u32) -> Result<Vec<u32>, String> {
+        let mut slots = Vec::new();
+        let mut loaded: Option<i64> = None;
+        self.walk(function, WALK_MOST, true, |op| {
+            let Some((rex, opcode, at)) = op.one_byte() else {
+                return true;
+            };
+            match opcode {
+                0xE8 => loaded = None,
+                0x8B | 0xFF => {
+                    let Some(&modrm) = op.bytes.get(at + 1) else {
+                        return true;
+                    };
+                    let (mode, reg, rm) = (modrm >> 6, (modrm >> 3) & 7, modrm & 7);
+                    let from_register = match matches!(mode, 1 | 2) && rm != 4 {
+                        true => op.displacement(),
+                        false => None,
+                    };
+                    if opcode == 0x8B {
+                        if rex & 8 != 0 && from_register.is_some() {
+                            loaded = from_register;
+                        }
+                    } else if matches!(reg, 2 | 4) {
+                        let through_guard = mode == 0 && rm == 5;
+                        let slot = if through_guard { loaded } else { from_register };
+                        if let Some(slot) = slot.filter(|slot| *slot >= 0 && slot % 8 == 0) {
+                            slots.push((slot / 8) as u32);
+                        }
+                        loaded = None;
+                    }
+                }
+                _ => {}
+            }
+            true
+        })?;
+        Ok(slots)
+    }
+
+    /// The function `function` calls next after the code at `site`, before it returns or jumps
+    /// away, if any.
+    fn next_call_after(&self, function: u32, site: u32) -> Result<Option<u32>, String> {
+        let mut next = None;
+        self.walk(function, WALK_MOST, false, |op| {
+            if op.at <= site {
+                return true;
+            }
+            if let Some(target) = op.branch(false) {
+                next = Some(target).filter(|target| self.pe.is_code(*target));
+                return false;
+            }
+            !matches!(op.one_byte(), Some((_, 0xC3 | 0xE9, _)))
+        })?;
+        Ok(next)
+    }
+
+    fn linked(
+        &mut self,
+        calls: Option<&str>,
+        called_by_texts: Option<&[String]>,
+        only_call: bool,
+        virtual_slots: Option<&[u32]>,
+        called_by: Option<&str>,
+    ) -> Result<u32, String> {
+        let calls = calls.map(|path| self.need(path)).transpose()?;
+        let called_by = called_by.map(|path| self.need(path)).transpose()?;
+        let pool = match called_by_texts {
+            Some(texts) => {
+                let mut pool = BTreeSet::new();
+                for holder in self.users_of(texts, None)? {
+                    pool.extend(self.branches_in(holder)?);
+                }
+                Some(pool)
+            }
+            None => None,
+        };
+        let candidates: BTreeSet<u32> = match (calls, pool) {
+            (Some(calls), Some(pool)) => self.callers(calls).intersection(&pool).copied().collect(),
+            (Some(calls), None) => self.callers(calls),
+            (None, Some(pool)) => pool,
+            (None, None) => return Err("names no function it calls and no texts".into()),
+        };
+        let called_by = match called_by {
+            Some(caller) => Some(self.branches_in(caller)?.into_iter().collect::<BTreeSet<_>>()),
+            None => None,
+        };
+        let mut linked = BTreeSet::new();
+        for candidate in candidates {
+            let branches: BTreeSet<u32> = self.branches_in(candidate)?.into_iter().collect();
+            if let Some(calls) = calls {
+                if !branches.contains(&calls) || (only_call && branches.len() != 1) {
+                    continue;
                 }
             }
-            at += instruction.length;
+            if let Some(wanted) = virtual_slots {
+                if self.virtual_slots(candidate)? != wanted {
+                    continue;
+                }
+            }
+            if called_by
+                .as_ref()
+                .is_some_and(|callees| !callees.contains(&candidate))
+            {
+                continue;
+            }
+            linked.insert(candidate);
         }
-        Ok(calls)
+        one(&linked, "functions linked that way")
+    }
+
+    fn called_with(&self, texts: &[String], lead: u32) -> Result<u32, String> {
+        let mut places = BTreeSet::new();
+        for text in texts {
+            places.extend(row_class::texts(self.pe, text));
+        }
+        if places.is_empty() {
+            return Err("the build holds none of the texts".into());
+        }
+        let mut fed: BTreeMap<u32, usize> = BTreeMap::new();
+        for each in row_class::rip_uses(self.pe, &places) {
+            if each.word {
+                continue;
+            }
+            let Some(function) = self.function_at(each.at) else {
+                continue;
+            };
+            if let Some(next) = self.next_call_after(function, each.at)? {
+                *fed.entry(next).or_default() += 1;
+            }
+        }
+        let counted = fed.into_iter().map(|(function, uses)| (uses, function)).collect();
+        leader(counted, lead).map_err(|counts| match counts {
+            None => "no call follows a use of the texts".into(),
+            Some((first, second)) => format!(
+                "no function is called after a use of the texts {lead} times as often as the \
+                 next: {first} uses against {second}"
+            ),
+        })
     }
 
     /// Every pointer-sized word outside the code that holds the address `rva`, a function's or a
@@ -792,7 +1244,9 @@ pub fn score(found: &Found, verified: &Value) -> Score {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_module::{call, lea, module, module_with_unwind, table, text};
+    use crate::test_module::{
+        call, cookie_check, lea, module, module_with_unwind, table, text, with_security_cookie,
+    };
     use serde_json::json;
 
     fn describe(path: &str, how: How) -> Description {
@@ -1452,5 +1906,577 @@ mod tests {
         assert!(groups
             .values()
             .all(|group| group.found.iter().all(|line| !line.starts_with('_'))));
+    }
+
+    /// A piece of code, placed where the pieces before it end.
+    enum Piece {
+        Raw(&'static [u8]),
+        Call(u32),
+        /// `lea rcx, [rip + to]`.
+        Lea(u32),
+        /// `call [rip + to]`, as a call through Control Flow Guard's pointer.
+        CallPointer(u32),
+    }
+
+    const RET: Piece = Piece::Raw(&[0xC3]);
+    /// `mov rax, [rax]`: the object's table.
+    const LOAD_TABLE: Piece = Piece::Raw(&[0x48, 0x8B, 0x00]);
+
+    fn code(at: u32, pieces: &[Piece]) -> Vec<u8> {
+        let mut bytes = Vec::new();
+        for piece in pieces {
+            let here = at + bytes.len() as u32;
+            match piece {
+                Piece::Raw(raw) => bytes.extend_from_slice(raw),
+                Piece::Call(to) => bytes.extend(call(here, *to)),
+                Piece::Lea(to) => bytes.extend(lea(here, 1, *to)),
+                Piece::CallPointer(to) => {
+                    bytes.extend([0xFF, 0x15]);
+                    bytes.extend(((i64::from(*to) - i64::from(here) - 6) as i32).to_le_bytes());
+                }
+            }
+        }
+        bytes
+    }
+
+    /// A module of the functions, each listed in the exception table to its last byte, and data.
+    fn listed(functions: Vec<(u32, Vec<u8>)>, data: Vec<(u32, Vec<u8>)>) -> Vec<u8> {
+        let ranges: Vec<(u32, u32)> = functions
+            .iter()
+            .map(|(at, code)| (*at, at + code.len() as u32))
+            .collect();
+        let mut parts = functions;
+        parts.extend(data);
+        module(&parts, &ranges)
+    }
+
+    fn from(function: &str, steps: Vec<Step>) -> How {
+        How::From {
+            function: function.into(),
+            steps,
+        }
+    }
+
+    #[test]
+    fn nfr6_the_kinds_that_follow_calls_and_slots_are_read_from_json() {
+        let text = json!({"schema": 1, "values": [
+            {"path": "a", "source": ["x.h"], "tag": "1.2.3.4", "kind": "slot_add",
+             "slot": "b", "add": -6},
+            {"path": "c", "source": ["x.h"], "tag": "1.2.3.4", "kind": "slot_with",
+             "function": "d", "at": "e", "slot": "a"},
+            {"path": "f", "source": ["x.cc"], "tag": "1.2.3.4", "kind": "linked",
+             "calls": "g", "only_call": true, "virtual_slots": [3], "called_by": "h"},
+            {"path": "i", "source": ["x.cc"], "tag": "1.2.3.4", "kind": "linked",
+             "calls": "g", "called_by_texts": ["Action"]},
+            {"path": "j", "source": ["x.h"], "tag": "1.2.3.4", "kind": "called_with",
+             "texts": ["about:blank"], "lead": 2},
+            {"path": "k", "source": ["x.cc"], "tag": "1.2.3.4", "kind": "from", "function": "l",
+             "steps": [{"first_callee": true}, {"last_callee": true},
+                       {"callee_before": {"function": "m", "back": 2}},
+                       {"most_called_callee": {"lead": 2}},
+                       {"most_called_callee": {"lead": 2, "except": ["n"]}}]},
+            {"path": "o", "source": ["x.cc"], "tag": "1.2.3.4", "kind": "from", "function": "k"}
+        ]})
+        .to_string();
+        let read = parse(&text).unwrap();
+        assert_eq!(
+            read[0].how,
+            How::SlotAdd {
+                slot: "b".into(),
+                add: -6
+            }
+        );
+        assert_eq!(read[0].how.needs(), ["b"]);
+        assert_eq!(read[1].how.needs(), ["d", "e", "a"]);
+        assert_eq!(
+            read[2].how,
+            How::Linked {
+                calls: Some("g".into()),
+                called_by_texts: None,
+                only_call: true,
+                virtual_slots: Some(vec![3]),
+                called_by: Some("h".into()),
+            }
+        );
+        assert_eq!(read[2].how.needs(), ["g", "h"]);
+        assert_eq!(
+            read[3].how,
+            How::Linked {
+                calls: Some("g".into()),
+                called_by_texts: Some(vec!["Action".into()]),
+                only_call: false,
+                virtual_slots: None,
+                called_by: None,
+            }
+        );
+        assert_eq!(
+            read[4].how,
+            How::CalledWith {
+                texts: vec!["about:blank".into()],
+                lead: 2
+            }
+        );
+        assert_eq!(
+            read[5].how,
+            from(
+                "l",
+                vec![
+                    Step::FirstCallee(true),
+                    Step::LastCallee(true),
+                    Step::CalleeBefore {
+                        function: "m".into(),
+                        back: 2
+                    },
+                    Step::MostCalledCallee {
+                        lead: 2,
+                        except: vec![]
+                    },
+                    Step::MostCalledCallee {
+                        lead: 2,
+                        except: vec!["n".into()]
+                    },
+                ]
+            )
+        );
+        assert_eq!(read[5].how.needs(), ["l", "m", "n"]);
+        assert_eq!(read[6].how, from("k", vec![]));
+        // A step set to false, and a link with nothing to start from, are refused.
+        let refused = |how: Value| {
+            let mut entry = json!({"path": "p", "source": ["x.cc"], "tag": "1.2.3.4"});
+            entry
+                .as_object_mut()
+                .unwrap()
+                .extend(how.as_object().unwrap().clone());
+            parse(&json!({"schema": 1, "values": [entry]}).to_string()).unwrap_err()
+        };
+        assert!(refused(json!({"kind": "trace", "texts": ["A"], "steps": [{"first_callee": false}]}))
+            .contains("set to false"));
+        assert!(refused(json!({"kind": "linked", "only_call": true})).contains("nothing"));
+        assert!(refused(
+            json!({"kind": "linked", "called_by_texts": ["A"], "only_call": true})
+        )
+        .contains("nothing"));
+        assert!(refused(json!({"kind": "linked", "calls": "a", "called_by_texts": []}))
+            .contains("nothing"));
+        assert!(refused(json!({"kind": "called_with", "texts": [], "lead": 2})).contains("nothing"));
+    }
+
+    #[test]
+    fn nfr6_a_slot_moved_by_a_header_count_reads_its_neighbour() {
+        // OpenURL is slot 1 of the table at 0x203000. The header declares the wanted virtual 12
+        // slots after it.
+        let functions: Vec<u32> = (0..16).map(|slot| 0x101000 + slot * 0x10).collect();
+        let bodies = functions
+            .iter()
+            .map(|function| match *function {
+                0x101010 => (*function, user(0x101010, 0x201000)),
+                _ => (*function, vec![0xC3]),
+            })
+            .collect();
+        let bytes = listed(
+            bodies,
+            vec![
+                (0x201000, text("WebContentsImpl::OpenURL")),
+                (0x203000, table(&functions)),
+            ],
+        );
+        let pe = PeFile::parse(&bytes).unwrap();
+        let slot_add = |slot: &str, add| How::SlotAdd {
+            slot: slot.into(),
+            add,
+        };
+        let descriptions = [
+            describe(
+                "navigation.open_url",
+                trace(&["WebContentsImpl::OpenURL"], &[]),
+            ),
+            describe(
+                "_web_contents_table",
+                How::TableOf {
+                    function: "navigation.open_url".into(),
+                    slot: 1,
+                },
+            ),
+            describe(
+                "_open_url_slot",
+                How::SlotOf {
+                    table: "_web_contents_table".into(),
+                    function: "navigation.open_url".into(),
+                },
+            ),
+            describe("_visible_slot", slot_add("_open_url_slot", 12)),
+            describe(
+                "tabs.visible_url",
+                How::SlotIn {
+                    table: "_web_contents_table".into(),
+                    slot: "_visible_slot".into(),
+                },
+            ),
+            describe("_before_slot", slot_add("_open_url_slot", -2)),
+            describe(
+                "x",
+                How::SlotIn {
+                    table: "_web_contents_table".into(),
+                    slot: "_before_slot".into(),
+                },
+            ),
+        ];
+        let found = find(&pe, &descriptions);
+        assert_eq!(found.values["_visible_slot"], 13);
+        assert_eq!(found.values["tabs.visible_url"], 0x1010d0);
+        // A slot moved before the table's start is not a slot.
+        assert!(found.not_found["_before_slot"].contains("outside"));
+        assert_eq!(
+            found.not_found["x"],
+            "needs _before_slot, which was not found"
+        );
+    }
+
+    #[test]
+    fn nfr6_a_slot_with_reads_the_slot_of_every_table_that_holds_the_function() {
+        // The frame view's OnPaint at 0x101020 is slot 2 of two tables: the frame view's at
+        // 0x203000, which 0x101000 starts, and a subclass's at 0x203100. A stray word at 0x204008
+        // holds it too, and the words before it are no table.
+        let build = |subclass_bounds: u32| {
+            let mut functions = vec![
+                (0x101000, user(0x101000, 0x201100)),
+                (0x101020, user(0x101020, 0x201000)),
+            ];
+            for function in [0x101040, 0x101050, 0x101060, 0x101070] {
+                functions.push((function, vec![0xC3]));
+            }
+            listed(
+                functions,
+                vec![
+                    (0x201000, text("BrowserFrameViewWin::OnPaint")),
+                    (0x201100, text("BrowserFrameViewWin::First")),
+                    (0x203000, table(&[0x101000, 0x101040, 0x101020, 0x101050])),
+                    (0x203100, table(&[0x101070, 0x101040, 0x101020, subclass_bounds])),
+                    (0x204008, table(&[0x101020])),
+                ],
+            )
+        };
+        let descriptions = [
+            describe(
+                "layout.on_paint",
+                trace(&["BrowserFrameViewWin::OnPaint"], &[]),
+            ),
+            describe("_first", trace(&["BrowserFrameViewWin::First"], &[])),
+            describe(
+                "layout.frame_vtable",
+                How::TableOf {
+                    function: "_first".into(),
+                    slot: 0,
+                },
+            ),
+            describe(
+                "_paint_slot",
+                How::SlotOf {
+                    table: "layout.frame_vtable".into(),
+                    function: "layout.on_paint".into(),
+                },
+            ),
+            describe(
+                "frame.client_view_slot",
+                How::SlotAdd {
+                    slot: "_paint_slot".into(),
+                    add: 1,
+                },
+            ),
+            describe(
+                "frame.client_view_bounds",
+                How::SlotWith {
+                    function: "layout.on_paint".into(),
+                    at: "_paint_slot".into(),
+                    slot: "frame.client_view_slot".into(),
+                },
+            ),
+        ];
+        let bytes = build(0x101050);
+        let pe = PeFile::parse(&bytes).unwrap();
+        let found = find(&pe, &descriptions);
+        assert_eq!(found.values["frame.client_view_slot"], 3);
+        assert_eq!(found.values["frame.client_view_bounds"], 0x101050);
+        // Tables that disagree give nothing.
+        let bytes = build(0x101060);
+        let pe = PeFile::parse(&bytes).unwrap();
+        let found = find(&pe, &descriptions);
+        assert!(found.not_found["frame.client_view_bounds"].starts_with("2 functions"));
+    }
+
+    #[test]
+    fn nfr6_a_linked_function_is_the_one_caller_its_calls_leave() {
+        // GetTabAtIndex at 0x101000. Its callers: 0x101100 makes a guarded virtual call of slot 3,
+        // 0x101200 and 0x101300 one of slot 34, 0x101400 also calls 0x101100, and 0x101800 calls
+        // slot 5 without the guard. 0x101500 uses the shortcut histogram and calls 0x101200.
+        // 0x101600 uses the side panel action and calls 0x101400 and 0x101700.
+        let (index, guard) = (0x101000, 0x205000);
+        let slot = |at: u32, load: Piece| {
+            code(
+                at,
+                &[
+                    Piece::Call(index),
+                    LOAD_TABLE,
+                    load,
+                    Piece::CallPointer(guard),
+                    RET,
+                ],
+            )
+        };
+        let slot_3 = || Piece::Raw(&[0x48, 0x8B, 0x40, 0x18]);
+        let slot_34 = || Piece::Raw(&[0x48, 0x8B, 0x80, 0x10, 0x01, 0x00, 0x00]);
+        let bytes = listed(
+            vec![
+                (index, user(index, 0x201200)),
+                (0x101100, slot(0x101100, slot_3())),
+                (0x101200, slot(0x101200, slot_34())),
+                (0x101300, slot(0x101300, slot_34())),
+                (
+                    0x101400,
+                    code(0x101400, &[Piece::Call(index), Piece::Call(0x101100), RET]),
+                ),
+                (
+                    0x101500,
+                    code(0x101500, &[Piece::Lea(0x201000), Piece::Call(0x101200), RET]),
+                ),
+                (
+                    0x101600,
+                    code(
+                        0x101600,
+                        &[
+                            Piece::Lea(0x201100),
+                            Piece::Call(0x101400),
+                            Piece::Call(0x101700),
+                            RET,
+                        ],
+                    ),
+                ),
+                (0x101700, vec![0xC3]),
+                (
+                    0x101800,
+                    code(
+                        0x101800,
+                        &[
+                            Piece::Call(index),
+                            LOAD_TABLE,
+                            Piece::Raw(&[0xFF, 0x50, 0x28]),
+                            RET,
+                        ],
+                    ),
+                ),
+            ],
+            vec![
+                (0x201000, text("Browser.Shortcuts.TriggeredCommandId")),
+                (0x201100, text("ContextualTasks.BackButton")),
+                (0x201200, text("TabStripModel::GetTabAtIndex")),
+            ],
+        );
+        let pe = PeFile::parse(&bytes).unwrap();
+        let linked = |only_call, slots: Option<Vec<u32>>, by: Option<&str>| How::Linked {
+            calls: Some("_tab_at_index".into()),
+            called_by_texts: None,
+            only_call,
+            virtual_slots: slots,
+            called_by: by.map(Into::into),
+        };
+        let descriptions = [
+            describe("_tab_at_index", trace(&["TabStripModel::GetTabAtIndex"], &[])),
+            describe(
+                "_accelerator_metrics",
+                trace(&["Browser.Shortcuts.TriggeredCommandId"], &[]),
+            ),
+            describe("tabs.tab_at", linked(true, Some(vec![3]), None)),
+            describe(
+                "tabs.get_group",
+                linked(true, Some(vec![34]), Some("_accelerator_metrics")),
+            ),
+            describe("unguarded", linked(true, Some(vec![5]), None)),
+            describe("two", linked(true, Some(vec![34]), None)),
+            describe("four", linked(true, None, None)),
+            describe(
+                "tabs.close_tab",
+                How::Linked {
+                    calls: Some("_tab_at_index".into()),
+                    called_by_texts: Some(vec!["ContextualTasks.BackButton".into()]),
+                    only_call: false,
+                    virtual_slots: None,
+                    called_by: None,
+                },
+            ),
+            describe(
+                "pool",
+                How::Linked {
+                    calls: None,
+                    called_by_texts: Some(vec!["ContextualTasks.BackButton".into()]),
+                    only_call: false,
+                    virtual_slots: None,
+                    called_by: None,
+                },
+            ),
+        ];
+        let found = find(&pe, &descriptions);
+        assert_eq!(found.values["tabs.tab_at"], 0x101100);
+        assert_eq!(found.values["tabs.get_group"], 0x101200);
+        assert_eq!(found.values["unguarded"], 0x101800);
+        assert_eq!(found.values["tabs.close_tab"], 0x101400);
+        assert!(found.not_found["two"].starts_with("2 functions linked"));
+        assert!(found.not_found["four"].starts_with("4 functions linked"));
+        // The side panel action's function calls two functions, and nothing narrows them.
+        assert!(found.not_found["pool"].starts_with("2 functions linked"));
+    }
+
+    #[test]
+    fn nfr6_the_call_that_takes_a_text_is_the_one_most_uses_feed() {
+        // GURL's constructor at 0x101000 is called right after three uses of "about:blank", and
+        // 0x101010 after one. A call before a use, or after a return, does not count.
+        let (text_at, gurl, other) = (0x201000, 0x101000, 0x101010);
+        let bytes = listed(
+            vec![
+                (gurl, vec![0xC3]),
+                (other, vec![0xC3]),
+                (
+                    0x101100,
+                    code(
+                        0x101100,
+                        &[
+                            Piece::Call(other),
+                            Piece::Lea(text_at),
+                            Piece::Call(gurl),
+                            RET,
+                        ],
+                    ),
+                ),
+                (
+                    0x101200,
+                    code(0x101200, &[Piece::Lea(text_at), Piece::Call(gurl), RET]),
+                ),
+                (
+                    0x101300,
+                    code(
+                        0x101300,
+                        &[
+                            Piece::Lea(text_at),
+                            Piece::Raw(&[0x48, 0x8B, 0x40, 0x18]),
+                            Piece::Call(gurl),
+                            RET,
+                        ],
+                    ),
+                ),
+                (
+                    0x101400,
+                    code(0x101400, &[Piece::Lea(text_at), Piece::Call(other), RET]),
+                ),
+                (
+                    0x101500,
+                    code(
+                        0x101500,
+                        &[Piece::Lea(text_at), RET, Piece::Call(other), RET],
+                    ),
+                ),
+            ],
+            vec![(text_at, text("about:blank"))],
+        );
+        let pe = PeFile::parse(&bytes).unwrap();
+        let called_with = |texts: &[&str], lead| {
+            let how = How::CalledWith {
+                texts: texts.iter().map(|text| (*text).to_owned()).collect(),
+                lead,
+            };
+            find(&pe, &[describe("navigation.gurl_from_text", how)])
+        };
+        let path = "navigation.gurl_from_text";
+        assert_eq!(called_with(&["about:blank"], 3).values[path], gurl);
+        assert!(called_with(&["about:blank"], 4).not_found[path].contains("3 uses against 1"));
+        assert!(called_with(&["about:none"], 2).not_found[path].contains("none of the texts"));
+    }
+
+    #[test]
+    fn nfr6_steps_read_the_calls_of_a_function_without_the_cookie_check() {
+        // chrome::NewTab at 0x101000 calls GURL() at 0x101100, AddAndReturnTabAt at 0x101110,
+        // ~GURL at 0x101120, operator new at 0x101130, ~GURL again, and last the cookie check at
+        // 0x101140. Other code calls operator new from 10 places, ~GURL from 3 and the cookie
+        // check from 30.
+        let (empty, add, drop, new, check, cookie) =
+            (0x101100, 0x101110, 0x101120, 0x101130, 0x101140, 0x206000);
+        let mut functions = vec![
+            (
+                0x101000,
+                code(
+                    0x101000,
+                    &[
+                        Piece::Lea(0x201000),
+                        Piece::Call(empty),
+                        Piece::Call(add),
+                        Piece::Call(drop),
+                        Piece::Call(new),
+                        Piece::Call(drop),
+                        Piece::Call(check),
+                        RET,
+                    ],
+                ),
+            ),
+            (check, cookie_check(check, cookie)),
+        ];
+        for function in [empty, add, drop, new] {
+            functions.push((function, vec![0xC3]));
+        }
+        for index in 0..43u32 {
+            let at = 0x102000 + index * 0x20;
+            let to = match index {
+                0..10 => new,
+                10..13 => drop,
+                _ => check,
+            };
+            functions.push((at, caller(at, to)));
+        }
+        let plain = listed(functions, vec![(0x201000, text("NewTab"))]);
+        let mut guarded = plain.clone();
+        with_security_cookie(&mut guarded, cookie);
+        let most_called = |lead, except: &[&str]| Step::MostCalledCallee {
+            lead,
+            except: except.iter().map(|path| (*path).to_owned()).collect(),
+        };
+        let before = |back| Step::CalleeBefore {
+            function: "navigation.gurl_drop".into(),
+            back,
+        };
+        let descriptions = [
+            describe("tabs.new_tab", trace(&["NewTab"], &[])),
+            describe(
+                "tabs.allocate",
+                from("tabs.new_tab", vec![most_called(2, &[])]),
+            ),
+            describe("split.allocate", from("tabs.allocate", vec![])),
+            describe(
+                "navigation.gurl_drop",
+                from("tabs.new_tab", vec![most_called(2, &["tabs.allocate"])]),
+            ),
+            describe(
+                "navigation.gurl_empty",
+                from("tabs.new_tab", vec![before(2)]),
+            ),
+            describe("far", from("tabs.new_tab", vec![before(3)])),
+            describe("lead", from("tabs.new_tab", vec![most_called(3, &[])])),
+            describe("first", trace(&["NewTab"], &[Step::FirstCallee(true)])),
+            describe("last", trace(&["NewTab"], &[Step::LastCallee(true)])),
+        ];
+        let pe = PeFile::parse(&guarded).unwrap();
+        assert_eq!(pe.security_cookie(), Some(cookie));
+        let found = find(&pe, &descriptions);
+        assert_eq!(found.values["tabs.allocate"], u64::from(new));
+        assert_eq!(found.values["split.allocate"], u64::from(new));
+        assert_eq!(found.values["navigation.gurl_drop"], u64::from(drop));
+        assert_eq!(found.values["navigation.gurl_empty"], u64::from(empty));
+        assert_eq!(found.values["first"], u64::from(empty));
+        assert_eq!(found.values["last"], u64::from(drop));
+        assert!(found.not_found["far"].contains("not 3"));
+        assert!(found.not_found["lead"]
+            .starts_with("no callee leads by 3 times: 11 call sites against 5"));
+        // Without the load config nothing names the cookie check, and it counts like any call.
+        let pe = PeFile::parse(&plain).unwrap();
+        assert_eq!(pe.security_cookie(), None);
+        let found = find(&pe, &descriptions);
+        assert_eq!(found.values["tabs.allocate"], u64::from(check));
+        assert_eq!(found.values["last"], u64::from(check));
     }
 }
