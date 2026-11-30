@@ -5973,6 +5973,30 @@ mod tests {
     }
 
     #[test]
+    fn nfr6_the_checked_in_steps_by_place_in_tab_and_address_code_end_in_a_check() {
+        assert_eq!(
+            checked_in_last_step("_tab_at_index"),
+            Step::CallSitesLeast(32)
+        );
+        assert_eq!(
+            checked_in_last_step("tabs.allocate"),
+            Step::CallSitesLeast(50000)
+        );
+        assert_eq!(
+            checked_in_last_step("navigation.gurl_drop"),
+            Step::CallsItself(true)
+        );
+        assert_eq!(
+            checked_in_last_step("tabs.has_group"),
+            Step::CallSitesLeast(16)
+        );
+        assert_eq!(
+            checked_in_last_step("navigation.open_url_params_drop"),
+            Step::Calls("navigation.gurl_drop".into())
+        );
+    }
+
+    #[test]
     fn nfr6_the_window_feature_answer_and_the_browser_type_are_read_from_the_new_tab_command() {
         // chrome::NewTab at 0x101000 calls 0x101300 with edx 3, the wrapper 0x101100 with edx 2,
         // and 0x101400 with edx 2 overwritten by `mov edx, eax`. The wrapper, which the exception
