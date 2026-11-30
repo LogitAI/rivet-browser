@@ -627,7 +627,13 @@ pub(crate) unsafe extern "system" fn new_tab_hook(
     IN_NEW_TAB.with(|depth| depth.set(depth.get() - 1));
     // `chrome::NewTab` returns the new tab's page. A tab Rivet opens itself keeps it, so its address
     // can go to that page before the window's active page is known.
-    if is_page && OWN_NEW_TAB.with(std::cell::Cell::get) && !contents.is_null() {
+    // A browser may change what its new-tab command returns, so the value is used as a page only
+    // when its class table shows it is one.
+    if is_page
+        && OWN_NEW_TAB.with(std::cell::Cell::get)
+        && !contents.is_null()
+        && crate::chromium::tab_fields::is_page_object(contents as usize)
+    {
         OWN_NEW_PAGE.with(|page| page.set(contents as usize));
     }
     end_new_tab();
@@ -693,7 +699,11 @@ unsafe fn browser_new_tab(
         return original(browser, kind, url);
     }
     let contents = original(browser, kind, url);
-    if !contents.is_null() && wanted && !OWN_NEW_TAB.with(std::cell::Cell::get) {
+    // Only a returned page is opened in place; a build whose command returns something else leaves
+    // the start page to the window's active page once it is known.
+    let page =
+        !contents.is_null() && crate::chromium::tab_fields::is_page_object(contents as usize);
+    if page && wanted && !OWN_NEW_TAB.with(std::cell::Cell::get) {
         if let Some(window) = rivet_window_of(browser) {
             if let Some(url) = crate::frame::start_url_of(window) {
                 if bv().new_tab_delay_ms > 0 {

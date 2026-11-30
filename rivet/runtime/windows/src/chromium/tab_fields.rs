@@ -824,6 +824,12 @@ fn settle(outcome: Outcome, checks: &Checks) {
     }
 }
 
+/// Whether the object at `address` is a page: its class table holds the build's `GetTitle` and
+/// `GetLastCommittedURL`. `false` when the build has neither, or before the module is known.
+pub(crate) fn is_page_object(address: usize) -> bool {
+    live().is_some_and(|live| live.is_page(address))
+}
+
 /// The browser's memory as the build lets it be read, or `None` before the module is known.
 fn live() -> Option<Live> {
     let (Some(image), Some(ranges)) = (
