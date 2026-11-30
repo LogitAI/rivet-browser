@@ -108,21 +108,30 @@ jobs:
           name: row-tools
           path: tools
 
+      # A build still in a small rollout group may not be offered yet. That is no failure of the
+      # finder: the build is reported as skipped and tried again on a later run.
       - name: Get the build
         id: build
         run: |
-          ./.github/scripts/rows/fetch-browser.ps1 `
-            -Browser "${{ matrix.build.browser }}" -Version "${{ matrix.build.version }}" `
-            -Channel "${{ matrix.build.channel }}" -Download "${{ matrix.build.download }}" `
-            -Out (Join-Path $env:RUNNER_TEMP "browser") -Output $env:GITHUB_OUTPUT
+          try {
+            ./.github/scripts/rows/fetch-browser.ps1 `
+              -Browser "${{ matrix.build.browser }}" -Version "${{ matrix.build.version }}" `
+              -Channel "${{ matrix.build.channel }}" -Download "${{ matrix.build.download }}" `
+              -Out (Join-Path $env:RUNNER_TEMP "browser") -Output $env:GITHUB_OUTPUT
+            "fetched=true" >> $env:GITHUB_OUTPUT
+          } catch {
+            "::warning::skipped ${{ matrix.build.browser }} ${{ matrix.build.version }}: $_"
+            "fetched=false" >> $env:GITHUB_OUTPUT
+          }
 
       - name: Run the finder on the build
+        if: steps.build.outputs.fetched == 'true'
         run: |
           ./tools/chrome-builds.exe find "${{ steps.build.outputs.module }}" "${{ matrix.build.version }}" (Join-Path $env:RUNNER_TEMP "report.json")
           if ($LASTEXITCODE -ne 0) { throw "chrome-builds find exited with $LASTEXITCODE" }
 
       - uses: actions/upload-artifact@v4
-        if: always()
+        if: always() && steps.build.outputs.fetched == 'true'
         with:
           name: finder-${{ matrix.build.browser }}-${{ matrix.build.version }}
           path: ${{ runner.temp }}/report.json
