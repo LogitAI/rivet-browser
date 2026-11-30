@@ -623,13 +623,31 @@
       "note": "chrome::NewTab passes GURL() temporaries to AddAndReturnTabAt and destroys them. After operator new, GURL::~GURL is the function it calls that is called from the most places."
     },
     {
-      "path": "navigation.gurl_empty",
+      "path": "_gurl_empty_in_new_tab",
       "kind": "from",
       "function": "tabs.new_tab",
-      "steps": [{"callee_before": {"function": "navigation.gurl_drop", "back": 2}}],
-      "source": ["chrome/browser/ui/browser_commands.cc", "url/gurl.h"],
+      "steps": [{"callee_before": {"function": "navigation.gurl_drop", "back": 2}}, {"fills_this_at_most_bytes": 128}, {"call_sites_least": 500}],
+      "source": ["chrome/browser/ui/browser_commands.cc", "url/gurl.h", "url/gurl.cc"],
       "tag": "156.0.8078.80",
-      "note": "chrome::NewTab calls AddAndReturnTabAt(browser, GURL(), -1, ...): the GURL() temporary is made right before that call, as its argument, and destroyed right after it, by the first GURL::~GURL call."
+      "note": "chrome::NewTab calls AddAndReturnTabAt(browser, GURL(), -1, ...): the GURL() temporary is made right before that call, as its argument, and destroyed right after it, by the first GURL::~GURL call. GURL::GURL() : is_valid_(false) {} only gives the members their first values, so it calls nothing and returns its object, and GURL() is written in thousands of places. A build that makes the temporary in place, without a call, has another call there: that function is not so, and this way gives no value."
+    },
+    {
+      "path": "_gurl_empty_beside_drop",
+      "kind": "filler_beside",
+      "beside": "navigation.gurl_drop",
+      "call_sites_least": 500,
+      "at_most_bytes": 128,
+      "source": ["url/gurl.h", "url/gurl.cc"],
+      "tag": "156.0.8078.80",
+      "note": "GURL::GURL() : is_valid_(false) {} only gives the members their first values and returns its object. GURL() is written in thousands of places as a local, a temporary or an argument, and each of those is destroyed in the same function by GURL::~GURL. So it is the much-called function of that shape with most of its call sites beside a call to the destructor. No single caller has to keep the call."
+    },
+    {
+      "path": "navigation.gurl_empty",
+      "kind": "agreed",
+      "values": ["_gurl_empty_in_new_tab", "_gurl_empty_beside_drop"],
+      "source": ["chrome/browser/ui/browser_commands.cc", "url/gurl.h", "url/gurl.cc"],
+      "tag": "156.0.8078.80",
+      "note": "GURL's constructor that takes nothing, read two ways: as the call chrome::NewTab makes for its GURL() argument, and as the much-called filling function that lies beside GURL::~GURL. Each way gives up rather than take a function of another shape, and where both find one they must find the same."
     },
     {
       "path": "tabs.has_group",
