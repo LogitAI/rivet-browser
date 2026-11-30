@@ -686,8 +686,11 @@ static OWN_AREAS: Mutex<Vec<(isize, [i32; 4])>> = Mutex::new(Vec::new());
 
 /// The position of `view` in its window, summing the bounds of the view and its ancestors.
 unsafe fn window_position(view: usize) -> [i32; 2] {
-    let offset = crate::builds::get().layout.view_bounds_offset;
-    let Some(parent) = crate::chromium::view::View::parent_offset(offset) else {
+    use crate::chromium::view::View;
+    let Some(offset) = View::bounds_field() else {
+        return [0, 0];
+    };
+    let Some(parent) = View::parent_offset(offset) else {
         return [0, 0];
     };
     let (mut x, mut y, mut at) = (0, 0, view);
@@ -705,8 +708,13 @@ unsafe fn window_position(view: usize) -> [i32; 2] {
 
 /// Keeps the split view's own bounds in the window as the window's page area.
 unsafe fn remember_own_area(window: HWND, view: usize) {
+    // Before the view walk has run, a row without the bounds offset has no area yet; the next
+    // layout keeps it.
+    let Some(offset) = crate::chromium::view::View::bounds_field() else {
+        return;
+    };
     let [x, y] = window_position(view);
-    let bounds = *((view + crate::builds::get().layout.view_bounds_offset) as *const [i32; 4]);
+    let bounds = *((view + offset) as *const [i32; 4]);
     let area = [x, y, x + bounds[2], y + bounds[3]];
     let mut all = OWN_AREAS.lock().unwrap_or_else(|error| error.into_inner());
     match all.iter_mut().find(|(key, _)| *key == window as isize) {

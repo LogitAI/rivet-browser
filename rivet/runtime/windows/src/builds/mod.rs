@@ -48,6 +48,12 @@ pub struct Build {
     pub app_window: Option<AppWindow>,
     /// Chromium's address bar functions, for the builds whose addresses were found.
     pub omnibox: Option<Omnibox>,
+    /// The autocomplete the browser keeps for the profile, for typed text and suggestions, when
+    /// the row carries it in a part of its own.
+    pub suggest: Option<Suggest>,
+    /// The page's security level and its page info bubble, for the security chip, when the row
+    /// carries them apart from the address bar's functions.
+    pub page_info: Option<PageInfo>,
     /// Chromium's DevTools and link-under-the-pointer functions, when the row carries them. A
     /// built-in row keeps them in `page_tool_rows` instead.
     pub page_tools: Option<page_tool_rows::PageTools>,
@@ -113,6 +119,67 @@ pub struct Omnibox {
 }
 
 row_struct! {
+/// What Rivet's address bar asks of the autocomplete the browser keeps for the profile: its
+/// `AutocompleteClassifier`, the `AutocompleteController` and scheme classifier that classifier
+/// owns, the query Rivet builds as `AutocompleteClassifier::Classify` builds its own, and the
+/// matches of the controller's published result. Each first-bytes check is made against the
+/// loaded module before any call.
+#[derive(Debug, Clone, Copy)]
+pub struct Suggest {
+    /// `WebContents::GetBrowserContext`. A `Profile` is its own `BrowserContext`.
+    pub browser_context: page_tool_rows::Function,
+    /// `AutocompleteClassifierFactory::GetForProfile`, and where the classifier keeps its
+    /// controller and its scheme classifier.
+    pub classifier_for_profile: page_tool_rows::Function,
+    pub classifier_controller: usize,
+    pub classifier_scheme: usize,
+    /// The `AutocompleteInput` constructor `Classify` calls, which argument it takes the page
+    /// classification in, counting `this` as 0, its destructor and where it keeps
+    /// `prevent_inline_autocomplete_` and `omit_asynchronous_matches_`. A constructor that takes
+    /// the page classification third takes a cursor position before it.
+    pub input_new: page_tool_rows::Function,
+    pub input_page_argument: usize,
+    pub input_drop: page_tool_rows::Function,
+    pub input_prevent_inline: usize,
+    pub input_omit_asynchronous: usize,
+    /// `AutocompleteController::Start` and where the controller keeps `published_result_`.
+    pub start: page_tool_rows::Function,
+    pub controller_published_result: usize,
+    /// The size of an `AutocompleteMatch`, and where it keeps `destination_url`, `contents` and
+    /// `description`.
+    pub match_size: usize,
+    pub match_destination: usize,
+    pub match_contents: usize,
+    pub match_description: usize,
+}
+}
+
+row_struct! {
+/// What the security chip of Rivet's address bar calls in Chromium: the level the browser's own
+/// address bar shows for a page, and the page info bubble its own chip opens. Each first-bytes
+/// check is made against the loaded module before any call.
+#[derive(Debug, Clone, Copy)]
+pub struct PageInfo {
+    /// `chrome_security_state::GetSecurityLevel(WebContents*)`, which builds the page's visible
+    /// security state, reads its `security_state::SecurityLevel` and frees the state.
+    pub security_level: page_tool_rows::Function,
+    /// `ShowPageInfoDialog(contents, closing callback, anchor, highlighted setting)`.
+    pub show_dialog: page_tool_rows::Function,
+}
+}
+
+row_struct! {
+/// `WindowFeatureController::SupportsWindowFeature(this, feature)` of a build that keeps
+/// `SupportsWindowFeatureImpl` inside it, and where the controller keeps its browser type.
+pub struct FeatureOuter {
+    pub function: usize,
+    /// Exactly the bytes the detour copies.
+    pub prologue: &'static [u8],
+    pub browser_type: usize,
+}
+}
+
+row_struct! {
 /// What a Rivet app window calls in Chromium: the window feature answer that keeps new tabs in the
 /// app window's own tab strip model, the tab moves into it, and the second `views::WebView` that
 /// shows a split or sidebar page. Every function is Chromium's. An address the build does not
@@ -126,6 +193,9 @@ pub struct AppWindow {
     pub feature_impl_prologue: &'static [u8],
     /// Where the object the feature function is called on keeps its browser type.
     pub browser_type: usize,
+    /// `WindowFeatureController::SupportsWindowFeature(this, feature)`, for a build that keeps the
+    /// Impl inside it and so has no Impl to answer. `None` where the Impl answers.
+    pub feature_outer: Option<FeatureOuter>,
     /// `TabStripModel::DetachTabAtForInsertion(this, out, index, reason)` and
     /// `TabStripModel::InsertDetachedTabAt(this, index, tab, flags, group)`.
     pub detach: Option<usize>,
@@ -184,9 +254,10 @@ pub struct Toolbar {
     /// for it, so one that was never asked for is asked for before its value is replaced.
     pub get_color: usize,
     /// `views::DesktopWindowTreeHostWin::GetContentWindowForHWND` and
-    /// `views::Widget::GetWidgetForNativeWindow`.
+    /// `views::Widget::GetWidgetForNativeWindow`. The widget is also found in the window's own
+    /// views, so a row may leave the second out; where it has one, the two must agree.
     pub content_window_for_hwnd: usize,
-    pub widget_for_window: usize,
+    pub widget_for_window: Option<usize>,
     /// Features this build leaves alone: "toolbar" (the whole top row), "address", "icon" and "updateicon".
     pub skip: &'static str,
     /// The toolbar view's own `Layout`, when the browser lays the toolbar out outside the window's
@@ -204,19 +275,31 @@ pub struct Navigation {
     pub content_window_for_hwnd: usize,
     /// `BrowserView::GetBrowserViewForNativeWindow`.
     pub browser_view_for_window: usize,
-    /// `BrowserView::GetActiveWebContents`.
-    pub active_web_contents: usize,
+    /// `BrowserView::GetActiveWebContents`. The runtime also learns the active page from the
+    /// window's live objects, so a row may leave it out (`None`).
+    pub active_web_contents: Option<usize>,
     /// `GURL::GURL(std::string_view)`, `GURL::GURL()` and `GURL::~GURL`.
     pub gurl_from_text: usize,
     /// Whether that constructor reads UTF-16 text, which is what the one Samsung's build has takes.
     pub gurl_wide: bool,
     pub gurl_empty: usize,
     pub gurl_drop: usize,
-    /// `content::OpenURLParams::OpenURLParams(url, referrer, disposition, transition, renderer)`.
-    pub open_url_params: usize,
-    pub open_url_params_drop: usize,
-    /// `content::WebContentsImpl::OpenURL`.
+    /// `content::OpenURLParams::OpenURLParams(url, referrer, disposition, transition, renderer)`
+    /// and its destructor. The runtime opens addresses through the three functions below where
+    /// the row has them, so such a row may leave these out (`None`).
+    pub open_url_params: Option<usize>,
+    pub open_url_params_drop: Option<usize>,
+    /// `content::WebContentsImpl::OpenURL`. A page whose class table holds it in its slot is a
+    /// `WebContentsImpl`, which is how the runtime confirms a page before it asks for its controller.
     pub open_url: usize,
+    /// `WebContents::GetController` and `NavigationController::LoadURL`, which open an address in
+    /// the current tab, and `chrome::AddAndReturnTabAt`, which opens one in a new tab. The first
+    /// two are called only once the live page's and controller's class tables hold them in their
+    /// slots. A row from before them leaves them out (`None`) and opens addresses through
+    /// `OpenURLParams`.
+    pub get_controller: Option<usize>,
+    pub load_url: Option<usize>,
+    pub add_tab_at: Option<usize>,
     /// The first instructions of the functions the navigation calls need.
     pub signatures: &'static [(usize, &'static [u8])],
 }
@@ -229,13 +312,17 @@ pub struct Tabs {
     pub supported: bool,
     pub content_window_for_hwnd: usize,
     pub browser_view_for_window: usize,
-    pub active_web_contents: usize,
-    /// Where the browser view keeps its `Browser`, and whether the tab groups of this build are read.
-    pub browser_in_view: usize,
+    /// `BrowserView::GetActiveWebContents`, where the browser view keeps its `Browser`,
+    /// `Browser::GetTabStripModel` and `TabStripModel::count`. The runtime learns the first three
+    /// from the window's live objects, and counts the tabs with `GetWebContentsAt` where the build
+    /// has it, so a row may leave them out (`None`). Where a row has them, they must agree with
+    /// what was learned.
+    pub active_web_contents: Option<usize>,
+    pub browser_in_view: Option<usize>,
+    /// Whether the tab groups of this build are read.
     pub groups: bool,
-    /// Tab strip and browser actions for Chrome 156.0.8078.48.
-    pub get_tab_model: usize,
-    pub tab_count: usize,
+    pub get_tab_model: Option<usize>,
+    pub tab_count: Option<usize>,
     pub tab_at: usize,
     /// For a build that has no `GetWebContentsAt` of its own: `tab_object(collection, index)` answers
     /// the tab object, the collection sits `tab_collection` bytes into the model and the tab keeps
@@ -356,7 +443,9 @@ pub struct SidePanel {
     pub supported: bool,
     /// `SidePanel`'s own vtable, which its `views::View` base shares as the object's first word.
     pub side_panel_vtable: usize,
-    pub browser_offset: usize,
+    /// Where the browser view keeps its `Browser`, as `tabs.browser_in_view`. A row may leave it
+    /// out (`None`), and the Sidebar then reads the field the tab fields learned.
+    pub browser_offset: Option<usize>,
     pub features_offset: usize,
     /// Where `BrowserWindowFeatures` keeps its `SidePanelCoordinator`.
     pub features_coordinator: usize,
@@ -451,10 +540,13 @@ pub struct Layout {
     pub caption_vtable: usize,
     pub caption_paint_slot: usize,
     pub caption_paint: usize,
-    /// Where a view keeps its bounds.
-    pub view_bounds_offset: usize,
-    /// The `views::View` vtable of the frame view the browser window uses.
-    pub frame_vtable: usize,
+    /// Where a view keeps its bounds. The runtime also finds it in the window's own views: it lies
+    /// 0x30 after the parent field the view walk finds. `None` when the row leaves it out.
+    pub view_bounds_offset: Option<usize>,
+    /// The `views::View` vtable of the frame view the browser window uses. The runtime reads it from
+    /// the window's live frame view, so a row may leave it out (`None`). Where a row has it, the two
+    /// must agree.
+    pub frame_vtable: Option<usize>,
     pub on_paint_prologue: &'static [u8],
     pub draw_color_prologue: &'static [u8],
     pub get_color_provider_prologue: &'static [u8],
@@ -496,7 +588,7 @@ const UNCHECKED_TOOLBAR: Toolbar = Toolbar {
     get_widget_slot: None,
     dev: UNCHECKED_DEV,
     content_window_for_hwnd: ABSENT,
-    widget_for_window: ABSENT,
+    widget_for_window: None,
     skip: "",
     toolbar_layout: ABSENT,
     get_color: ABSENT,
@@ -506,14 +598,17 @@ const UNCHECKED_NAVIGATION: Navigation = Navigation {
     supported: false,
     content_window_for_hwnd: ABSENT,
     browser_view_for_window: ABSENT,
-    active_web_contents: ABSENT,
+    active_web_contents: None,
     gurl_from_text: ABSENT,
     gurl_wide: false,
     gurl_empty: ABSENT,
     gurl_drop: ABSENT,
-    open_url_params: ABSENT,
-    open_url_params_drop: ABSENT,
+    open_url_params: None,
+    open_url_params_drop: None,
     open_url: ABSENT,
+    get_controller: None,
+    load_url: None,
+    add_tab_at: None,
     signatures: &[],
 };
 
@@ -521,9 +616,9 @@ const UNCHECKED_TABS: Tabs = Tabs {
     supported: false,
     content_window_for_hwnd: ABSENT,
     browser_view_for_window: ABSENT,
-    active_web_contents: ABSENT,
-    get_tab_model: ABSENT,
-    tab_count: ABSENT,
+    active_web_contents: None,
+    get_tab_model: None,
+    tab_count: None,
     tab_at: ABSENT,
     tab_object: ABSENT,
     tab_collection: 0,
@@ -548,7 +643,7 @@ const UNCHECKED_TABS: Tabs = Tabs {
     allocate_prologue: &[0],
     add_to_new_group_prologue: &[0],
     signatures: &[],
-    browser_in_view: 0,
+    browser_in_view: None,
     groups: false,
 };
 
@@ -592,7 +687,7 @@ const UNCHECKED_SPLIT: Split = Split {
 const UNCHECKED_SIDEPANEL: SidePanel = SidePanel {
     supported: false,
     side_panel_vtable: ABSENT,
-    browser_offset: 0,
+    browser_offset: None,
     features_offset: 0,
     features_coordinator: 0,
     browser_view_view_vtable: ABSENT,
@@ -638,8 +733,8 @@ const UNCHECKED_LAYOUT: Layout = Layout {
     caption_vtable: ABSENT,
     caption_paint_slot: 0,
     caption_paint: ABSENT,
-    view_bounds_offset: 0,
-    frame_vtable: ABSENT,
+    view_bounds_offset: None,
+    frame_vtable: None,
     on_paint_prologue: &[0],
     draw_color_prologue: &[0],
     get_color_provider_prologue: &[0],
@@ -713,9 +808,13 @@ pub fn bubble_anchor_of(build: &Build) -> Option<(usize, &'static [u8])> {
 /// The rows that came as data with this binary, which needed no code change to add.
 pub const CHECKED_IN: &str = include_str!("../../rows/table.json");
 
-/// How many optional parts a row has: the app window and the address bar functions.
-fn parts(build: &Build) -> usize {
-    usize::from(build.app_window.is_some()) + usize::from(build.omnibox.is_some())
+/// How many optional parts a row has: the app window, the suggestions and the security chip.
+/// The address bar functions give both the suggestions and the chip, and the suggestions' own part
+/// gives the suggestions.
+pub(crate) fn parts(build: &Build) -> usize {
+    usize::from(build.app_window.is_some())
+        + usize::from(build.omnibox.is_some() || build.suggest.is_some())
+        + usize::from(build.page_info.is_some() || build.omnibox.is_some())
 }
 
 /// The rows in the order they are tried: a signed row first, since it can replace one that shipped.
@@ -736,33 +835,105 @@ pub fn in_order(signed: Vec<&'static Build>, compiled: &[&'static Build]) -> Vec
         .collect()
 }
 
+#[derive(Clone)]
 struct Loaded {
     builds: Vec<&'static Build>,
     frames: Vec<rivet_platform_windows::chrome_build::ChromeBuild>,
     note: String,
 }
 
-fn loaded() -> &'static Loaded {
-    static LOADED: OnceLock<Loaded> = OnceLock::new();
-    LOADED.get_or_init(|| {
-        use rivet_platform_windows::{chrome_build, signed_table};
-        let (signed, note) = match signed_table::default_store().filter(|_| !cfg!(test)) {
-            Some(store) => crate::row_data::signed_rows(&store, signed_table::RELEASE_KEY),
-            None => Default::default(),
-        };
-        let checked_in = signed_table::parse(CHECKED_IN.as_bytes())
-            .map(|table| crate::row_data::table_rows(&table))
-            .unwrap_or_default();
-        let compiled: Vec<_> = checked_in.builds.into_iter().chain(TABLE).collect();
-        let mut frames = signed.frames;
-        frames.extend(checked_in.frames);
-        frames.extend(chrome_build::builds(chrome_build::TABLE));
-        Loaded {
-            builds: in_order(signed.builds, &compiled),
-            frames,
-            note,
-        }
+/// The verified rows: the signed table's, the checked-in table's and the ones built in.
+fn verified_rows() -> Loaded {
+    use rivet_platform_windows::{chrome_build, signed_table};
+    let (signed, note) = match signed_table::default_store().filter(|_| !cfg!(test)) {
+        Some(store) => crate::row_data::signed_rows(&store, signed_table::RELEASE_KEY),
+        None => Default::default(),
+    };
+    let checked_in = signed_table::parse(CHECKED_IN.as_bytes())
+        .map(|table| crate::row_data::table_rows(&table))
+        .unwrap_or_default();
+    let compiled: Vec<_> = checked_in.builds.into_iter().chain(TABLE).collect();
+    let mut frames = signed.frames;
+    frames.extend(checked_in.frames);
+    frames.extend(chrome_build::builds(chrome_build::TABLE));
+    Loaded {
+        builds: in_order(signed.builds, &compiled),
+        frames,
+        note,
+    }
+}
+
+/// The module that holds the UI of the browser this process belongs to, by the program's name.
+fn browser_module() -> Option<&'static str> {
+    static MODULE: OnceLock<Option<&'static str>> = OnceLock::new();
+    *MODULE.get_or_init(|| {
+        let program = std::env::current_exe().ok()?;
+        rivet_platform_windows::hold::module_of(program.file_name()?.to_str()?)
     })
+}
+
+/// The rows of this process. A row made on this computer is told by the loaded browser module,
+/// so it joins the verified rows once that module is loaded, and the list stays as it is from
+/// then on. Before that only the verified rows are known.
+fn loaded() -> &'static Loaded {
+    static VERIFIED: OnceLock<Loaded> = OnceLock::new();
+    static WITH_LOCAL: OnceLock<Loaded> = OnceLock::new();
+    if let Some(rows) = WITH_LOCAL.get() {
+        return rows;
+    }
+    let verified = VERIFIED.get_or_init(verified_rows);
+    if cfg!(test) {
+        return verified;
+    }
+    let Some(module) = browser_module() else {
+        return verified;
+    };
+    let Some((version, fingerprint)) = crate::chromium::image::loaded_module(module) else {
+        return verified;
+    };
+    WITH_LOCAL.get_or_init(|| {
+        let mut rows = verified.clone();
+        let (local, note) = local_row(&rows.builds, module, version, fingerprint);
+        // A row made on this computer comes last, so a verified row of the same build wins.
+        rows.builds.extend(local.builds);
+        rows.frames.extend(local.frames);
+        rows.note = format!("{}; {note}", rows.note);
+        rows
+    })
+}
+
+/// The row Rivet made on this computer for the browser module loaded in this process, when no
+/// verified row in `verified` names that build. It is read from Rivet's own folder of made rows
+/// and from nowhere else.
+fn local_row(
+    verified: &[&'static Build],
+    module: &str,
+    version: [u16; 4],
+    fingerprint: rivet_platform_windows::local_rows::Fingerprint,
+) -> (crate::row_data::TableRows, String) {
+    use rivet_platform_windows::local_rows;
+    let none = |why: &str| (crate::row_data::TableRows::default(), why.to_owned());
+    let known = verified
+        .iter()
+        .any(|build| build.version == version && build.module.eq_ignore_ascii_case(module));
+    if known {
+        return none("the build has a verified row");
+    }
+    let Some(executable) = std::env::current_exe()
+        .ok()
+        .and_then(|path| Some(path.file_name()?.to_str()?.to_ascii_lowercase()))
+    else {
+        return none("no local row: this program has no name");
+    };
+    let Some(store) = local_rows::default_store() else {
+        return none("no local row: Rivet's data folder is unknown");
+    };
+    let loaded = crate::row_data::LoadedModule {
+        executable: &executable,
+        version,
+        fingerprint,
+    };
+    crate::row_data::local_rows(&store, &loaded, local_rows::MAKER)
 }
 
 /// Every supported row, in the order they are tried.
@@ -775,7 +946,7 @@ pub fn frame_rows() -> &'static [rivet_platform_windows::chrome_build::ChromeBui
     &loaded().frames
 }
 
-/// What happened to the signed table in this process.
+/// What happened to the signed table in this process, and to a row made on this computer.
 pub fn table_note() -> &'static str {
     &loaded().note
 }

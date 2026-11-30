@@ -7,6 +7,8 @@ use super::*;
 /// versioned launcher. The file version resource names the Samsung release, not Chromium's.
 pub static SAMSUNG: Build = Build {
     omnibox: Some(super::omnibox_rows::OMNIBOX_SAMSUNG_29),
+    suggest: None,
+    page_info: None,
     page_tools: None,
     bubble_anchor: None,
     screen_origin: None,
@@ -17,6 +19,7 @@ pub static SAMSUNG: Build = Build {
             0xCF,
         ],
         browser_type: 0x1B0,
+        feature_outer: None,
         // `TabStripModel::DetachTabAtForInsertion`, found statically and unverified: the same body as
         // Chrome 156's, a call to `DetachTabWithReasonAt` with reason 1 whose tab is moved out.
         detach: Some(0x08773D90),
@@ -84,7 +87,7 @@ pub static SAMSUNG: Build = Build {
         supported: true, // opening the start page in a new tab checked on Samsung Internet 30.0.4.29
         content_window_for_hwnd: 0x00B5_A010,
         browser_view_for_window: 0x0D9A_0A50,
-        active_web_contents: 0x0D9A_0C60,
+        active_web_contents: Some(0x0D9A_0C60),
         // `GURL::GURL(std::u16string_view)`, a wrapper that sets the fields and calls `InitCanonical`; the
         // default constructor; the destructor; the constructor of `OpenURLParams` whose arguments are
         // the address, referrer, disposition, transition and renderer flag, and its destructor; and
@@ -93,8 +96,11 @@ pub static SAMSUNG: Build = Build {
         gurl_wide: true,
         gurl_empty: 0x0519_4F80,
         gurl_drop: 0x03BE_67D0,
-        open_url_params: 0x05C4_F410,
-        open_url_params_drop: 0x05C4_F9C0,
+        open_url_params: Some(0x05C4_F410),
+        open_url_params_drop: Some(0x05C4_F9C0),
+        get_controller: None,
+        load_url: None,
+        add_tab_at: None,
         open_url: 0x076F_51A0,
         signatures: &[
             (0x00B5_A010, &[0x48, 0x83, 0xEC, 0x28, 0xE8]),
@@ -152,11 +158,11 @@ pub static SAMSUNG: Build = Build {
         browser_view_for_window: 0x0D9A_0A50,
         // `BrowserView::GetActiveWebContents` reads the browser at +0x550 and its tab strip model at
         // +0x1e0, then jumps to `TabStripModel::GetActiveWebContents`.
-        active_web_contents: 0x0D9A_0C60,
-        browser_in_view: 0x550,
+        active_web_contents: Some(0x0D9A_0C60),
+        browser_in_view: Some(0x550),
         groups: false,
-        get_tab_model: 0x02EB_E870, // `mov rax, [rcx + 0x1e0]; ret`, the browser's tab strip model
-        tab_count: 0x0322_A1F0,
+        get_tab_model: Some(0x02EB_E870), // `mov rax, [rcx + 0x1e0]; ret`, the browser's tab strip model
+        tab_count: Some(0x0322_A1F0),
         // 143 has no function of its own for the web contents at an index. The tab collection answers
         // the tab object at an index, and the object keeps its web contents at +0x60, which is where
         // `TabStripModel::GetActiveWebContents` reads it.
@@ -291,7 +297,7 @@ pub static SAMSUNG: Build = Build {
     side_panel: SidePanel {
         supported: true,
         side_panel_vtable: 0x0E24_FF68,
-        browser_offset: 0x550,
+        browser_offset: Some(0x550),
         features_offset: 0x4E8,
         features_coordinator: 0x108,
         browser_view_view_vtable: 0x0E25_F6E8,
@@ -343,7 +349,7 @@ pub static SAMSUNG: Build = Build {
         // answers, read from the parent of its children.
         browser_window_in_view: 0x1F8,
         // Where a view keeps its bounds.
-        view_bounds_offset: 0x1C0,
+        view_bounds_offset: Some(0x1C0),
         ..UNCHECKED_LAYOUT
     },
 };

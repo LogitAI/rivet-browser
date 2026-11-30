@@ -2,6 +2,7 @@
 # when this passes on a launch like the installed build's. Unit tests and build rows do not count.
 #
 #   pwsh -NoProfile -File scripts/tests/windows-features.ps1 [-Browsers chrome,edge,...]
+#       [-Executable <browser.exe> -RowTable <signed table> -RowTableKey <public key>]
 #       [-Features split,sidebar,newtab,space,split-grid-4,bar-layout,command-bar,link-preview,link-rules,address-suggest,appbar-width,appbar-peek,open-link-running,open-link-start,credentials-browser,credentials-system,view-ime,tab-moves,first-frame,cli-control,cli-input,cli-hidden] [-OutDir <dir>] [-NoBuild]
 #
 # One row per browser and feature: PASS, FAIL or NOT_DRIVEN. NOT_DRIVEN means the scene could not
@@ -21,6 +22,12 @@ param(
   [switch]$NoBuild,
   # A browser build outside its usual folder, such as one a row job downloaded. Needs one -Browsers.
   [string]$Executable,
+  # A signed build table for this run only, such as one holding a row `chrome-builds row` made for
+  # a build without a verified row. It goes into the run's own data folder, never the person's.
+  [string]$RowTable,
+  # The public half of the test key that signed -RowTable. Only this run's build trusts it: it is
+  # set for the build alone and put back after, so no later build carries it.
+  [string]$RowTableKey,
   # The run stops before a row when the output drive has less free space than this.
   [double]$MinFreeGigabytes = 20,
   # Builds and runs the optimised build, as the installer ships it, for timing rows.
@@ -177,14 +184,37 @@ if ($NoBuild) {
   $marker = 'arguments.push(format!("--app={}", request.url));'
   if (-not $orig.Contains($marker)) { throw 'the visible launch push was not found in core/src/lib.rs' }
   [IO.File]::WriteAllText($f, $orig.Replace($marker, "$push $marker"))
+  # A row table needs a build that trusts its test key, and that has no address to replace the table
+  # from. Both are compile-time settings, so they hold for this build only and are put back after.
+  $keyBefore = $env:RIVET_TABLE_PUBLIC_KEY; $urlBefore = $env:RIVET_TABLE_URL
+  if ($RowTable) { $env:RIVET_TABLE_PUBLIC_KEY = $RowTableKey; $env:RIVET_TABLE_URL = $null }
   Push-Location $root
   try {
     $output = if ($Release) { & $cargo build -q --release 2>&1 } else { & $cargo build -q 2>&1 }
     $code = $LASTEXITCODE
     if ($code -ne 0) { $output | Select-Object -Last 40 | ForEach-Object { Write-Host $_ } }
-  } finally { Pop-Location; [IO.File]::WriteAllText($f, $orig) }
+  } finally {
+    Pop-Location; [IO.File]::WriteAllText($f, $orig)
+    $env:RIVET_TABLE_PUBLIC_KEY = $keyBefore; $env:RIVET_TABLE_URL = $urlBefore
+  }
   $built = ($code -eq 0)
   $buildNote = if ($built) { '' } else { "the build exited $code" }
+}
+
+# A row table applies only to a build that trusts its key: the runtime and the launcher both hold
+# the key they trust, and a table under another key is refused, which would test the held build.
+if ($built -and ($RowTable -or $RowTableKey)) {
+  $why = $null
+  if (-not $RowTable -or -not $RowTableKey) { $why = '-RowTable and -RowTableKey go together' }
+  elseif (-not (Test-Path $RowTable)) { $why = "the row table $RowTable does not exist" }
+  elseif ($RowTableKey -notmatch '^[0-9a-fA-F]{128}$') { $why = '-RowTableKey is not a public table key' }
+  else {
+    foreach ($file in @('rivet_runtime_windows.dll', 'rivet.exe')) {
+      $text = [Text.Encoding]::ASCII.GetString([IO.File]::ReadAllBytes((Join-Path $debug $file)))
+      if (-not $text.Contains($RowTableKey)) { $why = "$file was not built to trust -RowTableKey" }
+    }
+  }
+  if ($why) { $built = $false; $buildNote = $why }
 }
 
 # --- Helpers for one launch -----------------------------------------------------------------
@@ -1845,8 +1875,15 @@ function Invoke-OpenLink($Name, $shots, [string]$Mode) {
     if ($ctx.Hwnd -and $ctx.Hwnd -ne [IntPtr]::Zero) { $dpi = Get-LayoutDpi $ctx; if ($dpi) { $ctx.Dpi = $dpi } }
     if ($null -eq $code) { return @('FAIL', $null, 'the launcher did not finish') }
     if ($code -ne 0) { return @('FAIL', $null, "the launcher exited $code") }
-    if (-not (Send-Flag $ctx 'rivet-tab.txt' 'list')) { return @('NOT_DRIVEN', $null, 'list was not taken') }
-    $urls = @(Get-TabUrls)
+    # A build whose row has no tab getters knows its tabs about a second after the window appears,
+    # so an empty list is asked for again for a few seconds.
+    $urls = @()
+    foreach ($try in 1..10) {
+      if (-not (Send-Flag $ctx 'rivet-tab.txt' 'list')) { return @('NOT_DRIVEN', $null, 'list was not taken') }
+      $urls = @(Get-TabUrls)
+      if ($urls.Count) { break }
+      Start-Sleep -Milliseconds 500
+    }
     $shot = if ($ctx.Hwnd -and $ctx.Hwnd -ne [IntPtr]::Zero) { Get-Capture $ctx (Join-Path $shots "$feature.png") } else { $null }
     $path = if ($shot) { $shot.Path } else { $null }
     if (-not ($urls | Where-Object { $_ -match [regex]::Escape($link) })) { return @('FAIL', $path, "the link is not a tab of the started window: $($urls -join ' ')") }
@@ -3185,6 +3222,13 @@ $aloneRows = @($Features | Where-Object { $_ -like 'open-link-*' })
 $safety = $null
 if ($built) {
   $safety = Start-RunSafety -OutDir $OutDir -Name 'features' -Alone:($aloneRows.Count -gt 0) -DropAloneRows
+  # The run's own data folder takes the row table in place of the applied one it copied.
+  if ($RowTable) {
+    $builds = Join-Path $env:RIVET_DATA_ROOT 'Rivet\cache\builds'
+    New-Item -ItemType Directory -Force $builds | Out-Null
+    Copy-Item $RowTable (Join-Path $builds 'table.bin') -Force
+    Write-Host "row table: $RowTable applies to this run only"
+  }
 }
 
 # --- Run ---------------------------------------------------------------------------------

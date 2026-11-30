@@ -38,6 +38,8 @@ const DEV_EDGE_156: DevMode = DevMode {
 
 pub static EDGE: Build = Build {
     omnibox: None,
+    suggest: None,
+    page_info: None,
     page_tools: None,
     bubble_anchor: None,
     screen_origin: None,
@@ -50,7 +52,7 @@ pub static EDGE: Build = Build {
         dev: DEV_EDGE_156,
         get_color: 0x0100309E,
         content_window_for_hwnd: 0x026A4DC6, // ?GetContentWindowForHWND@DesktopWindowTreeHostWin@views@@SAPEAVWindow@aura@@PEAUHWND__@@@Z
-        widget_for_window: 0x028C8D78, // ?GetWidgetForNativeView@Widget@views@@SAPEAV12@PEAVWindow@aura@@@Z
+        widget_for_window: Some(0x028C8D78), // ?GetWidgetForNativeView@Widget@views@@SAPEAV12@PEAVWindow@aura@@@Z
         skip: "updateicon anchor visible", // the address field, icons and bubble anchors are not recorded for Edge yet
         toolbar_layout: ABSENT,
     },
@@ -58,13 +60,16 @@ pub static EDGE: Build = Build {
         supported: true, // opening an address in a tab checked on Edge 156.0.4314.50
         content_window_for_hwnd: 0x026A4DC6, // ?GetContentWindowForHWND@DesktopWindowTreeHostWin@views@@SAPEAVWindow@aura@@PEAUHWND__@@@Z
         browser_view_for_window: 0x010CDAE8, // ?GetBrowserViewForNativeWindow@BrowserView@@SAPEAV1@PEAVWindow@aura@@@Z
-        active_web_contents: 0x0CAE5550, // ?GetActiveWebContents@BrowserView@@QEAAPEAVWebContents@content@@XZ
+        active_web_contents: Some(0x0CAE5550), // ?GetActiveWebContents@BrowserView@@QEAAPEAVWebContents@content@@XZ
         gurl_from_text: 0x01016852, // ??0GURL@@QEAA@V?$basic_string_view@DU?$char_traits@D@__Cr@std@@@__Cr@std@@@Z
         gurl_wide: false,
-        gurl_empty: 0x010FF97C,           // ??0GURL@@QEAA@XZ
-        gurl_drop: 0x00FDECAA,            // ??1GURL@@QEAA@XZ
-        open_url_params: 0x066E261C, // ??0OpenURLParams@content@@QEAA@AEBVGURL@@AEBUReferrer@1@W4WindowOpenDisposition@@W4PageTra
-        open_url_params_drop: 0x066E2C84, // ??1OpenURLParams@content@@QEAA@XZ
+        gurl_empty: 0x010FF97C,                 // ??0GURL@@QEAA@XZ
+        gurl_drop: 0x00FDECAA,                  // ??1GURL@@QEAA@XZ
+        open_url_params: Some(0x066E261C), // ??0OpenURLParams@content@@QEAA@AEBVGURL@@AEBUReferrer@1@W4WindowOpenDisposition@@W4PageTra
+        open_url_params_drop: Some(0x066E2C84), // ??1OpenURLParams@content@@QEAA@XZ
+        get_controller: None,
+        load_url: None,
+        add_tab_at: None,
         open_url: 0x07A598E0, // ?OpenURL@WebContentsImpl@content@@UEAAPEAVWebContents@2@AEBUOpenURLParams@2@V?$OnceCallbac
         signatures: &[
             (0x026A4DC6, &[0x56, 0x48, 0x83, 0xEC, 0x20, 0xE8]),
@@ -88,12 +93,12 @@ pub static EDGE: Build = Build {
         supported: true, // tab list, switching, closing and new tabs checked on Edge 156.0.4314.50; groups are not
         content_window_for_hwnd: 0x026A4DC6, // ?GetContentWindowForHWND@DesktopWindowTreeHostWin@views@@SAPEAVWindow@aura@@PEAUHWND__@@@Z
         browser_view_for_window: 0x010CDAE8, // ?GetBrowserViewForNativeWindow@BrowserView@@SAPEAV1@PEAVWindow@aura@@@Z
-        active_web_contents: 0x0CAE5550, // ?GetActiveWebContents@BrowserView@@QEAAPEAVWebContents@content@@XZ
-        browser_in_view: 0x618,          // where the browser view keeps the browser
-        groups: false,                   // the group model's layout is not checked on Edge
-        get_tab_model: 0x055E0CE0,
-        tab_count: 0x010CBBCE, // ?count@TabStripModel@@QEBAHXZ
-        tab_at: 0x0105E38E,    // ?GetWebContentsAt@TabStripModel@@QEBAPEAVWebContents@content@@H@Z
+        active_web_contents: Some(0x0CAE5550), // ?GetActiveWebContents@BrowserView@@QEAAPEAVWebContents@content@@XZ
+        browser_in_view: Some(0x618),          // where the browser view keeps the browser
+        groups: false,                         // the group model's layout is not checked on Edge
+        get_tab_model: Some(0x055E0CE0),
+        tab_count: Some(0x010CBBCE), // ?count@TabStripModel@@QEBAHXZ
+        tab_at: 0x0105E38E, // ?GetWebContentsAt@TabStripModel@@QEBAPEAVWebContents@content@@H@Z
         tab_object: ABSENT,
         tab_collection: 0,
         tab_contents: 0,
@@ -221,7 +226,7 @@ pub static EDGE: Build = Build {
     side_panel: SidePanel {
         supported: false, // no entry of Edge's side panel opens: see `unchecked_reason`
         side_panel_vtable: 0x1180D4B8, // ??_7SidePanel@@6BLayerDelegate@ui@@@
-        browser_offset: 0x618,
+        browser_offset: Some(0x618),
         features_offset: 0xd8,
         features_coordinator: 0x2c0,
         browser_view_view_vtable: 0x11937B18, // ??_7BrowserView@@6BLayerDelegate@ui@@@
@@ -275,8 +280,8 @@ pub static EDGE: Build = Build {
         caption_vtable: 0x118F2478, // WindowsCaptionButton vtable
         caption_paint_slot: 127,
         caption_paint: 0x02D1ECF0, // ?PaintButtonContents@WindowsCaptionButton@@UEAAXPEAVCanvas@gfx@@@Z
-        view_bounds_offset: 0x1C8,       // views::View::bounds_, unchanged
-        frame_vtable: 0x11857718,        // the frame view vtable
+        view_bounds_offset: Some(0x1C8), // views::View::bounds_, unchanged
+        frame_vtable: Some(0x11857718), // the frame view vtable
         on_paint_prologue: &[0x56, 0x57, 0x48, 0x83, 0xEC, 0x38, 0x48, 0x89],
         draw_color_prologue: &[0x56, 0x57, 0x48, 0x83, 0xEC, 0x38],
         get_color_provider_prologue: &[0x48, 0x83, 0xEC, 0x28, 0x48, 0x8B],

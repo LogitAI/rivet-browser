@@ -204,7 +204,6 @@ unsafe fn in_front(window: HWND, rivet: &[isize]) -> bool {
     true
 }
 
-type Count = unsafe extern "system" fn(*mut c_void) -> i32;
 type Detach = unsafe extern "system" fn(*mut c_void, *mut usize, i32) -> *mut usize;
 /// `InsertDetachedTabAt(model, index, tab, add types, group)`. Some builds take one more optional
 /// by pointer after the group, so a sixth empty one is always passed; a build that takes five
@@ -227,12 +226,16 @@ unsafe fn move_all(window: HWND, from: HWND) -> usize {
         crate::features::app_window::recorded("detach"),
         crate::features::app_window::recorded("insert"),
     ) else {
+        crate::trace::trace(&format!(
+            "link tabs: window {from:?} keeps its tabs: {}",
+            crate::features::app_window::Part::TabMoves.loss()
+        ));
         return 0;
     };
     let (Some(source), Some(target)) = (tab_model(base, from), tab_model(base, window)) else {
         return 0;
     };
-    let count = function::<Count>(base, crate::builds::get().tabs.tab_count);
+    let count = |model| crate::features::tabs::count(base, model).unwrap_or(0);
     let mut moved = 0;
     while count(source) > 0 && moved < 64 {
         let mut tab: usize = 0;

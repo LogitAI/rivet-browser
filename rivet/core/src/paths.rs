@@ -6,7 +6,8 @@
 //! - `config`: the saved setup and the debug switches a tester places by hand.
 //! - `profiles`: the browser profiles Rivet made. Their contents belong to the browser.
 //! - `state`: the session registry and the spaces of each browser profile.
-//! - `cache`: what can be fetched or rebuilt, the signed build table and the held browser copies.
+//! - `cache`: what can be fetched or rebuilt, the signed build table, the rows made on this
+//!   computer and the held browser copies.
 //! - `logs`: traces, written only when a tester asks for them.
 //!
 //! The install folder is never written, because the person's account cannot write it and an update
@@ -114,6 +115,11 @@ impl Layout {
     }
     pub fn table_file(&self) -> PathBuf {
         self.builds().join("table.bin")
+    }
+    /// The rows Rivet made on this computer from an installed browser, one folder for each
+    /// browser. They are not signed, so the runtime reads such a row from this folder only.
+    pub fn local_rows(&self) -> PathBuf {
+        self.builds().join("local")
     }
     pub fn held_browsers(&self) -> PathBuf {
         self.cache().join("browsers")
@@ -452,6 +458,10 @@ mod tests {
         assert_eq!(
             layout.table_file(),
             Path::new(r"C:\Local\Rivet\cache\builds\table.bin")
+        );
+        assert_eq!(
+            layout.local_rows(),
+            Path::new(r"C:\Local\Rivet\cache\builds\local")
         );
         assert_eq!(
             layout.held_browsers(),

@@ -17,6 +17,8 @@ pub const WHALE_ADD_TAB_AT: (usize, &[u8]) = (
 /// Naver Whale 5.39.412.57 (Chromium 150.0.7871.252). Only Chromium's functions are recorded.
 pub static WHALE: Build = Build {
     omnibox: Some(super::omnibox_rows::OMNIBOX_WHALE_57),
+    suggest: None,
+    page_info: None,
     page_tools: None,
     bubble_anchor: None,
     screen_origin: None,
@@ -31,6 +33,7 @@ pub static WHALE: Build = Build {
             0x11,
         ],
         browser_type: 0x10,
+        feature_outer: None,
         detach: Some(0x08181E70),
         detach_prologue: &[
             0x56, 0x57, 0x53, 0x48, 0x83, 0xEC, 0x40, 0x48, 0x89, 0xD6, 0x48, 0x8B, 0x05, 0xBF,
@@ -93,13 +96,16 @@ pub static WHALE: Build = Build {
         supported: true, // opening an address in a tab checked on Whale 5.39.412.57
         content_window_for_hwnd: 0x08F36620,
         browser_view_for_window: 0x0E6CB8A0,
-        active_web_contents: 0x0E6CC090,
+        active_web_contents: Some(0x0E6CC090),
         gurl_from_text: 0x03677F60,
         gurl_wide: false,
         gurl_empty: 0x037537F0,
         gurl_drop: 0x02C212F0,
-        open_url_params: 0x05357FB0,
-        open_url_params_drop: 0x053585F0,
+        open_url_params: Some(0x05357FB0),
+        open_url_params_drop: Some(0x053585F0),
+        get_controller: None,
+        load_url: None,
+        add_tab_at: None,
         open_url: 0x06775BE0,
         signatures: &[
             (0x08F36620, &[0x56, 0x48, 0x83, 0xEC, 0x20, 0xE8]),
@@ -146,11 +152,11 @@ pub static WHALE: Build = Build {
         supported: true, // list, switch and close checked on Whale 5.39.412.57; groups are not
         content_window_for_hwnd: 0x08F36620,
         browser_view_for_window: 0x0E6CB8A0,
-        active_web_contents: 0x0E6CC090,
-        browser_in_view: 0x5C0, // the field `GetActiveWebContents` reads first
+        active_web_contents: Some(0x0E6CC090),
+        browser_in_view: Some(0x5C0), // the field `GetActiveWebContents` reads first
         groups: false,
-        get_tab_model: 0x03E24F10, // `mov rax, [rcx + 0x228]; ret`, the holder's tab strip model
-        tab_count: 0x08181300,
+        get_tab_model: Some(0x03E24F10), // `mov rax, [rcx + 0x228]; ret`, the holder's tab strip model
+        tab_count: Some(0x08181300),
         tab_at: 0x0818A300,
         activate_tab: 0x08187360,
         close_tab: 0x0818BE60,
@@ -304,7 +310,7 @@ pub static WHALE: Build = Build {
     side_panel: SidePanel {
         supported: true,
         side_panel_vtable: 0x0FAA_BE20,
-        browser_offset: 0x5C0,
+        browser_offset: Some(0x5C0),
         features_offset: 0x98,
         features_coordinator: 0x130,
         browser_view_view_vtable: 0x0FAB_7000,
@@ -358,13 +364,13 @@ pub static WHALE: Build = Build {
         draw_color: 0x9bc45b0,
         draw_color_prologue: &[0x56, 0x57, 0x48, 0x83, 0xEC, 0x38],
         frame_ids: &[0x13C, 0x13D, 0x140, 321, 0x144],
-        frame_vtable: 0x0FB1_7440,
+        frame_vtable: Some(0x0FB1_7440),
         // Slot 74 of this caption vtable reads members Chromium's `WindowsCaptionButton` does not
         // have, so the caption buttons' size is the browser's own and stays out.
         caption_vtable: 0xfb15d60,
         frame_browser_window_offset: Some(0x338),
         browser_window_in_view: 0x210,
-        view_bounds_offset: 0x1C0,
+        view_bounds_offset: Some(0x1C0),
         ..UNCHECKED_LAYOUT
     },
 };

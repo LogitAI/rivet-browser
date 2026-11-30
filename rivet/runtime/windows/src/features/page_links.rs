@@ -215,10 +215,7 @@ pub(crate) unsafe fn message(
 
 /// Opens `url` in a background tab and floats that tab's page as the preview.
 unsafe fn open_link(window: HWND, url: &str) -> bool {
-    let Some(contents) = crate::features::navigation::active_contents(window) else {
-        return false;
-    };
-    let page = crate::features::navigation::open_in_background_tab(contents, url);
+    let page = crate::features::navigation::open_in_background_tab(window, url);
     let index = (!page.is_null())
         .then(|| crate::features::tabs::open_tabs(window))
         .flatten()

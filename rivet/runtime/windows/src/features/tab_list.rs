@@ -179,8 +179,7 @@ pub(crate) unsafe fn reopen(window: HWND) -> bool {
     let Some(closed) = with(window, |state| state.store.list(&space).take_closed()) else {
         return false;
     };
-    let opened = crate::features::tabs::new_tab(window)
-        && crate::features::navigation::open(window, &closed.url);
+    let opened = crate::features::tabs::new_tab_with(window, &closed.url).is_some();
     crate::trace::trace(&format!(
         "tab list: reopened {:?} at {}: {opened}",
         closed.url, closed.position

@@ -1,0 +1,1018 @@
+{
+  "schema": 1,
+  "values": [
+    {
+      "path": "navigation.open_url",
+      "kind": "trace",
+      "texts": ["WebContentsImpl::OpenURL"],
+      "steps": [{"sole_caller": 3}],
+      "source": ["content/browser/web_contents/web_contents_impl.cc"],
+      "tag": "156.0.8078.80",
+      "note": "WebContentsImpl::OpenURL opens with TRACE_EVENT1(\"content\", \"WebContentsImpl::OpenURL\", ...)."
+    },
+    {
+      "path": "omnibox.classify",
+      "kind": "trace",
+      "texts": ["AutocompleteClassifier::Classify"],
+      "steps": [{"sole_caller": 3}],
+      "source": ["components/omnibox/browser/autocomplete_classifier.cc"],
+      "tag": "156.0.8078.80",
+      "note": "AutocompleteClassifier::Classify opens with TRACE_EVENT1 of its own name."
+    },
+    {
+      "path": "omnibox.start",
+      "kind": "trace",
+      "texts": ["AutocompleteController::Start"],
+      "steps": [{"sole_caller": 3}],
+      "source": ["components/omnibox/browser/autocomplete_controller.cc"],
+      "tag": "156.0.8078.80",
+      "note": "AutocompleteController::Start opens with TRACE_EVENT1 of its own name."
+    },
+    {
+      "path": "omnibox.classifier_for_profile",
+      "kind": "trace",
+      "texts": ["AutocompleteClassifier"],
+      "steps": [{"sole_caller": 3}, {"most_callers_lead": 10}],
+      "source": ["chrome/browser/autocomplete/autocomplete_classifier_factory.cc"],
+      "tag": "156.0.8078.80",
+      "note": "The factory's constructor names its service \"AutocompleteClassifier\". GetInstance creates the factory, and GetForProfile, which every user of the classifier calls, is by far its most called caller."
+    },
+    {
+      "path": "suggest.classifier_for_profile",
+      "kind": "trace",
+      "texts": ["AutocompleteClassifier"],
+      "steps": [{"sole_caller": 3}, {"most_callers_lead_above": {"lead": 10, "sole": 3}}],
+      "source": ["chrome/browser/autocomplete/autocomplete_classifier_factory.cc"],
+      "tag": "156.0.8078.80",
+      "note": "The factory's constructor names its service \"AutocompleteClassifier\". GetInstance creates the factory, and GetForProfile, which every user of the classifier calls, is by far the most called function above it. Where GetInstance is a function of its own, GetForProfile is its sole caller; the function that builds every factory may inline another copy of GetInstance."
+    },
+    {
+      "path": "suggest.browser_context",
+      "kind": "from",
+      "function": "omnibox.browser_context",
+      "steps": [],
+      "source": ["content/public/browser/web_contents.h", "chrome/browser/profiles/profile.h"],
+      "tag": "156.0.8078.80",
+      "note": "WebContents::GetBrowserContext. Profile derives from content::BrowserContext alone, so a page's browser context is its profile."
+    },
+    {
+      "path": "suggest.start",
+      "kind": "from",
+      "function": "omnibox.start",
+      "steps": [],
+      "source": ["components/omnibox/browser/autocomplete_controller.cc"],
+      "tag": "156.0.8078.80",
+      "note": "The same AutocompleteController::Start, run on the controller the profile's classifier owns."
+    },
+    {
+      "path": "suggest.classifier_controller",
+      "kind": "classify_read",
+      "function": "omnibox.classify",
+      "start": "omnibox.start",
+      "read": "controller",
+      "source": ["components/omnibox/browser/autocomplete_classifier.cc", "components/omnibox/browser/autocomplete_classifier.h"],
+      "tag": "156.0.8078.80",
+      "note": "Classify calls controller_->Start(input) once: Start runs on the member of this that holds the controller."
+    },
+    {
+      "path": "suggest.classifier_scheme",
+      "kind": "classify_read",
+      "function": "omnibox.classify",
+      "start": "omnibox.start",
+      "read": "scheme_classifier",
+      "source": ["components/omnibox/browser/autocomplete_classifier.cc", "components/omnibox/browser/autocomplete_classifier.h"],
+      "tag": "156.0.8078.80",
+      "note": "Classify builds AutocompleteInput input(text, page_classification, *scheme_classifier_): the one member of this it loads for the constructor."
+    },
+    {
+      "path": "suggest.input_new",
+      "kind": "classify_read",
+      "function": "omnibox.classify",
+      "start": "omnibox.start",
+      "read": "input_new",
+      "source": ["components/omnibox/browser/autocomplete_classifier.cc", "components/omnibox/browser/autocomplete_input.h"],
+      "tag": "156.0.8078.80",
+      "note": "The last call before Start that builds the input Start is given. The three argument constructor may be inlined into the one that takes a cursor position."
+    },
+    {
+      "path": "suggest.input_page_argument",
+      "kind": "classify_read",
+      "function": "omnibox.classify",
+      "start": "omnibox.start",
+      "read": "input_page_argument",
+      "source": ["components/omnibox/browser/autocomplete_classifier.cc", "components/omnibox/browser/autocomplete_input.h"],
+      "tag": "156.0.8078.80",
+      "note": "The constructor that takes a cursor position gets std::u16string::npos, all ones, after the text, and the page classification third; the other takes the page classification second."
+    },
+    {
+      "path": "suggest.input_drop",
+      "kind": "classify_read",
+      "function": "omnibox.classify",
+      "start": "omnibox.start",
+      "read": "input_drop",
+      "source": ["components/omnibox/browser/autocomplete_classifier.cc", "components/omnibox/browser/autocomplete_input.h"],
+      "tag": "156.0.8078.80",
+      "note": "The input lives on Classify's stack, and the first call after Start that takes it as this is its destructor."
+    },
+    {
+      "path": "suggest.input_prevent_inline",
+      "kind": "classify_read",
+      "function": "omnibox.classify",
+      "start": "omnibox.start",
+      "read": "prevent_inline",
+      "source": ["components/omnibox/browser/autocomplete_classifier.cc", "components/omnibox/browser/autocomplete_input.h"],
+      "tag": "156.0.8078.80",
+      "note": "Classify sets prevent_inline_autocomplete to true first and omit_asynchronous_matches to true last; the two flags it sets from its arguments come between."
+    },
+    {
+      "path": "suggest.input_omit_asynchronous",
+      "kind": "classify_read",
+      "function": "omnibox.classify",
+      "start": "omnibox.start",
+      "read": "omit_asynchronous",
+      "source": ["components/omnibox/browser/autocomplete_classifier.cc", "components/omnibox/browser/autocomplete_input.h"],
+      "tag": "156.0.8078.80",
+      "note": "The second of the two flags Classify sets to true before Start."
+    },
+    {
+      "path": "suggest.controller_published_result",
+      "kind": "classify_read",
+      "function": "omnibox.classify",
+      "start": "omnibox.start",
+      "read": "published_result",
+      "source": ["components/omnibox/browser/autocomplete_classifier.cc", "components/omnibox/browser/autocomplete_controller.h", "components/omnibox/browser/autocomplete_result.h"],
+      "tag": "156.0.8078.80",
+      "note": "Right after Start, Classify reads controller_->result().default_match(); result() returns published_result_, whose first member is its vector of matches."
+    },
+    {
+      "path": "_match_assign",
+      "kind": "classify_read",
+      "function": "omnibox.classify",
+      "start": "omnibox.start",
+      "read": "match_assign",
+      "source": ["components/omnibox/browser/autocomplete_classifier.cc"],
+      "tag": "156.0.8078.80",
+      "note": "Classify copies the default match with *match = *default_match: the copy assignment runs on its match argument."
+    },
+    {
+      "path": "suggest.match_destination",
+      "kind": "match_assign_read",
+      "function": "_match_assign",
+      "read": "destination",
+      "source": ["components/omnibox/browser/autocomplete_match.cc", "components/omnibox/browser/autocomplete_match.h"],
+      "tag": "156.0.8078.80",
+      "note": "The copy assignment assigns fill_into_edit, additional_text and inline_autocompletion, strings, then two plain values, then destination_url, the first member another function assigns."
+    },
+    {
+      "path": "suggest.match_contents",
+      "kind": "match_assign_read",
+      "function": "_match_assign",
+      "read": "contents",
+      "source": ["components/omnibox/browser/autocomplete_match.cc", "components/omnibox/browser/autocomplete_match.h"],
+      "tag": "156.0.8078.80",
+      "note": "contents, contents_class, description, description_class, description_for_shortcuts and description_class_for_shortcuts are assigned in a row, strings and lists of classifications by turns."
+    },
+    {
+      "path": "suggest.match_description",
+      "kind": "match_assign_read",
+      "function": "_match_assign",
+      "read": "description",
+      "source": ["components/omnibox/browser/autocomplete_match.cc", "components/omnibox/browser/autocomplete_match.h"],
+      "tag": "156.0.8078.80",
+      "note": "The second string of the run that starts with contents."
+    },
+    {
+      "path": "suggest.match_size",
+      "kind": "match_assign_read",
+      "function": "_match_assign",
+      "read": "size",
+      "source": ["components/omnibox/browser/autocomplete_match.cc", "components/omnibox/browser/autocomplete_match.h"],
+      "tag": "156.0.8078.80",
+      "note": "duplicate_matches is a vector of matches, and its copy takes its end as its size times the size of a match, larger than any member offset."
+    },
+    {
+      "path": "layout.on_paint",
+      "kind": "trace",
+      "texts": ["BrowserFrameViewWin::OnPaint"],
+      "steps": [{"sole_caller": 3}],
+      "source": ["chrome/browser/ui/views/frame/browser_frame_view_win.cc"],
+      "tag": "156.0.8078.80",
+      "note": "BrowserFrameViewWin::OnPaint opens with TRACE_EVENT0(\"views.frame\", ...)."
+    },
+    {
+      "path": "layout.layout",
+      "kind": "trace",
+      "texts": ["BrowserFrameViewWin::Layout"],
+      "steps": [{"sole_caller": 3}],
+      "source": ["chrome/browser/ui/views/frame/browser_frame_view_win.cc"],
+      "tag": "156.0.8078.80",
+      "note": "BrowserFrameViewWin::Layout opens with TRACE_EVENT0(\"views.frame\", ...)."
+    },
+    {
+      "path": "tabs.activate_tab",
+      "kind": "trace",
+      "texts": ["TabStripModel::ActivateTab"],
+      "steps": [{"sole_caller": 3}, {"only_caller_at_most_bytes": 128}],
+      "source": ["chrome/browser/ui/tabs/tab_strip_model.cc"],
+      "tag": "156.0.8078.80",
+      "note": "ActivateTab holds TRACE_EVENT0(\"ui\", \"TabStripModel::ActivateTab\"). ActivateTabAt is a check and one call to it, so it is its only small caller."
+    },
+    {
+      "path": "side_panel.generate_colors_css",
+      "kind": "trace",
+      "texts": ["generate_rgb_vars"],
+      "steps": [{"sole_caller": 3}],
+      "source": ["chrome/browser/ui/webui/theme_source.cc"],
+      "tag": "156.0.8078.80",
+      "note": "GenerateColorsCss reads the \"generate_rgb_vars\" query parameter."
+    },
+    {
+      "path": "side_panel.entry_id_to_string",
+      "kind": "trace",
+      "texts": ["kReadingList"],
+      "steps": [{"sole_caller": 3}],
+      "source": ["chrome/browser/ui/side_panel/side_panel_entry_id.cc", "chrome/browser/ui/side_panel/side_panel_entry_id.h"],
+      "tag": "156.0.8078.80",
+      "note": "SidePanelEntryIdToString returns #entry_id for each id of SIDE_PANEL_ENTRY_IDS, and kReadingList is one of them."
+    },
+    {
+      "path": "tabs.new_tab",
+      "kind": "trace",
+      "texts": ["NewTab"],
+      "also": ["Tab.NewTab"],
+      "source": ["chrome/browser/ui/browser_commands.cc", "chrome/browser/ui/tabs/tab_strip_model.cc"],
+      "tag": "156.0.8078.80",
+      "note": "chrome::NewTab records the user action \"NewTab\" and the histogram \"Tab.NewTab\". The tab strip's menu records \"Tab.NewTab\" with the action \"TabContextMenu_NewTab\", so only NewTab uses both."
+    },
+    {
+      "path": "navigation.browser_view_for_window",
+      "kind": "trace",
+      "texts": ["__BROWSER_VIEW__"],
+      "smallest_lead": 2,
+      "source": ["chrome/browser/ui/views/frame/browser_view.h", "chrome/browser/ui/views/frame/browser_view.cc"],
+      "tag": "156.0.8078.80",
+      "note": "BrowserView::GetBrowserViewForNativeWindow reads the widget property kBrowserViewKey, \"__BROWSER_VIEW__\", and does nothing else. AddedToWidget sets the property, and callers that inline the lookup do more besides, so the lookup is the smallest user by far."
+    },
+    {
+      "path": "tabs.browser_view_for_window",
+      "kind": "trace",
+      "texts": ["__BROWSER_VIEW__"],
+      "smallest_lead": 2,
+      "source": ["chrome/browser/ui/views/frame/browser_view.h", "chrome/browser/ui/views/frame/browser_view.cc"],
+      "tag": "156.0.8078.80",
+      "note": "The same BrowserView::GetBrowserViewForNativeWindow as navigation.browser_view_for_window."
+    },
+    {
+      "path": "navigation.content_window_for_hwnd",
+      "kind": "trace",
+      "texts": ["kContentWindowForRootWindow"],
+      "named_static": 8,
+      "outside_tables": true,
+      "smallest_lead": 2,
+      "source": ["ui/views/widget/desktop_aura/desktop_window_tree_host_win.cc", "ui/views/widget/desktop_aura/desktop_window_tree_host_win.h", "ui/base/class_property.h"],
+      "tag": "156.0.8078.80",
+      "note": "DEFINE_OWNED_UI_CLASS_PROPERTY_KEY names the key kContentWindowForRootWindow, and a ui::ClassProperty keeps its default value and then its name. DesktopWindowTreeHostWin::GetContentWindowForHWND only reads the key. OnNativeWidgetCreated, which sets it, overrides a virtual, so a class table holds it, and a function that only reads the key is smaller than one that does more."
+    },
+    {
+      "path": "tabs.content_window_for_hwnd",
+      "kind": "trace",
+      "texts": ["kContentWindowForRootWindow"],
+      "named_static": 8,
+      "outside_tables": true,
+      "smallest_lead": 2,
+      "source": ["ui/views/widget/desktop_aura/desktop_window_tree_host_win.cc", "ui/views/widget/desktop_aura/desktop_window_tree_host_win.h", "ui/base/class_property.h"],
+      "tag": "156.0.8078.80",
+      "note": "The same GetContentWindowForHWND as navigation.content_window_for_hwnd."
+    },
+    {
+      "path": "toolbar.content_window_for_hwnd",
+      "kind": "trace",
+      "texts": ["kContentWindowForRootWindow"],
+      "named_static": 8,
+      "outside_tables": true,
+      "smallest_lead": 2,
+      "source": ["ui/views/widget/desktop_aura/desktop_window_tree_host_win.cc", "ui/views/widget/desktop_aura/desktop_window_tree_host_win.h", "ui/base/class_property.h"],
+      "tag": "156.0.8078.80",
+      "note": "The same GetContentWindowForHWND as navigation.content_window_for_hwnd."
+    },
+    {
+      "path": "_web_contents_table",
+      "kind": "table_of",
+      "function": "navigation.open_url",
+      "slot": 1,
+      "source": ["content/public/browser/web_contents.h", "content/public/browser/page_navigator.h"],
+      "tag": "156.0.8078.80",
+      "note": "WebContents derives first from PageNavigator, whose virtual destructor is slot 0 and OpenURL slot 1, so the table that holds OpenURL in slot 1 is the WebContents table of WebContentsImpl."
+    },
+    {
+      "path": "app_window.browser_context",
+      "kind": "table_slot",
+      "table": "_web_contents_table",
+      "slot": 7,
+      "source": ["content/public/browser/web_contents.h"],
+      "tag": "156.0.8078.80",
+      "note": "GetBrowserContext is slot 7: the new virtuals of WebContents follow PageNavigator's two in declaration order, Android, iOS and Mac blocks left out."
+    },
+    {
+      "path": "omnibox.browser_context",
+      "kind": "table_slot",
+      "table": "_web_contents_table",
+      "slot": 7,
+      "source": ["content/public/browser/web_contents.h"],
+      "tag": "156.0.8078.80",
+      "note": "The same GetBrowserContext as app_window.browser_context."
+    },
+    {
+      "path": "tabs.visible_url",
+      "kind": "table_slot",
+      "table": "_web_contents_table",
+      "slot": 13,
+      "source": ["content/public/browser/web_contents.h"],
+      "tag": "156.0.8078.80",
+      "note": "GetVisibleURL is slot 13 in the declaration order of web_contents.h."
+    },
+    {
+      "path": "layout.frame_vtable",
+      "kind": "class",
+      "names": ["BrowserFrameViewWin"],
+      "source": ["chrome/browser/ui/views/frame/browser_frame_view_win.h"],
+      "tag": "156.0.8078.80",
+      "note": "METADATA_HEADER(BrowserFrameViewWin, ...) names the class."
+    },
+    {
+      "path": "frame.frame_view_vtable",
+      "kind": "class",
+      "names": ["BrowserFrameViewWin"],
+      "source": ["chrome/browser/ui/views/frame/browser_frame_view_win.h"],
+      "tag": "156.0.8078.80",
+      "note": "The same table as layout.frame_vtable."
+    },
+    {
+      "path": "layout.caption_vtable",
+      "kind": "class",
+      "names": ["WindowsCaptionButton"],
+      "source": ["chrome/browser/ui/views/frame/windows_caption_button.h"],
+      "tag": "156.0.8078.80",
+      "note": "METADATA_HEADER(WindowsCaptionButton, ...) names the class."
+    },
+    {
+      "path": "layout.corner_vtable",
+      "kind": "class",
+      "names": ["CustomFloatingCorner"],
+      "source": ["chrome/browser/ui/views/frame/custom_floating_corner.h"],
+      "tag": "156.0.8078.80",
+      "note": "METADATA_HEADER(CustomFloatingCorner, ...) names the class."
+    },
+    {
+      "path": "side_panel.side_panel_vtable",
+      "kind": "class",
+      "names": ["SidePanel"],
+      "part": "view",
+      "source": ["chrome/browser/ui/views/side_panel/side_panel.h", "ui/views/view.h"],
+      "tag": "156.0.8078.80",
+      "note": "METADATA_HEADER(SidePanel, ...) names the class. The row holds the table of its views::View part."
+    },
+    {
+      "path": "side_panel.browser_view_view_vtable",
+      "kind": "class",
+      "names": ["BrowserView"],
+      "part": "view",
+      "source": ["chrome/browser/ui/views/frame/browser_view.h", "ui/views/view.h"],
+      "tag": "156.0.8078.80",
+      "note": "METADATA_HEADER(BrowserView, ...) names the class. The row holds the table of its views::View part."
+    },
+    {
+      "path": "split.location_bar_vtable",
+      "kind": "class",
+      "names": ["LocationBarView"],
+      "part": "view",
+      "source": ["chrome/browser/ui/views/location_bar/location_bar_view.h", "ui/views/view.h"],
+      "tag": "156.0.8078.80",
+      "note": "METADATA_HEADER(LocationBarView, ...) names the class. The row holds the table of its views::View part."
+    },
+    {
+      "path": "layout.on_paint_slot",
+      "kind": "slot_of",
+      "table": "side_panel.browser_view_view_vtable",
+      "function": "_view_on_paint",
+      "source": ["ui/views/view.h", "chrome/browser/ui/views/frame/browser_view.h", "ui/views/window/client_view.h"],
+      "tag": "156.0.8078.80",
+      "note": "The OnPaint slot of every views::View, read where BrowserView keeps View::OnPaint. The same value as _view_on_paint_slot."
+    },
+    {
+      "path": "layout.corner_paint",
+      "kind": "slot_in",
+      "table": "layout.corner_vtable",
+      "slot": "layout.on_paint_slot",
+      "source": ["chrome/browser/ui/views/frame/custom_floating_corner.h", "chrome/browser/ui/views/frame/browser_frame_view_win.h", "chrome/browser/ui/views/frame/browser_frame_view.h", "ui/views/window/frame_view.h"],
+      "tag": "156.0.8078.80",
+      "note": "CustomFloatingCorner::OnPaint and BrowserFrameViewWin::OnPaint both override views::View::OnPaint, and views::View is the first base of both, so the corner's table holds its OnPaint in the slot of the frame view's."
+    },
+    {
+      "path": "layout.caption_paint_slot",
+      "kind": "slot_of",
+      "table": "layout.caption_vtable",
+      "function": "layout.caption_paint",
+      "source": ["chrome/browser/ui/views/frame/windows_caption_button.h"],
+      "tag": "156.0.8078.80",
+      "note": "The slot of WindowsCaptionButton::PaintButtonContents. Not found until layout.caption_paint has a description."
+    },
+    {
+      "path": "tabs.browser_in_view",
+      "kind": "first_load",
+      "function": "tabs.active_web_contents",
+      "source": ["chrome/browser/ui/browser.h"],
+      "tag": "156.0.8078.80",
+      "note": "The member the accessor reads first. Not found until tabs.active_web_contents has a description."
+    },
+    {
+      "path": "side_panel.browser_offset",
+      "kind": "first_load",
+      "function": "navigation.active_web_contents",
+      "source": ["chrome/browser/ui/browser.h"],
+      "tag": "156.0.8078.80",
+      "note": "The member the accessor reads first. Not found until navigation.active_web_contents has a description."
+    },
+    {
+      "path": "app_window.web_view_size",
+      "kind": "allocation_size",
+      "constructor": "app_window.web_view_ctor",
+      "source": ["chrome/browser/ui/views/frame/contents_web_view.h", "chrome/browser/ui/views/frame/contents_container_view.cc"],
+      "tag": "156.0.8078.80",
+      "note": "The size std::make_unique<ContentsWebView> allocates, read at every direct caller of the constructor that allocates and then constructs."
+    },
+    {
+      "path": "_wc_update_title",
+      "kind": "trace",
+      "texts": ["WebContentsImpl::UpdateTitleForEntry"],
+      "steps": [{"sole_caller": 3}],
+      "source": ["content/browser/web_contents/web_contents_impl.cc"],
+      "tag": "156.0.8078.80",
+      "note": "WebContentsImpl::UpdateTitleForEntry opens with TRACE_EVENT of its own name."
+    },
+    {
+      "path": "_wc_update_title_slot",
+      "kind": "slot_of",
+      "table": "_web_contents_table",
+      "function": "_wc_update_title",
+      "source": ["content/public/browser/web_contents.h"],
+      "tag": "156.0.8078.80",
+      "note": "UpdateTitleForEntry overrides a WebContents virtual."
+    },
+    {
+      "path": "_wc_title_slot",
+      "kind": "slot_add",
+      "slot": "_wc_update_title_slot",
+      "add": -1,
+      "source": ["content/public/browser/web_contents.h"],
+      "tag": "156.0.8078.80",
+      "note": "web_contents.h declares GetTitle right before UpdateTitleForEntry."
+    },
+    {
+      "path": "tabs.title",
+      "kind": "slot_in",
+      "table": "_web_contents_table",
+      "slot": "_wc_title_slot",
+      "source": ["content/public/browser/web_contents.h"],
+      "tag": "156.0.8078.80",
+      "note": "WebContentsImpl::GetTitle."
+    },
+    {
+      "path": "_wc_find_frame",
+      "kind": "trace",
+      "texts": ["WebContentsImpl::UnsafeFindFrameByFrameTreeNodeId"],
+      "steps": [{"sole_caller": 3}],
+      "source": ["content/browser/web_contents/web_contents_impl.cc"],
+      "tag": "156.0.8078.80",
+      "note": "Opens with TRACE_EVENT of its own name."
+    },
+    {
+      "path": "_wc_find_frame_slot",
+      "kind": "slot_of",
+      "table": "_web_contents_table",
+      "function": "_wc_find_frame",
+      "source": ["content/public/browser/web_contents.h"],
+      "tag": "156.0.8078.80",
+      "note": "An override of a WebContents virtual."
+    },
+    {
+      "path": "_wc_last_committed_slot",
+      "kind": "slot_add",
+      "slot": "_wc_find_frame_slot",
+      "add": -6,
+      "source": ["content/public/browser/web_contents.h"],
+      "tag": "156.0.8078.80",
+      "note": "GetLastCommittedURL is declared six virtuals before UnsafeFindFrameByFrameTreeNodeId: GetPrimaryMainFrame twice, GetPrimaryPage, GetFocusedFrame and IsPrerenderedFrame lie between."
+    },
+    {
+      "path": "tabs.last_committed_url",
+      "kind": "slot_in",
+      "table": "_web_contents_table",
+      "slot": "_wc_last_committed_slot",
+      "source": ["content/public/browser/web_contents.h"],
+      "tag": "156.0.8078.80",
+      "note": "WebContentsImpl::GetLastCommittedURL."
+    },
+    {
+      "path": "_view_on_paint",
+      "kind": "trace",
+      "texts": ["View::OnPaint"],
+      "steps": [{"sole_caller": 3}],
+      "source": ["ui/views/view.cc"],
+      "tag": "156.0.8078.80",
+      "note": "View::OnPaint opens with TRACE_EVENT1(\"views\", \"View::OnPaint\", ...)."
+    },
+    {
+      "path": "_view_on_paint_slot",
+      "kind": "slot_of",
+      "table": "side_panel.browser_view_view_vtable",
+      "function": "_view_on_paint",
+      "source": ["ui/views/view.h", "chrome/browser/ui/views/frame/browser_view.h", "ui/views/window/client_view.h"],
+      "tag": "156.0.8078.80",
+      "note": "Neither BrowserView nor views::ClientView overrides OnPaint, so the views::View table of BrowserView holds View::OnPaint in the OnPaint slot of every views::View."
+    },
+    {
+      "path": "frame.client_view_slot",
+      "kind": "slot_add",
+      "slot": "_view_on_paint_slot",
+      "add": 14,
+      "source": ["ui/views/view.h", "ui/views/window/frame_view.h"],
+      "tag": "156.0.8078.80",
+      "note": "view.h declares 13 new virtuals after OnPaint, and GetBoundsForClientView is the first new virtual of views::FrameView, which derives first from views::View."
+    },
+    {
+      "path": "frame.client_view_bounds",
+      "kind": "slot_with",
+      "function": "layout.on_paint",
+      "at": "_view_on_paint_slot",
+      "slot": "frame.client_view_slot",
+      "source": ["chrome/browser/ui/views/frame/browser_frame_view_win.h"],
+      "tag": "156.0.8078.80",
+      "note": "Every class table that holds BrowserFrameViewWin::OnPaint in the OnPaint slot is the frame view's, or a subclass's that keeps its GetBoundsForClientView."
+    },
+    {
+      "path": "_tab_at_index",
+      "kind": "from",
+      "function": "tabs.activate_tab",
+      "steps": [{"callee_nth": 0}],
+      "source": ["chrome/browser/ui/tabs/tab_strip_model.cc"],
+      "tag": "156.0.8078.80",
+      "note": "ActivateTabAt is CHECK(ContainsIndex(index)) and ActivateTab(GetTabAtIndex(index), ...). The tab is ActivateTab's argument, so the call that answers it comes first."
+    },
+    {
+      "path": "tabs.tab_at",
+      "kind": "linked",
+      "calls": "_tab_at_index",
+      "only_call": true,
+      "virtual_slots": [3],
+      "source": ["chrome/browser/ui/tabs/tab_strip_model.cc", "components/tabs/public/tab_interface.h", "components/tabs/public/supports_handles.h"],
+      "tag": "156.0.8078.80",
+      "note": "GetWebContentsAt is ContainsIndex(index) ? GetTabAtIndex(index)->GetContents() : nullptr. GetContents is slot 3 of TabInterface: the destructor of SupportsHandlesBase, then DeleteSelf, GetWeakPtr, GetContents."
+    },
+    {
+      "path": "_accelerator_metrics",
+      "kind": "trace",
+      "texts": ["Browser.Shortcuts.TriggeredCommandId"],
+      "source": ["chrome/browser/ui/views/frame/browser_view.cc"],
+      "tag": "156.0.8078.80",
+      "note": "BrowserView::UpdateAcceleratorMetrics records Browser.Shortcuts.TriggeredCommandId and calls GetTabGroupForTab for the new-tab-in-group accelerator."
+    },
+    {
+      "path": "tabs.get_group",
+      "kind": "linked",
+      "calls": "_tab_at_index",
+      "only_call": true,
+      "virtual_slots": [34],
+      "called_by": "_accelerator_metrics",
+      "source": ["chrome/browser/ui/tabs/tab_strip_model.cc", "components/tabs/public/tab_interface.h", "chrome/browser/ui/views/frame/browser_view.cc"],
+      "tag": "156.0.8078.80",
+      "note": "GetTabGroupForTab is ContainsIndex(index) ? GetTabAtIndex(index)->GetGroup() : std::nullopt, and GetGroup is slot 34 of TabInterface. UpdateAcceleratorMetrics calls it."
+    },
+    {
+      "path": "tabs.close_tab",
+      "kind": "linked",
+      "calls": "_tab_at_index",
+      "called_by_texts": ["ContextualTasks.BackButton.UserAction.NavigatedFromSidePanelToFullTab"],
+      "source": ["chrome/browser/ui/tabs/tab_strip_model.cc", "chrome/browser/contextual_tasks/contextual_tasks_ui_service.cc"],
+      "tag": "156.0.8078.80",
+      "note": "ContextualTasksUiService::OnBackButtonExpandsSidePanel records that action and closes the tab with CloseWebContentsAt, which reads the tab with GetTabAtIndex. It calls no other function that does."
+    },
+    {
+      "path": "navigation.gurl_from_text",
+      "kind": "called_with",
+      "texts": ["about:blank"],
+      "lead": 2,
+      "source": ["url/url_constants.h", "url/gurl.h"],
+      "tag": "156.0.8078.80",
+      "note": "url::kAboutBlankURL is mostly written as GURL(url::kAboutBlankURL): the string_view constructor takes the text as its argument right after the code loads it."
+    },
+    {
+      "path": "tabs.allocate",
+      "kind": "from",
+      "function": "tabs.new_tab",
+      "steps": [{"most_called_callee": {"lead": 2}}],
+      "source": ["chrome/browser/ui/browser_commands.cc"],
+      "tag": "156.0.8078.80",
+      "note": "chrome::NewTab makes NewTabGroupingUserData with std::make_unique. Of the functions it calls, operator new is called from the most places by far, once __security_check_cookie (named by the PE load config's security cookie) is left out."
+    },
+    {
+      "path": "navigation.gurl_drop",
+      "kind": "from",
+      "function": "tabs.new_tab",
+      "steps": [{"most_called_callee": {"lead": 2, "except": ["tabs.allocate"]}}],
+      "source": ["chrome/browser/ui/browser_commands.cc", "url/gurl.h"],
+      "tag": "156.0.8078.80",
+      "note": "chrome::NewTab passes GURL() temporaries to AddAndReturnTabAt and destroys them. After operator new, GURL::~GURL is the function it calls that is called from the most places."
+    },
+    {
+      "path": "navigation.gurl_empty",
+      "kind": "from",
+      "function": "tabs.new_tab",
+      "steps": [{"callee_before": {"function": "navigation.gurl_drop", "back": 2}}],
+      "source": ["chrome/browser/ui/browser_commands.cc", "url/gurl.h"],
+      "tag": "156.0.8078.80",
+      "note": "chrome::NewTab calls AddAndReturnTabAt(browser, GURL(), -1, ...): the GURL() temporary is made right before that call, as its argument, and destroyed right after it, by the first GURL::~GURL call."
+    },
+    {
+      "path": "tabs.has_group",
+      "kind": "trace",
+      "texts": ["TabContextMenu_AddToExistingGroup"],
+      "steps": [{"first_callee": true}],
+      "source": ["chrome/browser/ui/tabs/tab_strip_model.cc", "chrome/browser/ui/tabs/tab_group_model.cc"],
+      "tag": "156.0.8078.80",
+      "note": "ExecuteAddToExistingGroupCommand returns unless group_model_->ContainsTabGroup(group) before it records TabContextMenu_AddToExistingGroup, so ContainsTabGroup is its first call."
+    },
+    {
+      "path": "navigation.open_url_params_drop",
+      "kind": "trace",
+      "texts": ["https://sites.google.com/a/chromium.org/dev/administrators/common-problems-and-solutions#network_profile"],
+      "steps": [{"last_callee": true}],
+      "source": ["chrome/browser/ui/views/network_profile_bubble_view.cc", "content/public/browser/page_navigator.cc"],
+      "tag": "156.0.8078.80",
+      "note": "NetworkProfileBubbleView::LinkClicked builds OpenURLParams for that address, opens it, updates a pref and closes the widget; the params go out of scope last, so ~OpenURLParams is its last call."
+    },
+    {
+      "path": "navigation.get_controller",
+      "kind": "table_slot",
+      "table": "_web_contents_table",
+      "slot": 5,
+      "source": ["content/public/browser/web_contents.h", "content/browser/web_contents/web_contents_impl.cc"],
+      "tag": "156.0.8078.80",
+      "note": "WebContents declares GetController in a non-const and a const overload after GetDelegate, SetDelegate and GetSurfaceEmbedConnector, so they take slots 5 and 6 and GetBrowserContext slot 7. WebContentsImpl answers the same controller from both."
+    },
+    {
+      "path": "_load_url_with_params_for_result",
+      "kind": "trace",
+      "texts": ["NavigationControllerImpl::LoadURLWithParamsForResult"],
+      "source": ["content/browser/renderer_host/navigation_controller_impl.cc"],
+      "tag": "156.0.8078.80",
+      "note": "NavigationControllerImpl::LoadURLWithParamsForResult opens with TRACE_EVENT1(\"browser,navigation\", \"NavigationControllerImpl::LoadURLWithParamsForResult\", ...)."
+    },
+    {
+      "path": "_navigation_controller_table",
+      "kind": "table_of",
+      "function": "_load_url_with_params_for_result",
+      "slot": 17,
+      "source": ["content/public/browser/navigation_controller.h", "content/browser/renderer_host/navigation_controller_impl.h"],
+      "tag": "156.0.8078.80",
+      "note": "NavigationControllerImpl derives only from NavigationController, whose virtual destructor is slot 0. GetBrowserContext through GetPendingEntryIndex take slots 1 to 15, GetLastCommittedEntry twice for its two overloads, then LoadURL 16 and LoadURLWithParamsForResult 17. LoadURLWithParams is not virtual."
+    },
+    {
+      "path": "navigation.load_url",
+      "kind": "table_slot",
+      "table": "_navigation_controller_table",
+      "slot": 16,
+      "source": ["content/public/browser/navigation_controller.h", "content/browser/renderer_host/navigation_controller_impl.cc"],
+      "tag": "156.0.8078.80",
+      "note": "NavigationController::LoadURL is declared right before LoadURLWithParamsForResult. NavigationControllerImpl::LoadURL fills LoadURLParams and calls LoadURLWithParams, which calls LoadURLWithParamsForResult."
+    },
+    {
+      "path": "navigation.add_tab_at",
+      "kind": "from",
+      "function": "tabs.new_tab",
+      "steps": [{"callee_before": {"function": "navigation.gurl_drop", "back": 1}}],
+      "source": ["chrome/browser/ui/browser_commands.cc", "chrome/browser/ui/browser_tabstrip.cc", "url/gurl.h"],
+      "tag": "156.0.8078.80",
+      "note": "chrome::NewTab calls AddAndReturnTabAt(browser, GURL(), -1, true, std::nullopt, false, window_action): the GURL() temporary is made right before that call and destroyed right after it, so AddAndReturnTabAt is the call right before the first GURL::~GURL."
+    },
+    {
+      "path": "split.allocate",
+      "kind": "from",
+      "function": "tabs.allocate",
+      "steps": [],
+      "source": ["chrome/browser/ui/browser_commands.cc"],
+      "tag": "156.0.8078.80",
+      "note": "The same operator new as tabs.allocate."
+    },
+    {
+      "path": "omnibox.allocate",
+      "kind": "from",
+      "function": "tabs.allocate",
+      "steps": [],
+      "source": ["chrome/browser/ui/browser_commands.cc"],
+      "tag": "156.0.8078.80",
+      "note": "The same operator new as tabs.allocate."
+    },
+    {
+      "path": "app_window.operator_new",
+      "kind": "from",
+      "function": "tabs.allocate",
+      "steps": [],
+      "source": ["chrome/browser/ui/browser_commands.cc"],
+      "tag": "156.0.8078.80",
+      "note": "The same operator new as tabs.allocate."
+    },
+    {
+      "path": "app_window.set_bounds",
+      "kind": "trace",
+      "texts": ["View::Layout(set_bounds)"],
+      "steps": [{"sole_caller": 3}],
+      "source": ["ui/views/view.cc"],
+      "tag": "156.0.8078.80",
+      "note": "View::SetBoundsRect holds TRACE_EVENT1(\"views\", \"View::Layout(set_bounds)\", ...) and no other function names it. A build that moves the traced block into a helper calls the helper from SetBoundsRect alone."
+    },
+    {
+      "path": "layout.view_bounds_offset",
+      "kind": "rect_member",
+      "function": "app_window.set_bounds",
+      "source": ["ui/views/view.cc", "ui/views/view.h", "ui/gfx/geometry/rect.h"],
+      "tag": "156.0.8078.80",
+      "note": "View::SetBoundsRect(const gfx::Rect& bounds) starts with `if (bounds == bounds_)`, before it reads any other member. view.h declares bounds_ as a gfx::Rect, which is an origin and a size of two ints each with a defaulted operator==, so the first load from this is bounds_, and the loads from this and from bounds cover both rects whole."
+    },
+    {
+      "path": "app_window.bounds_changed_slot",
+      "kind": "slot_add",
+      "slot": "_view_on_paint_slot",
+      "add": -14,
+      "source": ["ui/views/view.h"],
+      "tag": "156.0.8078.80",
+      "note": "view.h declares 13 virtuals between OnBoundsChanged and OnPaint (ChildPreferredSizeChanged to PaintChildren), none overloaded and none under #if, so OnBoundsChanged is 14 slots before OnPaint."
+    },
+    {
+      "path": "app_window.add_child",
+      "kind": "trace",
+      "texts": ["View::UpdateParentLayers"],
+      "steps": [{"sole_caller": 3}, {"most_callers_lead": 10}],
+      "source": ["ui/views/view.cc", "ui/views/view.h"],
+      "tag": "156.0.8078.80",
+      "note": "View::UpdateParentLayers opens with TRACE_EVENT1 of its own name. View::AddChildViewAtImpl and View::CreateLayer call it. Every AddChildView and AddChildViewAt goes through AddChildViewAtImpl, so it has far more call sites than CreateLayer."
+    },
+    {
+      "path": "_web_view_set_web_contents",
+      "kind": "trace",
+      "texts": ["WebView::SetWebContents"],
+      "steps": [{"sole_caller": 3}],
+      "source": ["ui/views/controls/webview/webview.cc"],
+      "tag": "156.0.8078.80",
+      "note": "views::WebView::SetWebContents opens with TRACE_EVENT0(\"views\", \"WebView::SetWebContents\")."
+    },
+    {
+      "path": "app_window.set_contents",
+      "kind": "class_calling",
+      "names": ["ContentsWebView"],
+      "calls": "_web_view_set_web_contents",
+      "source": ["chrome/browser/ui/views/frame/contents_web_view.h", "chrome/browser/ui/views/frame/contents_web_view.cc", "ui/views/controls/webview/webview.h"],
+      "tag": "156.0.8078.80",
+      "note": "ContentsWebView overrides the virtual WebView::SetWebContents and calls the base version first. Of the functions its class tables hold, only that override calls it."
+    },
+    {
+      "path": "app_window.web_view_ctor",
+      "kind": "class_constructor",
+      "names": ["ContentsWebView"],
+      "source": ["chrome/browser/ui/views/frame/contents_web_view.h", "chrome/browser/ui/views/frame/contents_web_view.cc", "chrome/browser/ui/views/frame/contents_container_view.cc"],
+      "tag": "156.0.8078.80",
+      "note": "ContentsWebView::ContentsWebView(BrowserContext*) writes the class table into the new object, as its destructors do. A destructor is held by a class table or called by a function one holds; the constructor is not. ContentsContainerView makes the page view with std::make_unique<ContentsWebView>."
+    },
+    {
+      "path": "app_window.destructor_slot",
+      "kind": "class_destructor_slot",
+      "names": ["ContentsWebView"],
+      "source": ["chrome/browser/ui/views/frame/contents_web_view.h", "ui/views/view.h", "ui/compositor/layer_delegate.h"],
+      "tag": "156.0.8078.80",
+      "note": "The slot of ContentsWebView's deleting destructor: the one slot of its class tables whose function writes the class table or calls the destructor that does. views::View derives first from ui::LayerDelegate, whose virtual destructor every view keeps in the same slot."
+    },
+    {
+      "path": "_supports_window_feature",
+      "kind": "from",
+      "function": "tabs.new_tab",
+      "steps": [{"callee_with_second_argument": 2}],
+      "source": ["chrome/browser/ui/browser_commands.cc", "chrome/browser/ui/window_feature_controller/window_feature_controller.h"],
+      "tag": "156.0.8078.80",
+      "note": "chrome::NewTab asks WindowFeatureController::From(browser)->SupportsWindowFeature(WindowFeature::kFeatureTabStrip). kFeatureTabStrip is 2: the enum lists kFeatureNone, kFeatureTitleBar, then kFeatureTabStrip. The feature is the first argument after the controller."
+    },
+    {
+      "path": "app_window.feature_impl",
+      "kind": "from",
+      "function": "_supports_window_feature",
+      "steps": [{"first_branch": true}],
+      "source": ["chrome/browser/ui/window_feature_controller/window_feature_controller.cc"],
+      "tag": "156.0.8078.80",
+      "note": "SupportsWindowFeature(feature) first calls SupportsWindowFeatureImpl(feature, false), and only checks the answer in a DCHECK. Without the check that call is its whole body."
+    },
+    {
+      "path": "app_window.browser_type",
+      "kind": "this_member",
+      "function": "app_window.feature_impl",
+      "width": 4,
+      "source": ["chrome/browser/ui/window_feature_controller/window_feature_controller.h", "chrome/browser/ui/window_feature_controller/window_feature_controller.cc", "chrome/browser/ui/browser_window/public/browser_window_interface.h"],
+      "tag": "156.0.8078.80",
+      "note": "SupportsWindowFeatureImpl switches on browser_type_, a BrowserWindowInterface::Type enum. Of the members it reads, browser_type_ is the only 4-byte one: fullscreen_controller_ and app_controller_ are pointers and is_trusted_source_ is a bool."
+    },
+    {
+      "path": "app_window.feature_outer.function",
+      "kind": "from",
+      "function": "_supports_window_feature",
+      "steps": [],
+      "source": ["chrome/browser/ui/window_feature_controller/window_feature_controller.cc", "chrome/browser/ui/browser_commands.cc"],
+      "tag": "158.0.8127.88",
+      "note": "WindowFeatureController::SupportsWindowFeature(feature) itself, the function chrome::NewTab asks. At this tag it calls SupportsWindowFeatureImpl(feature, false) and then checks the answer with CanSupportWindowFeature(feature) in a CHECK that release builds keep. A build that keeps the Impl inside it has no Impl of its own to answer, and this function answers in its place."
+    },
+    {
+      "path": "app_window.feature_outer.browser_type",
+      "kind": "this_member",
+      "function": "app_window.feature_outer.function",
+      "width": 4,
+      "source": ["chrome/browser/ui/window_feature_controller/window_feature_controller.h", "chrome/browser/ui/window_feature_controller/window_feature_controller.cc", "chrome/browser/ui/browser_window/public/browser_window_interface.h"],
+      "tag": "158.0.8127.88",
+      "note": "Only a SupportsWindowFeature that keeps SupportsWindowFeatureImpl inside it reads a member of the controller: the Impl's switch on browser_type_, the only 4-byte member it reads. One that calls the Impl passes the controller on and reads none, so this is found only where the Impl is not a function of its own."
+    },
+    {
+      "path": "app_window.detach",
+      "kind": "tested_before_text",
+      "texts": ["Failed to detach tab"],
+      "source": ["chrome/browser/ui/tabs/tab_drag_api/desktop_tab_drag_impl/tab_drag_window_adapter_impl.cc", "chrome/browser/ui/tabs/tab_strip_model.h"],
+      "tag": "156.0.8078.80",
+      "note": "TabDragWindowAdapterImpl::MigrateTabs takes detached_tab = source_model->DetachTabAtForInsertion(index) and returns the error \"Failed to detach tab\" if it is null. That call's result is the only one that decides the way to the text."
+    },
+    {
+      "path": "app_window.insert",
+      "kind": "called_next_after",
+      "function": "app_window.detach",
+      "called_by_texts": ["Failed to detach tab"],
+      "source": ["chrome/browser/ui/tabs/tab_drag_api/desktop_tab_drag_impl/tab_drag_window_adapter_impl.cc", "chrome/browser/ui/tabs/tab_list_bridge.cc", "chrome/browser/ui/views/tabs/dragging/tab_drag_controller.cc"],
+      "tag": "156.0.8078.80",
+      "note": "MigrateTabs calls InsertDetachedTabAt with the tab it detached. TabListBridge::MoveTabToWindow and TabDragController::RevertTabAt call InsertDetachedTabAt right after DetachTabAtForInsertion. Of the functions called next after DetachTabAtForInsertion elsewhere, only it is called by MigrateTabs."
+    },
+    {
+      "path": "_focus_behavior_property",
+      "kind": "table_after_text",
+      "texts": ["View::FocusBehavior"],
+      "also": ["FocusBehavior"],
+      "source": ["ui/views/view.cc", "ui/base/metadata/metadata_impl_macros.h", "ui/base/metadata/property_metadata.h"],
+      "tag": "156.0.8078.80",
+      "note": "View's metadata has ADD_PROPERTY_METADATA(View::FocusBehavior, FocusBehavior), which makes an ObjectPropertyMetaData object from the texts \"FocusBehavior\" and \"View::FocusBehavior\". The first class table the code loads after the type text is that object's."
+    },
+    {
+      "path": "_focus_behavior_as_string",
+      "kind": "table_slot",
+      "table": "_focus_behavior_property",
+      "slot": 1,
+      "source": ["ui/base/metadata/metadata_types.h", "ui/base/metadata/property_metadata.h"],
+      "tag": "156.0.8078.80",
+      "note": "MemberMetaDataBase declares its virtual destructor, then GetValueAsString. The property's GetValueAsString calls (obj->*Get)(), with Get the virtual View::GetFocusBehavior."
+    },
+    {
+      "path": "_get_focus_behavior",
+      "kind": "from",
+      "function": "_focus_behavior_as_string",
+      "steps": [{"first_callee": true}],
+      "source": ["ui/base/metadata/property_metadata.h", "ui/base/metadata/metadata_macros_internal.h"],
+      "tag": "156.0.8078.80",
+      "note": "GetValueAsString first gets the value, then converts it to a string. ReinterpretToBaseClass is not virtual and only casts, so its first call is the call through the pointer to the virtual member function GetFocusBehavior."
+    },
+    {
+      "path": "_get_focus_behavior_slot",
+      "kind": "virtual_slot",
+      "function": "_get_focus_behavior",
+      "source": ["ui/views/view.h"],
+      "tag": "156.0.8078.80",
+      "note": "A call through a pointer to a virtual member function reads the function from its slot in the object's class table: the slot of View::GetFocusBehavior."
+    },
+    {
+      "path": "app_window.request_focus_slot",
+      "kind": "slot_add",
+      "slot": "_get_focus_behavior_slot",
+      "add": 1,
+      "source": ["ui/views/view.h"],
+      "tag": "156.0.8078.80",
+      "note": "view.h declares virtual RequestFocus as the next virtual after GetFocusBehavior: SetFocusBehavior, IsFocusable and GetFocusManager between them are not virtual."
+    },
+    {
+      "path": "page_tools.toggle_devtools",
+      "kind": "trace",
+      "texts": ["DevTools_InspectRenderer"],
+      "source": ["chrome/browser/devtools/devtools_window.cc"],
+      "tag": "156.0.8078.80",
+      "note": "DevToolsWindow::ToggleDevToolsWindow records the user action DevTools_InspectRenderer before it creates a DevTools window for a page. No other function names it."
+    },
+    {
+      "path": "page_tools.show_action",
+      "kind": "linked",
+      "called_by_texts": ["DevTools_InspectWorker"],
+      "only_call": true,
+      "virtual_slots": [],
+      "source": ["chrome/browser/devtools/devtools_window.cc", "chrome/browser/devtools/devtools_toggle_action.cc", "chrome/browser/devtools/devtools_toggle_action.h"],
+      "tag": "156.0.8078.80",
+      "note": "DevToolsWindow::OpenDevToolsWindowForWorker records DevTools_InspectWorker and ends with ScheduleShow(DevToolsToggleAction::Show()). Show only writes the type and a null RevealParams pointer into the action it returns, so of the functions the opener calls it is the one that calls nothing."
+    },
+    {
+      "path": "_wc_update_target_url",
+      "kind": "trace",
+      "texts": ["WebContentsImpl::UpdateTargetURL"],
+      "steps": [{"sole_caller": 3}],
+      "source": ["content/browser/web_contents/web_contents_impl.cc"],
+      "tag": "156.0.8078.80",
+      "note": "WebContentsImpl::UpdateTargetURL opens with OPTIONAL_TRACE_EVENT2 of its own name and then calls delegate_->UpdateTargetURL(this, url)."
+    },
+    {
+      "path": "_delegate_update_target_url_slot",
+      "kind": "virtual_slot",
+      "function": "_wc_update_target_url",
+      "source": ["content/browser/web_contents/web_contents_impl.cc", "content/public/browser/web_contents_delegate.h"],
+      "tag": "156.0.8078.80",
+      "note": "Its one virtual call is the delegate's UpdateTargetURL, so it reads that slot of the WebContentsDelegate table."
+    },
+    {
+      "path": "_browser_open_url_from_tab",
+      "kind": "trace",
+      "texts": ["BrowserWebContentsDelegate::OpenURLFromTab"],
+      "source": ["chrome/browser/ui/browser_web_contents_delegate/browser_web_contents_delegate.cc"],
+      "tag": "156.0.8078.80",
+      "note": "BrowserWebContentsDelegate::OpenURLFromTab opens with TRACE_EVENT1 of its own name. No step moves it to a caller: its address is in the class table, and a caller that forwards to it belongs to another delegate."
+    },
+    {
+      "path": "_browser_delegate_table",
+      "kind": "table_of",
+      "function": "_browser_open_url_from_tab",
+      "slot": 0,
+      "source": ["content/public/browser/web_contents_delegate.h", "chrome/browser/ui/browser_web_contents_delegate/browser_web_contents_delegate.h"],
+      "tag": "156.0.8078.80",
+      "note": "BrowserWebContentsDelegate has the one base WebContentsDelegate, whose first virtual is OpenURLFromTab. Its destructor is declared last."
+    },
+    {
+      "path": "page_tools.update_target_url",
+      "kind": "slot_in",
+      "table": "_browser_delegate_table",
+      "slot": "_delegate_update_target_url_slot",
+      "source": ["chrome/browser/ui/browser_web_contents_delegate/browser_web_contents_delegate.cc"],
+      "tag": "156.0.8078.80",
+      "note": "BrowserWebContentsDelegate overrides UpdateTargetURL to show the address in the status bubble of the page's view."
+    },
+    {
+      "path": "bubble_anchor",
+      "kind": "most_held",
+      "texts": ["kInternalPaddingKey"],
+      "named_static": 8,
+      "lead": 3,
+      "source": ["ui/views/bubble/bubble_dialog_delegate_view.cc", "ui/views/bubble/bubble_dialog_delegate_view.h", "ui/views/view_class_properties.cc", "ui/base/class_property.h"],
+      "tag": "156.0.8078.80",
+      "note": "DEFINE_OWNED_UI_CLASS_PROPERTY_KEY keeps the key's default value, then a pointer to its name. BubbleDialogDelegate::GetAnchorRect reads the anchor view's kInternalPaddingKey. It is a virtual of the bubble base that most bubbles keep, so the class tables of most bubble classes hold it, while the other users of the key are the views that set it."
+    },
+    {
+      "path": "page_info.security_level",
+      "kind": "most_called_above",
+      "texts": ["profile.mixed_forms_warnings"],
+      "up": 1,
+      "lead": 4,
+      "source": ["chrome/browser/ssl/chrome_security_state_util.cc", "components/security_interstitials/core/pref_names.cc", "components/security_interstitials/content/insecure_form_blocking_page.cc"],
+      "tag": "156.0.8078.80",
+      "note": "chrome_security_state::GetVisibleSecurityState reads the pref profile.mixed_forms_warnings, and chrome_security_state::GetSecurityLevel(WebContents*) is GetSecurityLevel(*GetVisibleSecurityState(web_contents)). The location bar, page info, downloads, DevTools and others call GetSecurityLevel, while the pref's other users, which register it and check it for insecure forms, are called from few places."
+    },
+    {
+      "path": "_page_info_bubble_new",
+      "kind": "class_constructor",
+      "names": ["PageInfoBubbleView"],
+      "source": ["chrome/browser/ui/views/page_info/page_info_bubble_view.h", "chrome/browser/ui/views/page_info/page_info_bubble_view.cc"],
+      "tag": "156.0.8078.80",
+      "note": "METADATA_HEADER(PageInfoBubbleView, PageInfoBubbleViewBase) names the class, and PageInfoBubbleView::CreatePageInfoBubble constructs it."
+    },
+    {
+      "path": "page_info.show_dialog",
+      "kind": "most_called_above",
+      "function": "_page_info_bubble_new",
+      "up": 3,
+      "lead": 3,
+      "source": ["chrome/browser/ui/page_info/page_info_dialog.cc", "chrome/browser/ui/views/page_info/page_info_bubble_view.cc", "chrome/browser/ui/browser_command_controller.cc", "chrome/browser/ui/views/location_bar/custom_tab_bar_view.cc"],
+      "tag": "156.0.8078.80",
+      "note": "ShowPageInfoDialog calls ShowPageInfoDialogImpl, which calls PageInfoBubbleView::CreatePageInfoBubble, which constructs the bubble. The app menu's page info command, the custom tab bar and other views call ShowPageInfoDialog, while the other functions two levels above CreatePageInfoBubble belong to one view each."
+    },
+    {
+      "path": "omnibox.show_page_info",
+      "kind": "from",
+      "function": "page_info.show_dialog",
+      "steps": [],
+      "source": ["chrome/browser/ui/page_info/page_info_dialog.cc"],
+      "tag": "156.0.8078.80",
+      "note": "The address bar functions keep the same ShowPageInfoDialog the security chip's part does."
+    },
+    {
+      "path": "omnibox.visible_security_state",
+      "kind": "from",
+      "function": "page_info.security_level",
+      "steps": [{"first_callee": true}],
+      "source": ["chrome/browser/ssl/chrome_security_state_util.cc"],
+      "tag": "156.0.8078.80",
+      "note": "chrome_security_state::GetSecurityLevel(WebContents*) first calls GetVisibleSecurityState(web_contents) for the state it reads the level from."
+    }
+  ]
+}

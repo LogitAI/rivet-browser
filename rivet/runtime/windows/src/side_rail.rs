@@ -1392,9 +1392,7 @@ unsafe fn perform_target(window: HWND, target: Target) {
             }
         }
         Target::Rail(RailHit::Add) => {
-            if crate::features::tabs::new_tab(window) {
-                crate::features::navigation::open(window, "chrome://extensions");
-            }
+            crate::features::tabs::new_tab_with(window, "chrome://extensions");
         }
         Target::Rail(RailHit::Fold) => {
             for key in entries_of(window) {

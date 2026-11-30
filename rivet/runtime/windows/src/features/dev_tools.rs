@@ -34,14 +34,9 @@ fn loaded() -> Option<(&'static PageTools, usize)> {
     *LOADED.get_or_init(|| unsafe {
         let tools = crate::builds::page_tool_rows::page_tools_for(crate::builds::current()?)?;
         let image = crate::chromium::image::recorded()?;
-        let ok = [
-            tools.toggle_devtools,
-            tools.show_action,
-            tools.browser_context,
-            tools.profile_from_context,
-        ]
-        .iter()
-        .all(|(rva, bytes)| image.bytes(*rva, bytes.len()) == Some(*bytes));
+        let ok = [tools.toggle_devtools, tools.show_action]
+            .iter()
+            .all(|(rva, bytes)| image.bytes(*rva, bytes.len()) == Some(*bytes));
         crate::trace::trace(&format!("devtools panels: recorded functions match: {ok}"));
         ok.then_some((tools, image.base))
     })
@@ -52,7 +47,6 @@ pub(crate) fn available() -> bool {
     loaded().is_some()
 }
 
-type Pointer = unsafe extern "system" fn(*mut c_void) -> *mut c_void;
 type Toggle = unsafe extern "system" fn(
     *mut c_void,
     *mut c_void,
@@ -88,11 +82,9 @@ pub(crate) unsafe fn open_panel(window: HWND, action: Action) -> bool {
         return false;
     };
     let at = |rva: usize| base + rva;
-    let context = std::mem::transmute::<usize, Pointer>(at(tools.browser_context.0))(contents);
-    let profile = std::mem::transmute::<usize, Pointer>(at(tools.profile_from_context.0))(context);
-    if profile.is_null() {
-        return false;
-    }
+    // No profile: `ToggleDevToolsWindow` then takes the page's own, as Chromium's own
+    // `OpenDevToolsWindow` for a page asks it to.
+    let profile = std::ptr::null_mut::<c_void>();
     // The action `DevToolsToggleAction::Show()` writes: type 0 and no reveal parameters.
     let show: [usize; 2] = [0, 0];
     let text = panel_settings(panel);

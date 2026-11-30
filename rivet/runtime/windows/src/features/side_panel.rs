@@ -177,8 +177,13 @@ unsafe fn find_objects(window: HWND, base: usize) -> Option<Objects> {
             })
             .unwrap_or(0)
     };
-    // `BrowserView` points to its `Browser` at +0x560. The browser owns the window's
-    // `BrowserWindowFeatures` at +0xd0, and the features own the coordinator.
+    // `BrowserView` points to its `Browser`, at the row's offset or the field tab control learned
+    // from the window's live objects. The browser owns the window's `BrowserWindowFeatures`, and
+    // the features own the coordinator.
+    let browser_offset = bv()
+        .browser_offset
+        .filter(|offset| *offset != 0)
+        .or_else(crate::features::tabs::browser_field);
     let step = |from: usize, offset: usize| {
         let at = from.wrapping_add(offset);
         if readable(at, 8) {
@@ -187,13 +192,13 @@ unsafe fn find_objects(window: HWND, base: usize) -> Option<Objects> {
             0
         }
     };
-    let coordinator = step(
-        step(
-            step(browser_view, bv().browser_offset),
-            bv().features_offset,
+    let coordinator = match browser_offset {
+        Some(browser_offset) => step(
+            step(step(browser_view, browser_offset), bv().features_offset),
+            bv().features_coordinator,
         ),
-        bv().features_coordinator,
-    );
+        None => 0,
+    };
     let coordinator = if readable(coordinator, 8)
         && *(coordinator as *const usize) == base + bv().coordinator_vtable
     {

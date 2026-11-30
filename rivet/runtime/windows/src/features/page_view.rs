@@ -41,7 +41,9 @@ pub(crate) fn note_browser_width(window: isize, view: [i32; 4]) -> bool {
     if view[0] != 0 || view[2] <= 0 {
         return false;
     }
-    let mut all = BROWSER_WIDTH.lock().unwrap_or_else(|error| error.into_inner());
+    let mut all = BROWSER_WIDTH
+        .lock()
+        .unwrap_or_else(|error| error.into_inner());
     match all.iter_mut().find(|entry| entry.0 == window) {
         Some(entry) => std::mem::replace(&mut entry.1, view[2]) != view[2],
         None => {
@@ -61,7 +63,10 @@ pub(crate) fn browser_dips(window: isize, width: i32, height: i32, dpi: u32) -> 
         .find(|entry| entry.0 == window)
         .map(|entry| entry.1);
     match known {
-        Some(dips) if width > 0 => [dips, (height.max(0) as i64 * dips as i64 / width as i64) as i32],
+        Some(dips) if width > 0 => [
+            dips,
+            (height.max(0) as i64 * dips as i64 / width as i64) as i32,
+        ],
         _ => client_dips(width, height, dpi),
     }
 }
@@ -103,6 +108,16 @@ mod tests {
         // A parent that starts below the browser's own title row.
         assert_eq!(page_view_rect(panel, [0, 32], 44), [268, 20, 1324, 940]);
         // A bar taller than the panel leaves one DIP of page.
-        assert_eq!(page_view_rect(Rect { height: 10, ..panel }, [0, 0], 44)[3], 1);
+        assert_eq!(
+            page_view_rect(
+                Rect {
+                    height: 10,
+                    ..panel
+                },
+                [0, 0],
+                44
+            )[3],
+            1
+        );
     }
 }

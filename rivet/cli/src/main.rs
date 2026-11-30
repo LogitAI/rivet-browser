@@ -38,6 +38,7 @@ Usage:
   rivet link-rules list | set <pattern> <space>|mini-window|current-space | remove <pattern>
       | route <address> [--rules <path>] [--json]
   rivet hold refresh --browser <path> [--hold <path>]
+  rivet builds make --browser <path>
 {control}
 The browser executable is always explicit in this first release. Rivet does not guess a browser
 path or open a remote debugging port.\n";
@@ -128,8 +129,9 @@ fn run(arguments: impl IntoIterator<Item = String>) -> Result<(), String> {
         Some(command) if command == ["session", "open"] => run_open(links::parse_open(&arguments)?),
         Some(command) if command == ["builds", "update"] => run_builds_update(&arguments[2..]),
         Some(command) if command == ["builds", "apply"] => run_builds_apply(&arguments[2..]),
+        Some(command) if command == ["builds", "make"] => run_builds_make(&arguments[2..]),
         Some(command) if command == ["hold", "refresh"] => run_hold_refresh(arguments),
-        _ => Err("expected `setup`, `session start`, `session list`, `session close`, `session mini-window`, `session open`, `link-rules`, `builds update`, `builds apply` or `hold refresh`".into()),
+        _ => Err("expected `setup`, `session start`, `session list`, `session close`, `session mini-window`, `session open`, `link-rules`, `builds update`, `builds apply`, `builds make` or `hold refresh`".into()),
     }
 }
 
@@ -299,6 +301,46 @@ fn run_builds_update(arguments: &[String]) -> Result<(), String> {
     Ok(())
 }
 
+/// `rivet builds make --browser <path>` makes the row of every build beside an installed browser
+/// that has no verified row, from that browser's own module, and keeps it on this computer. A
+/// launch does the same for the build it opens. This one runs ahead of it, so the launch need not
+/// wait.
+fn run_builds_make(arguments: &[String]) -> Result<(), String> {
+    use rivet_platform_windows::local_rows::{self, Outcome};
+    let [flag, browser] = arguments else {
+        return Err("usage: rivet builds make --browser <path>".into());
+    };
+    if flag != "--browser" {
+        return Err("usage: rivet builds make --browser <path>".into());
+    }
+    let browser = PathBuf::from(browser);
+    let outcomes = local_rows::ensure_all(&browser, &mut |note| eprintln!("rivet: {note}"));
+    if outcomes.is_empty() {
+        return Err(format!(
+            "Rivet found no browser build it integrates with beside {}",
+            browser.display()
+        ));
+    }
+    for outcome in outcomes {
+        match outcome {
+            Outcome::NotNeeded => {}
+            Outcome::Verified(version) => {
+                println!("{}: verified row", hold::format_version(version));
+            }
+            Outcome::Reused(version) => {
+                println!("{}: row made earlier", hold::format_version(version));
+            }
+            Outcome::Made { version, seconds } => {
+                println!("{}: row made in {seconds} s", hold::format_version(version));
+            }
+            Outcome::Unmade { version, reason } => {
+                println!("{}: no row: {reason}", hold::format_version(version));
+            }
+        }
+    }
+    Ok(())
+}
+
 fn run_start(options: StartOptions) -> Result<(), String> {
     signed_table::refresh_before_start();
     let request = LaunchRequest {
@@ -314,10 +356,20 @@ fn run_start(options: StartOptions) -> Result<(), String> {
         &held_root,
         build_launch_plan(&request).map(|plan| plan.display),
     ) {
+        // A build with no verified row gets its row made first, from the installed browser alone.
+        // That takes up to a minute once for each build, and the notes say so while it runs.
         (Some(root), Ok(DisplayMode::Visible)) => {
-            hold::plan(&request.browser, root, unix_now()).map_err(|refusal| refusal.to_string())?
+            rivet_cli::launch::plan(&request.browser, root, unix_now(), &mut |note| {
+                eprintln!("rivet: {note}")
+            })?
         }
-        _ => Launch::Installed { keep: false },
+        _ => {
+            // A hidden session's runtime needs the row as well, to attach at all.
+            rivet_platform_windows::local_rows::ensure(&request.browser, &mut |note| {
+                eprintln!("rivet: {note}")
+            });
+            Launch::Installed { keep: false }
+        }
     };
     let mut request = request;
     let mut held_version = None;
@@ -1073,6 +1125,16 @@ mod tests {
         assert!(run_words(&["builds", "apply", "no-such-file"])
             .unwrap_err()
             .contains("no-such-file"));
+        assert!(run_words(&["builds", "make"])
+            .unwrap_err()
+            .contains("usage"));
+        assert!(run_words(&["builds", "make", "--module", "chrome.dll"])
+            .unwrap_err()
+            .contains("usage"));
+        // A program Rivet does not integrate with has no build to make a row for.
+        assert!(run_words(&["builds", "make", "--browser", "other.exe"])
+            .unwrap_err()
+            .contains("other.exe"));
     }
 
     #[test]

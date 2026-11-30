@@ -238,6 +238,11 @@ fn live() -> Option<&'static Live> {
     .as_ref()
 }
 
+/// The code, read-only data and writable data of the browser's module, once its sections are known.
+pub(crate) fn module_ranges() -> Option<crate::chromium::reflect::Ranges> {
+    live().map(|live| live.ranges)
+}
+
 /// Where a view of this build keeps its parent.
 fn parent_field() -> Option<usize> {
     crate::builds::current()
@@ -334,7 +339,9 @@ pub(crate) unsafe fn frame_view_of(window: windows_sys::Win32::Foundation::HWND)
 
 /// The browser view the frame view of `window` holds, found from the live view tree as
 /// `frame_view_of` finds the frame view.
-pub(crate) unsafe fn browser_view_of(window: windows_sys::Win32::Foundation::HWND) -> Option<usize> {
+pub(crate) unsafe fn browser_view_of(
+    window: windows_sys::Win32::Foundation::HWND,
+) -> Option<usize> {
     frame_browser_view(frame_view_of(window)?, None)
 }
 

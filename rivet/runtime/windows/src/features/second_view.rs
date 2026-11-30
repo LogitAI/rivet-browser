@@ -485,6 +485,12 @@ pub(crate) unsafe fn floating_client_rect(window: HWND) -> Option<[i32; 4]> {
     Some([to_px(x), to_px(y), to_px(x + width), to_px(y + height)])
 }
 
+/// Whether the window asked for a bar row above its page and its view that keeps the row free is
+/// not open yet. Until it opens, the page view still fills the area under the bar.
+pub(crate) fn opens_later(window: HWND) -> bool {
+    available() && split().is_none() && top_of(window as isize) > 0
+}
+
 /// Whether the window shows an extra view now.
 pub(crate) fn is_open(window: HWND) -> bool {
     split().is_some_and(|split| split.window == window as isize)
@@ -515,7 +521,8 @@ fn base() -> Option<usize> {
     crate::features::tabs::base()
 }
 
-/// Where a View keeps its parent, its children and its bounds in this build.
+/// Where a View keeps its parent, its children and its bounds in this build: from the row's bounds
+/// offset where the row has one, and the Chromium 156 layout only for a row without it.
 fn offsets() -> (usize, usize, usize) {
     let parent = recorded("vparent").unwrap_or(0x198);
     let children = recorded("vchildren").unwrap_or(0x1A0);
@@ -868,6 +875,12 @@ unsafe fn place(split: &Split) -> bool {
     true
 }
 
+/// Asks the window to lay its views out again, outside the current message, as when something the
+/// layout needs became known.
+pub(crate) unsafe fn relayout_later(window: HWND) {
+    post_layout(window);
+}
+
 /// Asks the window to lay its views out again, outside the current message.
 unsafe fn post_layout(window: HWND) {
     use windows_sys::Win32::UI::WindowsAndMessaging::{PostMessageW, RegisterWindowMessageW};
@@ -1172,6 +1185,10 @@ unsafe fn new_view(window: HWND, parent: usize, source: usize) -> Option<usize> 
         active_page(window)
     };
     if source == 0 {
+        crate::trace::trace_changed(
+            "second view source",
+            "second view: the active page is not known yet",
+        );
         return None;
     }
     let context = if let Some(rva) = recorded("ctx") {
@@ -1692,6 +1709,10 @@ unsafe fn focus_slot(window: HWND, slot: usize) -> bool {
         return false;
     }
     let Some(function) = virtual_of(view, "request_focus", "focus_slot") else {
+        crate::trace::trace(&format!(
+            "second view: page {slot} does not take the keyboard: {}",
+            crate::features::app_window::Part::PageFocus.loss()
+        ));
         return false;
     };
     std::mem::transmute::<usize, unsafe extern "system" fn(usize)>(function)(view);

@@ -1,16 +1,20 @@
 //! Rivet's app window: tabs kept in an app window through Chromium's own tab strip functions.
 //!
 //! An app window has no maker tab strip, but its `Browser` still owns a `TabStripModel`. The
-//! functions below are Chromium's. Their addresses come from the build row's `app_window` part,
-//! which is used only once every prologue it records matches the loaded module. A checked test
-//! profile may name other addresses in `rivet-spike.txt` among its debug switches
-//! (`name 0xRVA` per line), which goes first, so an address can be measured before a row changes.
+//! functions below are Chromium's. Their addresses come from the build row's `app_window` part.
+//! The part's second page view places every page of a Rivet window, so the part is used only once
+//! every prologue of the page view matches the loaded module. The window feature answer, the tab
+//! moves and the page focus are parts of their own: a part whose function differs, or that the row
+//! does not record, is off alone, and the window keeps its pages. A checked test profile may name
+//! other addresses in `rivet-spike.txt` among its debug switches (`name 0xRVA` per line), which goes
+//! first, so an address can be measured before a row changes.
 use std::ffi::c_void;
 use windows_sys::Win32::Foundation::HWND;
 
 use crate::builds::AppWindow;
 
 /// An address or value of the app window, as an RVA of the browser module where it is a function.
+/// A value of a part that is off is not given.
 pub(crate) fn recorded(name: &str) -> Option<usize> {
     switched(name).or_else(|| match name {
         "vparent" | "vchildren" => {
@@ -18,34 +22,139 @@ pub(crate) fn recorded(name: &str) -> Option<usize> {
             let (parent, children) = view_fields(crate::builds::current()?)?;
             Some(if name == "vparent" { parent } else { children })
         }
-        _ => checked_row().and_then(|row| row_value(row, name)),
+        "vbounds" => {
+            checked_row()?;
+            crate::builds::current()?.layout.view_bounds_offset
+        }
+        _ => checked_row().and_then(|checked| value_of(checked.row, &checked.off, name)),
     })
 }
 
-/// Where a view of `build` keeps its parent and its children. The view walk of `reflect` finds them
-/// at run time from the window's own views: each child of the browser view names it as its parent
-/// right before its list of children. They also follow from where the view keeps its bounds by the
-/// member order of `views::View`, which confirms the walk. So they are not values of the build's
-/// row.
-pub(crate) fn view_fields(build: &crate::builds::Build) -> Option<(usize, usize)> {
-    use crate::chromium::view::View;
-    let by_bounds = View::parent_offset(build.layout.view_bounds_offset)
-        .map(|parent| (parent, View::children_offset(parent)));
-    agreed_view_fields(
-        crate::chromium::window_views::walked_view_fields(),
-        by_bounds,
-    )
+/// The parts of a row's app window. Each value belongs to one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Part {
+    /// The second `views::WebView` and the view calls that make it, give it a page and place it.
+    /// Rivet places every page of its window this way, so without it no Rivet window opens.
+    PageView,
+    /// `SupportsWindowFeatureImpl`, which keeps a new tab in the app window's own tab strip, or
+    /// `SupportsWindowFeature` on a build that keeps the Impl inside it.
+    WindowFeature,
+    /// `DetachTabAtForInsertion` and `InsertDetachedTabAt`, which move a tab between windows.
+    TabMoves,
+    /// `View::RequestFocus`, which gives a page of a split the keyboard.
+    PageFocus,
 }
 
-/// The view fields from the walk and from the bounds offset. Both must agree when both are known.
-pub(crate) fn agreed_view_fields(
-    walked: Option<(usize, usize)>,
-    by_bounds: Option<(usize, usize)>,
-) -> Option<(usize, usize)> {
-    match (walked, by_bounds) {
-        (Some(walked), Some(by_bounds)) => (walked == by_bounds).then_some(walked),
-        (walked, by_bounds) => walked.or(by_bounds),
+impl Part {
+    /// The part of a value, by the name the runtime asks for it.
+    pub(crate) fn of(name: &str) -> Part {
+        match name {
+            "feature_impl" | "feature_len" | "kind" | "feature_titlebar" | "feature_tabstrip"
+            | "feature_outer" | "outer_len" | "outer_kind" => Part::WindowFeature,
+            "detach" | "insert" => Part::TabMoves,
+            "request_focus" | "focus_slot" => Part::PageFocus,
+            _ => Part::PageView,
+        }
     }
+
+    /// What a person does without while the part is off.
+    pub(crate) fn loss(self) -> &'static str {
+        match self {
+            Part::PageView => "no Rivet window opens",
+            Part::WindowFeature => {
+                "a new tab of a Rivet window first opens in a normal browser window, which tab moves take back"
+            }
+            Part::TabMoves => {
+                "links that open a new window stay in that window, and the Mini Window and tab moves between Rivet windows are off"
+            }
+            Part::PageFocus => {
+                "pressing a page's row in a split does not give that page the keyboard; a click in the page does"
+            }
+        }
+    }
+}
+
+/// The row's app window part once it is checked, and its parts that are off.
+pub(crate) struct Checked {
+    pub row: &'static AppWindow,
+    pub off: Vec<Part>,
+}
+
+/// The parts of `row` that are off, given the functions whose prologues differ from the module:
+/// each part with such a function, a window feature answer without the browser type it reads, and
+/// tab moves the row records only half of. `None` when a function of the page view differs, which
+/// turns the whole part off.
+pub(crate) fn parts_off(row: &AppWindow, wrong: &[&str]) -> Option<Vec<Part>> {
+    if wrong.iter().any(|name| Part::of(name) == Part::PageView) {
+        return None;
+    }
+    let mut off: Vec<Part> = Vec::new();
+    let mut add = |part: Part| {
+        if !off.contains(&part) {
+            off.push(part);
+        }
+    };
+    wrong.iter().for_each(|name| add(Part::of(name)));
+    if row.feature_impl.is_some() && row.browser_type == 0 {
+        add(Part::WindowFeature);
+    }
+    if row
+        .feature_outer
+        .as_ref()
+        .is_some_and(|outer| outer.browser_type == 0)
+    {
+        add(Part::WindowFeature);
+    }
+    if row.detach.is_some() != row.insert.is_some() {
+        add(Part::TabMoves);
+    }
+    Some(off)
+}
+
+/// The parts the row does not record at all.
+pub(crate) fn parts_absent(row: &AppWindow) -> Vec<Part> {
+    let mut absent = Vec::new();
+    if row.feature_impl.is_none() && row.feature_outer.is_none() {
+        absent.push(Part::WindowFeature);
+    }
+    if row.detach.is_none() && row.insert.is_none() {
+        absent.push(Part::TabMoves);
+    }
+    if row.request_focus.is_none() && row.request_focus_slot.is_none() {
+        absent.push(Part::PageFocus);
+    }
+    absent
+}
+
+/// One value of a checked row, unless its part is off.
+pub(crate) fn value_of(row: &AppWindow, off: &[Part], name: &str) -> Option<usize> {
+    if off.contains(&Part::of(name)) {
+        return None;
+    }
+    row_value(row, name)
+}
+
+/// Where a view of `build` keeps its parent and its children. They follow from where the view
+/// keeps its bounds, which the row reads from the build's own `View::SetBoundsRect`, by the member
+/// order of `views::View`. So they are not values of the build's row. Only for a row without the
+/// bounds offset does the view walk of `reflect` give them, from the window's own views: each child
+/// of the browser view names it as its parent right before its list of children.
+pub(crate) fn view_fields(build: &crate::builds::Build) -> Option<(usize, usize)> {
+    use crate::chromium::view::View;
+    let by_bounds = build
+        .layout
+        .view_bounds_offset
+        .and_then(View::parent_offset)
+        .map(|parent| (parent, View::children_offset(parent)));
+    chosen_view_fields(by_bounds, crate::chromium::window_views::walked_view_fields)
+}
+
+/// The view fields from the row's bounds offset, or from the walk when the row has none.
+pub(crate) fn chosen_view_fields(
+    by_bounds: Option<(usize, usize)>,
+    walked: impl FnOnce() -> Option<(usize, usize)>,
+) -> Option<(usize, usize)> {
+    by_bounds.or_else(walked)
 }
 
 /// A value named in the test profile's `rivet-spike.txt`.
@@ -95,6 +204,13 @@ pub(crate) fn prologues(row: &AppWindow) -> Vec<(&'static str, usize, &'static [
             row.set_contents_prologue,
         ),
         ("feature_impl", row.feature_impl, row.feature_impl_prologue),
+        (
+            "feature_outer",
+            row.feature_outer.as_ref().map(|outer| outer.function),
+            row.feature_outer
+                .as_ref()
+                .map_or(&[] as &[u8], |outer| outer.prologue),
+        ),
         ("detach", row.detach, row.detach_prologue),
         ("insert", row.insert, row.insert_prologue),
         (
@@ -120,15 +236,16 @@ pub(crate) fn prologues(row: &AppWindow) -> Vec<(&'static str, usize, &'static [
         .collect()
 }
 
-/// The row's app window part, when every recorded prologue matches the loaded module.
-fn checked_row() -> Option<&'static AppWindow> {
-    static CHECKED: std::sync::OnceLock<Option<&'static AppWindow>> = std::sync::OnceLock::new();
+/// The row's app window part, when every prologue of its page view matches the loaded module, with
+/// the parts that are off because one of their prologues differs.
+fn checked_row() -> Option<&'static Checked> {
+    static CHECKED: std::sync::OnceLock<Option<Checked>> = std::sync::OnceLock::new();
     if let Some(known) = CHECKED.get() {
-        return *known;
+        return known.as_ref();
     }
     let row = crate::builds::current()?.app_window.as_ref();
     let image = crate::chromium::image::recorded()?;
-    let verdict = row.filter(|row| {
+    let verdict = row.and_then(|row| {
         let wrong: Vec<&str> = prologues(row)
             .into_iter()
             .filter(|(_, rva, bytes)| {
@@ -136,14 +253,28 @@ fn checked_row() -> Option<&'static AppWindow> {
             })
             .map(|(name, _, _)| name)
             .collect();
-        if !wrong.is_empty() {
+        let Some(off) = parts_off(row, &wrong) else {
             crate::trace::trace(&format!(
-                "app window: the row is off, these functions differ: {wrong:?}"
+                "app window: the row is off, so {}: these page view functions differ: {wrong:?}",
+                Part::PageView.loss()
+            ));
+            return None;
+        };
+        for part in &off {
+            crate::trace::trace(&format!(
+                "app window: {part:?} is off, so {}; these functions differ: {wrong:?}",
+                part.loss()
             ));
         }
-        wrong.is_empty()
+        for part in parts_absent(row) {
+            crate::trace::trace(&format!(
+                "app window: the row records no {part:?}, so {}",
+                part.loss()
+            ));
+        }
+        Some(Checked { row, off })
     });
-    *CHECKED.get_or_init(|| verdict)
+    CHECKED.get_or_init(|| verdict).as_ref()
 }
 
 /// One value of the row by the name the runtime asks for.
@@ -152,6 +283,9 @@ pub(crate) fn row_value(row: &AppWindow, name: &str) -> Option<usize> {
         "feature_impl" => row.feature_impl,
         "feature_len" => row.feature_impl.map(|_| row.feature_impl_prologue.len()),
         "kind" => Some(row.browser_type),
+        "feature_outer" => row.feature_outer.as_ref().map(|outer| outer.function),
+        "outer_len" => row.feature_outer.as_ref().map(|outer| outer.prologue.len()),
+        "outer_kind" => row.feature_outer.as_ref().map(|outer| outer.browser_type),
         "detach" => row.detach,
         "insert" => row.insert,
         "new" => Some(row.operator_new),
@@ -240,10 +374,7 @@ pub(crate) unsafe fn move_tab_in(window: HWND) -> bool {
             continue;
         };
         crate::trace::trace(&format!("app window move: from {from:?} model {model:?}"));
-        let count = crate::features::tabs::function::<unsafe extern "system" fn(*mut c_void) -> i32>(
-            base,
-            crate::builds::get().tabs.tab_count,
-        )(model);
+        let count = crate::features::tabs::count(base, model).unwrap_or(0);
         crate::trace::trace(&format!("app window move: count {count}"));
         if count < 1 {
             continue;
@@ -302,12 +433,7 @@ pub(crate) unsafe fn move_tab(from: HWND, index: usize, to: HWND, active: bool) 
     ) else {
         return false;
     };
-    let count = |model| {
-        crate::features::tabs::function::<unsafe extern "system" fn(*mut c_void) -> i32>(
-            base,
-            crate::builds::get().tabs.tab_count,
-        )(model)
-    };
+    let count = |model| crate::features::tabs::count(base, model).unwrap_or(0);
     if index as i32 >= count(source) {
         return false;
     }
@@ -662,6 +788,108 @@ unsafe extern "system" fn feature_hook(this: *mut u8, feature: u32, check: u8) -
 }
 static KIND_OFFSET: AtomicUsize = AtomicUsize::new(0x10);
 
+/// The trampoline that runs `WindowFeatureController::SupportsWindowFeature` as the browser wrote
+/// it, on a build that keeps `SupportsWindowFeatureImpl` inside it.
+static ORIGINAL_OUTER: AtomicUsize = AtomicUsize::new(0);
+/// The controller whose browser type reads as a normal window's while a new-tab command runs, or 0.
+static TURNED: AtomicUsize = AtomicUsize::new(0);
+
+type FeatureOuterFn = unsafe extern "system" fn(*mut u8, u32) -> u8;
+
+/// `BrowserWindowInterface::TYPE_NORMAL`.
+const TYPE_NORMAL: i32 = 0;
+
+/// What `SupportsWindowFeature` answers on a build that keeps the Impl inside it. `chrome::NewTab`
+/// asks it whether the window has a tab strip before it adds the tab, so an app window says yes
+/// while a new-tab command runs. Every other question keeps the browser's own answer, so layout
+/// still draws no tab strip.
+pub(crate) fn outer_feature_answer(
+    numbers: Features,
+    kind: i32,
+    feature: u32,
+    opening_tab: bool,
+    original: bool,
+) -> bool {
+    if kind == TYPE_APP && feature == numbers.tab_strip && opening_tab {
+        return true;
+    }
+    original
+}
+
+/// Whether a question turns the controller's browser type to a normal window's until the new-tab
+/// command ends: the command asks an app window's controller about its tab strip, and no other
+/// controller is turned. Such a build also keeps `CanSupportWindowFeature` inside the navigation
+/// that places the new tab, which reads the browser type itself and keeps the tab in a window of
+/// normal type. Nothing else reads the controller's copy of the type.
+pub(crate) fn turns_type(
+    numbers: Features,
+    kind: i32,
+    feature: u32,
+    opening_tab: bool,
+    turned: usize,
+) -> bool {
+    kind == TYPE_APP && feature == numbers.tab_strip && opening_tab && turned == 0
+}
+
+/// Answers `SupportsWindowFeature` on a build that keeps the Impl inside it. A turned controller is
+/// given its own type back while the browser's code answers, so it still answers as the app window
+/// it is.
+unsafe extern "system" fn outer_hook(this: *mut u8, feature: u32) -> u8 {
+    let original: FeatureOuterFn =
+        std::mem::transmute_copy(&ORIGINAL_OUTER.load(Ordering::Acquire));
+    let kind_at = this.add(KIND_OFFSET.load(Ordering::Relaxed)).cast::<i32>();
+    let turned = TURNED.load(Ordering::Relaxed) == this as usize;
+    if turned {
+        *kind_at = TYPE_APP;
+    }
+    let answer = original(this, feature);
+    let kind = *kind_at;
+    if turned {
+        *kind_at = TYPE_NORMAL;
+    }
+    let numbers = Features {
+        title_bar: TITLEBAR.load(Ordering::Relaxed),
+        tab_strip: TABSTRIP.load(Ordering::Relaxed),
+    };
+    let opening = crate::features::tabs::opening_tab();
+    if turns_type(
+        numbers,
+        kind,
+        feature,
+        opening,
+        TURNED.load(Ordering::Relaxed),
+    ) {
+        TURNED.store(this as usize, Ordering::Relaxed);
+        *kind_at = TYPE_NORMAL;
+        crate::trace::trace(&format!(
+            "window feature: the controller {this:?} reads as a normal window while the new tab opens"
+        ));
+    }
+    let result = outer_feature_answer(numbers, kind, feature, opening, answer != 0);
+    if FEATURE_CALLS.fetch_add(1, Ordering::Relaxed) < 400 {
+        crate::trace::trace(&format!(
+            "window feature outer: type {kind} feature {feature} answer {answer} gives {result}"
+        ));
+    }
+    u8::from(result)
+}
+
+/// Gives the controller the new-tab command turned its own browser type back. Called once no
+/// new-tab command runs any more.
+pub(crate) fn new_tab_ended() {
+    let controller = TURNED.swap(0, Ordering::Relaxed);
+    if controller == 0 {
+        return;
+    }
+    // The command ran on this thread and its window is still open: the controller is alive.
+    unsafe {
+        *((controller + KIND_OFFSET.load(Ordering::Relaxed)) as *mut i32) = TYPE_APP;
+    }
+    crate::trace::trace(&format!(
+        "window feature: the controller {controller:#x} reads as an app window again"
+    ));
+}
+
 /// Installs the feature answer as soon as the browser module is loaded, before any window exists.
 pub(crate) fn start_early() {
     std::thread::spawn(|| unsafe {
@@ -687,17 +915,42 @@ pub(crate) fn install_features() {
         crate::trace::trace("app window features: no recorded image");
         return;
     };
-    let (Some(rva), Some(length)) = (recorded("feature_impl"), recorded("feature_len")) else {
-        return;
+    // The Impl answers where the build has one. A build that keeps it inside SupportsWindowFeature
+    // is answered there instead.
+    let by_impl = (recorded("feature_impl"), recorded("feature_len"));
+    let by_outer = (recorded("feature_outer"), recorded("outer_len"));
+    let (rva, length, kind, hook, original) = match (by_impl, by_outer) {
+        ((Some(rva), Some(length)), _) => (
+            rva,
+            length,
+            recorded("kind"),
+            feature_hook as *const () as usize,
+            &ORIGINAL_FEATURE,
+        ),
+        (_, (Some(rva), Some(length))) => (
+            rva,
+            length,
+            recorded("outer_kind"),
+            outer_hook as *const () as usize,
+            &ORIGINAL_OUTER,
+        ),
+        _ => {
+            crate::trace::trace(&format!(
+                "app window features: no window feature answer, so {}",
+                Part::WindowFeature.loss()
+            ));
+            return;
+        }
     };
-    if ORIGINAL_FEATURE.load(Ordering::Acquire) != 0 {
+    let installed = |trampoline: &AtomicUsize| trampoline.load(Ordering::Acquire) != 0;
+    if installed(&ORIGINAL_FEATURE) || installed(&ORIGINAL_OUTER) {
         return;
     }
     FEATURE_MASK.store(
         recorded("feature_mask").unwrap_or(0) as u32,
         Ordering::Relaxed,
     );
-    KIND_OFFSET.store(recorded("kind").unwrap_or(0x10), Ordering::Relaxed);
+    KIND_OFFSET.store(kind.unwrap_or(0x10), Ordering::Relaxed);
     TITLEBAR.store(
         recorded("feature_titlebar").map_or(FEATURE_TITLEBAR, |value| value as u32),
         Ordering::Relaxed,
@@ -713,19 +966,18 @@ pub(crate) fn install_features() {
     // patched with the bytes it finds, which only a test run accepts.
     let result = unsafe {
         crate::targets::transaction(|| {
-            crate::targets::detour(
-                image.base,
-                rva,
-                prologue,
-                feature_hook as *const () as usize,
-                &ORIGINAL_FEATURE,
-            )
+            crate::targets::detour(image.base, rva, prologue, hook, original)
         })
     };
     crate::trace::trace(&format!(
-        "app window features: hook {result:?} pid {} mask {:#x}",
+        "app window features: hook {rva:#x} {result:?} pid {} mask {:#x} by {}",
         std::process::id(),
-        FEATURE_MASK.load(Ordering::Relaxed)
+        FEATURE_MASK.load(Ordering::Relaxed),
+        if by_impl.0.is_some() && by_impl.1.is_some() {
+            "SupportsWindowFeatureImpl"
+        } else {
+            "SupportsWindowFeature"
+        }
     ));
 }
 
@@ -734,27 +986,18 @@ mod tests {
     use super::*;
 
     #[test]
-    fn nfr6_the_view_walk_gives_the_view_fields_and_the_bounds_offset_confirms_them() {
-        // The walk and the bounds offset agree on Chromium 156 and later.
+    fn nfr6_the_rows_bounds_offset_gives_the_view_fields_before_the_view_walk() {
+        // A row with the bounds offset is used as it is, and the walk is not asked.
         assert_eq!(
-            agreed_view_fields(Some((0x198, 0x1A0)), Some((0x198, 0x1A0))),
+            chosen_view_fields(Some((0x198, 0x1A0)), || panic!("the walk was asked")),
             Some((0x198, 0x1A0))
         );
-        // A walk that disagrees with the bounds offset leaves the fields unknown.
+        // Only a row without it takes what the walk found, or nothing.
         assert_eq!(
-            agreed_view_fields(Some((0x190, 0x198)), Some((0x198, 0x1A0))),
-            None
-        );
-        // Either alone stands until the other is known.
-        assert_eq!(
-            agreed_view_fields(Some((0x190, 0x198)), None),
+            chosen_view_fields(None, || Some((0x190, 0x198))),
             Some((0x190, 0x198))
         );
-        assert_eq!(
-            agreed_view_fields(None, Some((0x198, 0x1A0))),
-            Some((0x198, 0x1A0))
-        );
-        assert_eq!(agreed_view_fields(None, None), None);
+        assert_eq!(chosen_view_fields(None, || None), None);
     }
 
     #[test]
@@ -770,6 +1013,136 @@ mod tests {
         );
         assert_eq!(window_made_for(&[tooltip], |window| window == mini), None);
         assert_eq!(window_made_for(&[], |_| true), None);
+    }
+
+    /// Chrome 156.0.8078.80's app window part, read again from its data form with `edit` applied.
+    fn chrome_part_with(edit: impl FnOnce(&mut serde_json::Value)) -> AppWindow {
+        use crate::row_data::RowValue;
+        let mut part = crate::builds::CHROME_156_80
+            .app_window
+            .as_ref()
+            .unwrap()
+            .to_row();
+        edit(&mut part);
+        AppWindow::from_row(&part).unwrap()
+    }
+
+    #[test]
+    fn nfr6_a_differing_page_view_function_turns_the_whole_app_window_off() {
+        let row = chrome_part_with(|_| {});
+        for name in ["operator_new", "web_view_ctor", "add_child", "set_contents"] {
+            assert_eq!(parts_off(&row, &[name]), None, "{name}");
+        }
+        assert_eq!(parts_off(&row, &[]), Some(vec![]));
+    }
+
+    #[test]
+    fn nfr6_each_app_window_part_beside_the_page_view_turns_off_alone() {
+        let row = chrome_part_with(|_| {});
+        assert_eq!(parts_off(&row, &["detach"]), Some(vec![Part::TabMoves]));
+        assert_eq!(
+            parts_off(&row, &["feature_impl", "request_focus", "insert"]),
+            Some(vec![Part::WindowFeature, Part::PageFocus, Part::TabMoves])
+        );
+        // A part that is off gives none of its values, and the page view keeps all of its own.
+        let off = [Part::TabMoves];
+        assert_eq!(value_of(&row, &off, "detach"), None);
+        assert_eq!(value_of(&row, &off, "insert"), None);
+        assert_eq!(value_of(&row, &off, "ctor"), row_value(&row, "ctor"));
+        assert!(value_of(&row, &off, "kind").is_some());
+        let off = [Part::WindowFeature];
+        for name in [
+            "feature_impl",
+            "feature_len",
+            "kind",
+            "feature_titlebar",
+            "feature_tabstrip",
+        ] {
+            assert_eq!(value_of(&row, &off, name), None, "{name}");
+        }
+        assert!(value_of(&row, &off, "request_focus").is_some());
+        let off = [Part::PageFocus];
+        assert_eq!(value_of(&row, &off, "request_focus"), None);
+        assert_eq!(value_of(&row, &off, "focus_slot"), None);
+        assert!(value_of(&row, &off, "add_child").is_some());
+        assert!(value_of(&row, &off, "detach").is_some());
+    }
+
+    #[test]
+    fn nfr6_a_made_row_without_the_optional_parts_keeps_the_page_view() {
+        // A row made from one build alone, whose window feature, tab moves and focus were not found.
+        let row = chrome_part_with(|part| {
+            for key in [
+                "feature_impl",
+                "detach",
+                "insert",
+                "request_focus",
+                "request_focus_slot",
+                "window_features",
+            ] {
+                part[key] = serde_json::Value::Null;
+            }
+            for key in [
+                "feature_impl_prologue",
+                "detach_prologue",
+                "insert_prologue",
+                "request_focus_prologue",
+            ] {
+                part[key] = serde_json::json!("");
+            }
+            part["browser_type"] = serde_json::json!("0x0");
+        });
+        assert_eq!(parts_off(&row, &[]), Some(vec![]));
+        assert_eq!(
+            parts_absent(&row),
+            vec![Part::WindowFeature, Part::TabMoves, Part::PageFocus]
+        );
+        // Only the page view's functions are compared with the module, so none of the cleared
+        // ones can turn the window off.
+        let names: Vec<&str> = prologues(&row)
+            .into_iter()
+            .map(|(name, _, _)| name)
+            .collect();
+        assert!(
+            names.iter().all(|name| Part::of(name) == Part::PageView),
+            "{names:?}"
+        );
+        for name in [
+            "new",
+            "ctor",
+            "size",
+            "add_child",
+            "set_contents",
+            "dtor_slot",
+        ] {
+            assert!(value_of(&row, &[], name).is_some(), "{name}");
+        }
+        for name in [
+            "feature_impl",
+            "detach",
+            "insert",
+            "request_focus",
+            "focus_slot",
+        ] {
+            assert_eq!(value_of(&row, &[], name), None, "{name}");
+        }
+    }
+
+    #[test]
+    fn nfr6_half_recorded_tab_moves_and_a_feature_without_its_type_are_off() {
+        let half = chrome_part_with(|part| part["insert"] = serde_json::Value::Null);
+        assert_eq!(parts_off(&half, &[]), Some(vec![Part::TabMoves]));
+        let untyped = chrome_part_with(|part| part["browser_type"] = serde_json::json!("0x0"));
+        assert_eq!(parts_off(&untyped, &[]), Some(vec![Part::WindowFeature]));
+        // Every part says what a person does without while it is off.
+        for part in [
+            Part::PageView,
+            Part::WindowFeature,
+            Part::TabMoves,
+            Part::PageFocus,
+        ] {
+            assert!(!part.loss().is_empty());
+        }
     }
 
     const CHROMIUM: Features = Features {
@@ -852,6 +1225,114 @@ mod tests {
             true,
             false
         ));
+    }
+
+    #[test]
+    fn fr13_a_build_that_keeps_the_impl_inside_keeps_new_tabs_in_the_app_window() {
+        // The new-tab command asks SupportsWindowFeature about the tab strip: yes while it runs.
+        assert!(outer_feature_answer(
+            CHROMIUM,
+            TYPE_APP,
+            FEATURE_TABSTRIP,
+            true,
+            false
+        ));
+        // Layout asks the same without a new tab: the browser's answer, so no tab strip is drawn.
+        assert!(!outer_feature_answer(
+            CHROMIUM,
+            TYPE_APP,
+            FEATURE_TABSTRIP,
+            false,
+            false
+        ));
+        // Every other question, and every normal window, keeps the browser's own answer.
+        assert!(outer_feature_answer(
+            CHROMIUM,
+            TYPE_APP,
+            FEATURE_TITLEBAR,
+            true,
+            true
+        ));
+        assert!(!outer_feature_answer(
+            CHROMIUM,
+            TYPE_NORMAL,
+            FEATURE_TABSTRIP,
+            true,
+            false
+        ));
+        // Navigation reads the type itself there, so the app window's controller reads as a normal
+        // window's while the command runs: only when the command asks about its tab strip, and only
+        // one controller at a time.
+        assert!(turns_type(CHROMIUM, TYPE_APP, FEATURE_TABSTRIP, true, 0));
+        assert!(!turns_type(CHROMIUM, TYPE_APP, FEATURE_TABSTRIP, false, 0));
+        assert!(!turns_type(CHROMIUM, TYPE_APP, FEATURE_TITLEBAR, true, 0));
+        assert!(!turns_type(
+            CHROMIUM,
+            TYPE_NORMAL,
+            FEATURE_TABSTRIP,
+            true,
+            0
+        ));
+        assert!(!turns_type(
+            CHROMIUM,
+            TYPE_APP,
+            FEATURE_TABSTRIP,
+            true,
+            0x1000
+        ));
+    }
+
+    #[test]
+    fn nfr6_a_row_answers_the_window_feature_through_supports_window_feature_alone() {
+        // A row made for a build that keeps the Impl inside SupportsWindowFeature.
+        let row = chrome_part_with(|part| {
+            part["feature_impl"] = serde_json::Value::Null;
+            part["feature_impl_prologue"] = serde_json::json!("");
+            part["browser_type"] = serde_json::json!("0x0");
+            part["feature_outer"] = serde_json::json!({
+                "function": "0x1dfbb0",
+                "prologue": "56574883ec5889d64889cf488b057ea4eb11",
+                "browser_type": "0x10",
+            });
+        });
+        assert_eq!(parts_off(&row, &[]), Some(vec![]));
+        assert!(!parts_absent(&row).contains(&Part::WindowFeature));
+        assert_eq!(value_of(&row, &[], "feature_outer"), Some(0x1D_FBB0));
+        assert_eq!(value_of(&row, &[], "outer_len"), Some(18));
+        assert_eq!(value_of(&row, &[], "outer_kind"), Some(0x10));
+        assert_eq!(value_of(&row, &[], "feature_impl"), None);
+        // Its start is compared with the module like any other, and a differing one turns the
+        // window feature off with nothing else.
+        assert!(prologues(&row).iter().any(|(name, rva, bytes)| {
+            *name == "feature_outer" && *rva == 0x1D_FBB0 && bytes.len() == 18
+        }));
+        assert_eq!(
+            parts_off(&row, &["feature_outer"]),
+            Some(vec![Part::WindowFeature])
+        );
+        assert_eq!(
+            value_of(&row, &[Part::WindowFeature], "feature_outer"),
+            None
+        );
+        // Without where the controller keeps the type, the outer answer is off.
+        let untyped = chrome_part_with(|part| {
+            part["feature_impl"] = serde_json::Value::Null;
+            part["feature_outer"] = serde_json::json!({
+                "function": "0x1dfbb0",
+                "prologue": "5657",
+                "browser_type": "0x0",
+            });
+        });
+        assert_eq!(parts_off(&untyped, &[]), Some(vec![Part::WindowFeature]));
+        // A row without either answer has no window feature, and the built-in rows answer by Impl.
+        let neither = chrome_part_with(|part| part["feature_impl"] = serde_json::Value::Null);
+        assert!(parts_absent(&neither).contains(&Part::WindowFeature));
+        assert!(crate::builds::CHROME_156_80
+            .app_window
+            .as_ref()
+            .unwrap()
+            .feature_outer
+            .is_none());
     }
 
     #[test]

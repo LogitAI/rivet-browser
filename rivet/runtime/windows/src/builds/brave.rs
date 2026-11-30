@@ -39,6 +39,8 @@ const DEV_BRAVE_156: DevMode = DevMode {
 /// `PaintButtonContents`.
 pub static BRAVE: Build = Build {
     omnibox: None,
+    suggest: None,
+    page_info: None,
     page_tools: None,
     bubble_anchor: None,
     screen_origin: None,
@@ -51,7 +53,7 @@ pub static BRAVE: Build = Build {
         dev: DEV_BRAVE_156,
         get_color: 0x06A9A890, // ?GetColor@ColorProvider@ui@@QEBAIH@Z
         content_window_for_hwnd: 0x02EE93A0, // ?GetContentWindowForHWND@DesktopWindowTreeHostWin@views@@SAPEAVWindow@aura@@PEAUHWND__@@@Z
-        widget_for_window: 0x02EEBD70, // ?GetWidgetForNativeView@Widget@views@@SAPEAV12@PEAVWindow@aura@@@Z
+        widget_for_window: Some(0x02EEBD70), // ?GetWidgetForNativeView@Widget@views@@SAPEAV12@PEAVWindow@aura@@@Z
         skip: "",
         toolbar_layout: ABSENT,
     },
@@ -59,13 +61,16 @@ pub static BRAVE: Build = Build {
         supported: true,
         content_window_for_hwnd: 0x02EE93A0, // ?GetContentWindowForHWND@DesktopWindowTreeHostWin@views@@SAPEAVWindow@aura@@PEAUHWND__@@@Z
         browser_view_for_window: 0x0CF09280, // ?GetBrowserViewForNativeWindow@BrowserView@@SAPEAV1@PEAVWindow@aura@@@Z
-        active_web_contents: 0x0CF09730, // ?GetActiveWebContents@BrowserView@@QEAAPEAVWebContents@content@@XZ
+        active_web_contents: Some(0x0CF09730), // ?GetActiveWebContents@BrowserView@@QEAAPEAVWebContents@content@@XZ
         gurl_from_text: 0x0609D7A0, // ??0GURL@@QEAA@V?$basic_string_view@DU?$char_traits@D@__Cr@std@@@__Cr@std@@@Z
         gurl_wide: false,
-        gurl_empty: 0x06A5E800,           // ??0GURL@@QEAA@XZ
-        gurl_drop: 0x0515D0D0,            // ??1GURL@@QEAA@XZ
-        open_url_params: 0x0857FB20, // ??0OpenURLParams@content@@QEAA@AEBVGURL@@AEBUReferrer@1@W4WindowOpenDisposition@@W4PageTransition@ui@@_N@Z
-        open_url_params_drop: 0x01FC71B0, // ??1OpenURLParams@content@@QEAA@XZ
+        gurl_empty: 0x06A5E800,                 // ??0GURL@@QEAA@XZ
+        gurl_drop: 0x0515D0D0,                  // ??1GURL@@QEAA@XZ
+        open_url_params: Some(0x0857FB20), // ??0OpenURLParams@content@@QEAA@AEBVGURL@@AEBUReferrer@1@W4WindowOpenDisposition@@W4PageTransition@ui@@_N@Z
+        open_url_params_drop: Some(0x01FC71B0), // ??1OpenURLParams@content@@QEAA@XZ
+        get_controller: None,
+        load_url: None,
+        add_tab_at: None,
         open_url: 0x0972ED60, // ?OpenURL@WebContentsImpl@content@@UEAAPEAVWebContents@2@AEBUOpenURLParams@2@V?$OnceCallback@...@Z
         signatures: &[
             (0x02EE93A0, &[0x56, 0x48, 0x83, 0xEC, 0x20, 0xE8]),
@@ -89,11 +94,11 @@ pub static BRAVE: Build = Build {
         supported: true, // list, switch, close and new tab; groups are not read
         content_window_for_hwnd: 0x02EE93A0,
         browser_view_for_window: 0x0CF09280,
-        active_web_contents: 0x0CF09730,
-        browser_in_view: 0x560, // the field `GetActiveWebContents` reads first
+        active_web_contents: Some(0x0CF09730),
+        browser_in_view: Some(0x560), // the field `GetActiveWebContents` reads first
         groups: false,
-        get_tab_model: 0x063A9C70, // ?GetTabStripModel@Browser@@UEAAPEAVTabStripModel@@XZ, `mov rax, [rcx + 0x30]; ret`
-        tab_count: 0x039AD7B0,     // ?count@TabStripModel@@QEBAHXZ
+        get_tab_model: Some(0x063A9C70), // ?GetTabStripModel@Browser@@UEAAPEAVTabStripModel@@XZ, `mov rax, [rcx + 0x30]; ret`
+        tab_count: Some(0x039AD7B0),     // ?count@TabStripModel@@QEBAHXZ
         tab_at: 0x00B0DDC0, // ?GetWebContentsAt@TabStripModel@@QEBAPEAVWebContents@content@@H@Z
         activate_tab: 0x0B4DAF50, // ?ActivateTabAt@TabStripModel@@QEAAXHUTabStripUserGestureDetails@@@Z
         close_tab: 0x0B4DDC20,    // ?CloseWebContentsAt@TabStripModel@@QEAAXHI@Z
@@ -213,8 +218,8 @@ pub static BRAVE: Build = Build {
         caption_paint_slot: 114,
         caption_paint: 0x02EBEF10, // ?PaintButtonContents@WindowsCaptionButton@@UEAAXPEAVCanvas@gfx@@@Z
         caption_paint_prologue: &[0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54],
-        view_bounds_offset: 0x1C8,
-        frame_vtable: ABSENT,
+        view_bounds_offset: Some(0x1C8),
+        frame_vtable: None,
         frame_browser_window_offset: Some(0x340),
         browser_window_in_view: 0x1F0,
         caption_ink_ids: &[0x67D, 0x67E, 0x67F],
@@ -227,6 +232,8 @@ pub static BRAVE: Build = Build {
 /// jump to the next function here, and the vtable slot holds that jump.
 pub static BRAVE_63: Build = Build {
     omnibox: Some(super::omnibox_rows::OMNIBOX_BRAVE_63),
+    suggest: None,
+    page_info: None,
     page_tools: None,
     bubble_anchor: None,
     screen_origin: None,
@@ -236,6 +243,7 @@ pub static BRAVE_63: Build = Build {
             0x56, 0x48, 0x83, 0xEC, 0x20, 0x8B, 0x41, 0x10, 0x48, 0x83, 0xF8, 0x05,
         ],
         browser_type: 0x10,
+        feature_outer: None,
         detach: Some(0x0B492AC0), // Chromium, found statically by name in the public symbols and unverified
         detach_prologue: &[
             0x56, 0x57, 0x53, 0x48, 0x83, 0xEC, 0x40, 0x48, 0x89, 0xD6, 0x48, 0x8B, 0x05, 0x6F,
@@ -301,7 +309,7 @@ pub static BRAVE_63: Build = Build {
         dev: DEV_BRAVE_156,
         get_color: 0x06A5CB00, // ?GetColor@ColorProvider@ui@@QEBAIH@Z
         content_window_for_hwnd: 0x02F353F0, // ?GetContentWindowForHWND@DesktopWindowTreeHostWin@views@@SAPEAVWindow@aura@@PEAUHWND__@@@Z
-        widget_for_window: 0x02F37C00, // ?GetWidgetForNativeView@Widget@views@@SAPEAV12@PEAVWindow@aura@@@Z
+        widget_for_window: Some(0x02F37C00), // ?GetWidgetForNativeView@Widget@views@@SAPEAV12@PEAVWindow@aura@@@Z
         skip: "",
         toolbar_layout: 0x01378F50, // ?Layout@ToolbarView, found statically and unverified
     },
@@ -309,13 +317,16 @@ pub static BRAVE_63: Build = Build {
         supported: true,
         content_window_for_hwnd: 0x02F353F0, // ?GetContentWindowForHWND@DesktopWindowTreeHostWin@views@@SAPEAVWindow@aura@@PEAUHWND__@@@Z
         browser_view_for_window: 0x0CECB9F0, // ?GetBrowserViewForNativeWindow@BrowserView@@SAPEAV1@PEAVWindow@aura@@@Z
-        active_web_contents: 0x0CECBEA0, // ?GetActiveWebContents@BrowserView@@QEAAPEAVWebContents@content@@XZ
+        active_web_contents: Some(0x0CECBEA0), // ?GetActiveWebContents@BrowserView@@QEAAPEAVWebContents@content@@XZ
         gurl_from_text: 0x05C641F0, // ??0GURL@@QEAA@V?$basic_string_view@DU?$char_traits@D@__Cr@std@@@__Cr@std@@@Z
         gurl_wide: false,
-        gurl_empty: 0x06A10280,           // ??0GURL@@QEAA@XZ
-        gurl_drop: 0x0513AB00,            // ??1GURL@@QEAA@XZ
-        open_url_params: 0x08537500, // ??0OpenURLParams@content@@QEAA@AEBVGURL@@AEBUReferrer@1@W4WindowOpenDisposition@@W4PageTransition@ui@@_N@Z
-        open_url_params_drop: 0x020CAE20, // ??1OpenURLParams@content@@QEAA@XZ
+        gurl_empty: 0x06A10280,                 // ??0GURL@@QEAA@XZ
+        gurl_drop: 0x0513AB00,                  // ??1GURL@@QEAA@XZ
+        open_url_params: Some(0x08537500), // ??0OpenURLParams@content@@QEAA@AEBVGURL@@AEBUReferrer@1@W4WindowOpenDisposition@@W4PageTransition@ui@@_N@Z
+        open_url_params_drop: Some(0x020CAE20), // ??1OpenURLParams@content@@QEAA@XZ
+        get_controller: None,
+        load_url: None,
+        add_tab_at: None,
         open_url: 0x096EA220, // ?OpenURL@WebContentsImpl@content@@UEAAPEAVWebContents@2@AEBUOpenURLParams@2@V?$OnceCallback@...@Z
         signatures: &[
             (0x02F353F0, &[0x56, 0x48, 0x83, 0xEC, 0x20, 0xE8]),
@@ -339,11 +350,11 @@ pub static BRAVE_63: Build = Build {
         supported: true, // list, switch, close and new tab; groups are not read
         content_window_for_hwnd: 0x02F353F0,
         browser_view_for_window: 0x0CECB9F0,
-        active_web_contents: 0x0CECBEA0,
-        browser_in_view: 0x560, // the field `GetActiveWebContents` reads first
+        active_web_contents: Some(0x0CECBEA0),
+        browser_in_view: Some(0x560), // the field `GetActiveWebContents` reads first
         groups: false,
-        get_tab_model: 0x0616A870, // ?GetTabStripModel@Browser@@UEAAPEAVTabStripModel@@XZ, `mov rax, [rcx + 0x30]; ret`
-        tab_count: 0x039C4B40,     // ?count@TabStripModel@@QEBAHXZ
+        get_tab_model: Some(0x0616A870), // ?GetTabStripModel@Browser@@UEAAPEAVTabStripModel@@XZ, `mov rax, [rcx + 0x30]; ret`
+        tab_count: Some(0x039C4B40),     // ?count@TabStripModel@@QEBAHXZ
         tab_at: 0x00526C00, // ?GetWebContentsAt@TabStripModel@@QEBAPEAVWebContents@content@@H@Z
         activate_tab: 0x0B496FB0, // ?ActivateTabAt@TabStripModel@@QEAAXHUTabStripUserGestureDetails@@@Z
         close_tab: 0x0B499C40,    // ?CloseWebContentsAt@TabStripModel@@QEAAXHI@Z
@@ -438,7 +449,7 @@ pub static BRAVE_63: Build = Build {
     side_panel: SidePanel {
         supported: false,
         side_panel_vtable: 0x1110CF80, // ??_7SidePanel@@6BLayerDelegate@ui@@@
-        browser_offset: 0x560,
+        browser_offset: Some(0x560),
         features_offset: 0xd0,
         features_coordinator: 0x338,
         browser_view_view_vtable: 0x110EA540, // the browser view vtable
@@ -500,8 +511,8 @@ pub static BRAVE_63: Build = Build {
         caption_paint_slot: 114,
         caption_paint: 0x020F21D0, // ?PaintButtonContents@WindowsCaptionButton@@UEAAXPEAVCanvas@gfx@@@Z
         caption_paint_prologue: &[0xE9, 0x0B, 0x00, 0x00, 0x00, 0xCC, 0xCC, 0xCC],
-        view_bounds_offset: 0x1C8,
-        frame_vtable: 0x110ED840, // ??_7BrowserFrameViewWin@@6BLayerDelegate@ui@@@, found statically and unverified
+        view_bounds_offset: Some(0x1C8),
+        frame_vtable: Some(0x110ED840), // ??_7BrowserFrameViewWin@@6BLayerDelegate@ui@@@, found statically and unverified
         frame_browser_window_offset: Some(0x340),
         browser_window_in_view: 0x1F0,
         caption_ink_ids: &[0x67D, 0x67E, 0x67F],
@@ -547,6 +558,8 @@ const DEV_BRAVE_157: DevMode = DevMode {
 /// Chromium's, checked against Chrome 157.0.8103.38 too. Found statically and not driven yet.
 pub static BRAVE_157_55: Build = Build {
     omnibox: Some(super::omnibox_rows::OMNIBOX_BRAVE_157_55),
+    suggest: None,
+    page_info: None,
     page_tools: None,
     bubble_anchor: None,
     screen_origin: None,
@@ -556,6 +569,7 @@ pub static BRAVE_157_55: Build = Build {
             0x56, 0x48, 0x83, 0xEC, 0x20, 0x8B, 0x41, 0x18, 0x48, 0x83, 0xF8, 0x05,
         ],
         browser_type: 0x18,
+        feature_outer: None,
         detach: Some(0x0BDC88C0), // Chromium, found statically by name in the public symbols and unverified
         detach_prologue: &[
             0x56, 0x57, 0x53, 0x48, 0x83, 0xEC, 0x40, 0x48, 0x89, 0xD6, 0x48, 0x8B, 0x05, 0x6F,
@@ -621,7 +635,7 @@ pub static BRAVE_157_55: Build = Build {
         dev: DEV_BRAVE_157,
         get_color: 0x05B6CB30, // ?GetColor@ColorProvider@ui@@QEBAIH@Z
         content_window_for_hwnd: 0x00D6A480, // ?GetContentWindowForHWND@DesktopWindowTreeHostWin@views@@SAPEAVWindow@aura@@PEAUHWND__@@@Z
-        widget_for_window: 0x03153E70, // ?GetWidgetForNativeView@Widget@views@@SAPEAV12@PEAVWindow@aura@@@Z
+        widget_for_window: Some(0x03153E70), // ?GetWidgetForNativeView@Widget@views@@SAPEAV12@PEAVWindow@aura@@@Z
         skip: "",
         toolbar_layout: 0x011E0460, // ?Layout@ToolbarView, found statically and unverified
     },
@@ -629,13 +643,16 @@ pub static BRAVE_157_55: Build = Build {
         supported: true,
         content_window_for_hwnd: 0x00D6A480, // ?GetContentWindowForHWND@DesktopWindowTreeHostWin@views@@SAPEAVWindow@aura@@PEAUHWND__@@@Z
         browser_view_for_window: 0x0C07A830, // ?GetBrowserViewForNativeWindow@BrowserView@@SAPEAV1@PEAVWindow@aura@@@Z
-        active_web_contents: 0x0C07ACE0, // ?GetActiveWebContents@BrowserView@@QEAAPEAVWebContents@content@@XZ
+        active_web_contents: Some(0x0C07ACE0), // ?GetActiveWebContents@BrowserView@@QEAAPEAVWebContents@content@@XZ
         gurl_from_text: 0x05B3DB20, // ??0GURL@@QEAA@V?$basic_string_view@DU?$char_traits@D@__Cr@std@@@__Cr@std@@@Z
         gurl_wide: false,
-        gurl_empty: 0x06F48890,           // ??0GURL@@QEAA@XZ
-        gurl_drop: 0x054592C0,            // ??1GURL@@QEAA@XZ
-        open_url_params: 0x089AB120, // ??0OpenURLParams@content@@QEAA@AEBVGURL@@AEBUReferrer@1@W4WindowOpenDisposition@@W4PageTransition@ui@@_N@Z
-        open_url_params_drop: 0x02145260, // ??1OpenURLParams@content@@QEAA@XZ
+        gurl_empty: 0x06F48890,                 // ??0GURL@@QEAA@XZ
+        gurl_drop: 0x054592C0,                  // ??1GURL@@QEAA@XZ
+        open_url_params: Some(0x089AB120), // ??0OpenURLParams@content@@QEAA@AEBVGURL@@AEBUReferrer@1@W4WindowOpenDisposition@@W4PageTransition@ui@@_N@Z
+        open_url_params_drop: Some(0x02145260), // ??1OpenURLParams@content@@QEAA@XZ
+        get_controller: None,
+        load_url: None,
+        add_tab_at: None,
         open_url: 0x09B2FB30, // ?OpenURL@WebContentsImpl@content@@UEAAPEAVWebContents@2@AEBUOpenURLParams@2@V?$OnceCallback@...@Z
         signatures: &[
             (0x00D6A480, &[0x56, 0x48, 0x83, 0xEC, 0x20, 0xE8]),
@@ -659,11 +676,11 @@ pub static BRAVE_157_55: Build = Build {
         supported: true, // list, switch, close and new tab; groups are not read
         content_window_for_hwnd: 0x00D6A480,
         browser_view_for_window: 0x0C07A830,
-        active_web_contents: 0x0C07ACE0,
-        browser_in_view: 0x558, // the field `GetActiveWebContents` reads first
+        active_web_contents: Some(0x0C07ACE0),
+        browser_in_view: Some(0x558), // the field `GetActiveWebContents` reads first
         groups: false,
-        get_tab_model: 0x06694180, // ?GetTabStripModel@Browser@@UEAAPEAVTabStripModel@@XZ, `mov rax, [rcx + 0x30]; ret`
-        tab_count: 0x0196A020,     // ?count@TabStripModel@@QEBAHXZ
+        get_tab_model: Some(0x06694180), // ?GetTabStripModel@Browser@@UEAAPEAVTabStripModel@@XZ, `mov rax, [rcx + 0x30]; ret`
+        tab_count: Some(0x0196A020),     // ?count@TabStripModel@@QEBAHXZ
         tab_at: 0x03124500, // ?GetWebContentsAt@TabStripModel@@QEBAPEAVWebContents@content@@H@Z
         activate_tab: 0x03124360, // ?ActivateTabAt@TabStripModel@@QEAAXHUTabStripUserGestureDetails@@@Z
         close_tab: 0x0BDCF440,    // ?CloseWebContentsAt@TabStripModel@@QEAAXHI@Z
@@ -758,7 +775,7 @@ pub static BRAVE_157_55: Build = Build {
     side_panel: SidePanel {
         supported: false,
         side_panel_vtable: 0x11583410, // ??_7SidePanel@@6BLayerDelegate@ui@@@
-        browser_offset: 0x558,
+        browser_offset: Some(0x558),
         features_offset: 0xd0,
         features_coordinator: 0x338,
         browser_view_view_vtable: 0x11598D50, // the browser view vtable
@@ -820,8 +837,8 @@ pub static BRAVE_157_55: Build = Build {
         caption_paint_slot: 113,
         caption_paint: 0x01D8BBD0, // ?PaintButtonContents@WindowsCaptionButton@@UEAAXPEAVCanvas@gfx@@@Z
         caption_paint_prologue: &[0xE9, 0x0B, 0x00, 0x00, 0x00, 0xCC, 0xCC, 0xCC],
-        view_bounds_offset: 0x1C8,
-        frame_vtable: 0x1159C030, // ??_7BrowserFrameViewWin@@6BLayerDelegate@ui@@@, found statically and unverified
+        view_bounds_offset: Some(0x1C8),
+        frame_vtable: Some(0x1159C030), // ??_7BrowserFrameViewWin@@6BLayerDelegate@ui@@@, found statically and unverified
         frame_browser_window_offset: Some(0x338),
         browser_window_in_view: 0x1F0,
         caption_ink_ids: &[0x684, 0x685, 0x686],

@@ -24,10 +24,10 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     HTMINBUTTON, HTTOP, HTTOPLEFT, ICON_BIG, ICON_SMALL, IDC_SIZEWE, MSG, PM_REMOVE, SM_CXICON,
     SM_CXPADDEDBORDER, SM_CXSMICON, SM_CYSIZEFRAME, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE,
     SWP_NOSIZE, SWP_NOZORDER, WH_GETMESSAGE, WM_CAPTURECHANGED, WM_CLOSE, WM_DPICHANGED,
-    WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_NCDESTROY,
-    WM_NCHITTEST, WM_NCLBUTTONDBLCLK, WM_NCLBUTTONDOWN, WM_NCLBUTTONUP, WM_NCMOUSELEAVE,
-    WM_NCMOUSEMOVE, WM_NCRBUTTONDOWN, WM_NCRBUTTONUP, WM_NULL, WM_SETCURSOR, WM_SETICON,
-    WM_SYSCOMMAND, WM_WINDOWPOSCHANGED, WNDPROC, WS_THICKFRAME,
+    WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_NCDESTROY, WM_NCHITTEST,
+    WM_NCLBUTTONDBLCLK, WM_NCLBUTTONDOWN, WM_NCLBUTTONUP, WM_NCMOUSELEAVE, WM_NCMOUSEMOVE,
+    WM_NCRBUTTONDOWN, WM_NCRBUTTONUP, WM_NULL, WM_SETCURSOR, WM_SETICON, WM_SYSCOMMAND,
+    WM_WINDOWPOSCHANGED, WNDPROC, WS_THICKFRAME,
 };
 
 use super::appbar::Appbar;
@@ -1150,9 +1150,7 @@ unsafe fn start_page(window: HWND) {
     }
     let space = with_spaces(window, |spaces| spaces.list()[spaces.current()].clone());
     if let Some(url) = start_url(&space) {
-        if crate::features::tabs::new_tab(window) {
-            crate::features::navigation::open(window, &url);
-        }
+        crate::features::tabs::new_tab_with(window, &url);
     }
 }
 
@@ -1307,9 +1305,13 @@ unsafe fn hand_over_to(
 /// only afterwards so the window never has zero tabs.
 unsafe fn show_tabs(window: HWND, old: Vec<usize>, restore: &[SavedTab]) {
     let start = start_url_of(window).unwrap_or_default();
+    // Each address goes to its own tab's page where the new tab command hands it back, so tabs
+    // restored before the window's active page is known each keep their own address.
     for tab in restore {
-        if crate::features::tabs::new_tab(window) && !tab.url.is_empty() {
-            crate::features::navigation::open(
+        if tab.url.is_empty() {
+            crate::features::tabs::new_tab(window);
+        } else {
+            crate::features::tabs::new_tab_with(
                 window,
                 crate::spaces::restored_url(&tab.url, &start),
             );
@@ -1891,9 +1893,7 @@ unsafe fn appbar_action(window: HWND, hit: AppbarHit) {
             } else {
                 "chrome://settings/manageProfile"
             };
-            if crate::features::tabs::new_tab(window) {
-                crate::features::navigation::open(window, url);
-            }
+            crate::features::tabs::new_tab_with(window, url);
         }
         AppbarHit::Tab(index) => {
             crate::features::tabs::activate_tab(window, index);
@@ -1926,9 +1926,7 @@ unsafe fn appbar_action(window: HWND, hit: AppbarHit) {
                 "https://docs.google.com/",
                 "https://keep.google.com/",
             ];
-            if crate::features::tabs::new_tab(window) {
-                crate::features::navigation::open(window, URLS[index]);
-            }
+            crate::features::tabs::new_tab_with(window, URLS[index]);
         }
         AppbarHit::Space(index) | AppbarHit::MenuSpace(index) => {
             close_menu(window);
@@ -2446,6 +2444,17 @@ pub(crate) fn rivet_windows() -> Vec<HWND> {
     })
 }
 
+/// `rivet_windows`, or none while the record of windows is being changed: the browser's paint and
+/// layout, which ask for it, may run inside such a change.
+pub(crate) fn rivet_windows_now() -> Vec<HWND> {
+    APPBARS.with(|appbars| {
+        appbars
+            .try_borrow()
+            .map(|appbars| appbars.keys().map(|window| *window as HWND).collect())
+            .unwrap_or_default()
+    })
+}
+
 /// Traces what kind of window `window` is, read only on a worker thread: its title, rect and the
 /// class names near its `HWNDMessageHandler`. For a new window that holds a page but is not a
 /// browser view's.
@@ -2500,7 +2509,10 @@ pub(crate) unsafe fn browser_lookup_step(window: HWND) -> &'static str {
     if view.is_null() {
         return "the content window belongs to no browser view";
     }
-    if (*(view.cast::<u8>().add(tabs.browser_in_view) as *const *mut u8)).is_null() {
+    let Some(field) = crate::features::tabs::browser_field() else {
+        return "where the browser view holds its browser is not known yet";
+    };
+    if crate::chromium::memory::read_word(view as usize + field).unwrap_or(0) == 0 {
         return "the browser view holds no browser";
     }
     "the browser was found"
@@ -4288,6 +4300,7 @@ unsafe fn handle(window: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> 
             crate::features::widgets::forget(window);
             crate::side_rail::forget(window);
             crate::features::mini_window::forget(window);
+            crate::features::look::forget(window);
             LAYOUT_DPI.with(|layouts| layouts.borrow_mut().remove(&(window as isize)));
             let key = wide(ORIGINAL_PROC);
             let original = GetPropW(window, key.as_ptr());
@@ -4365,6 +4378,10 @@ unsafe fn handle(window: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> 
             timed(Counter::ListMicros, || {
                 crate::features::tab_list::tick(window)
             });
+            // An address opened before the window's active page was known opens once it is, and a
+            // Mini Window link's tab pops out once the tab list is known.
+            crate::features::navigation::open_waiting(window);
+            crate::features::link_rules::pop_out_waiting(window);
             timed(Counter::FollowMicros, || {
                 crate::features::command_bar::tick(window);
                 // An extension page may load into the browser's side panel some time after the
@@ -4407,9 +4424,11 @@ unsafe fn handle(window: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> 
                         // browser's own new tab page is never shown in the app window first.
                         Some("new") => {
                             let address = text.trim().trim_start_matches("new").trim();
-                            crate::features::tabs::new_tab(window)
-                                && (address.is_empty()
-                                    || crate::features::navigation::open(window, address))
+                            if address.is_empty() {
+                                crate::features::tabs::new_tab(window)
+                            } else {
+                                crate::features::tabs::new_tab_with(window, address).is_some()
+                            }
                         }
                         Some("activate") => crate::features::tabs::activate_tab(window, index),
                         Some("close") => crate::features::tabs::close_tab(window, index),

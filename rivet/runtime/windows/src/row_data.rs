@@ -256,6 +256,49 @@ pub fn signed_rows(store: &std::path::Path, key: Option<&str>) -> (TableRows, St
     }
 }
 
+/// The module loaded in this process, as the browser that `executable` starts.
+pub struct LoadedModule<'a> {
+    pub executable: &'a str,
+    pub version: [u16; 4],
+    pub fingerprint: rivet_platform_windows::local_rows::Fingerprint,
+}
+
+/// The row Rivet made on this computer for the loaded module, from `store`. Such a row is not
+/// signed, so it is taken only from Rivet's own folder of made rows, only when it was made by
+/// `maker`, the Rivet build this runtime belongs to, and only for a module with the loaded one's
+/// version and fingerprint. Any failure leaves it out and says why.
+pub fn local_rows(
+    store: &std::path::Path,
+    loaded: &LoadedModule,
+    maker: &str,
+) -> (TableRows, String) {
+    use rivet_platform_windows::{hold, local_rows};
+    let row = match local_rows::row_for_loaded(
+        store,
+        loaded.executable,
+        loaded.version,
+        loaded.fingerprint,
+        maker,
+    ) {
+        Ok(row) => row,
+        Err(why) => return (TableRows::default(), format!("no local row: {why}")),
+    };
+    let rows = table_rows(&serde_json::json!({ "rows": [row] }));
+    // The row must read as the loaded build, whatever the file around it said.
+    let fits = rows.builds.len() == 1
+        && rows.builds[0].version == loaded.version
+        && hold::module_of(loaded.executable)
+            .is_some_and(|module| rows.builds[0].module.eq_ignore_ascii_case(module));
+    if fits {
+        (rows, "a row made on this computer".to_owned())
+    } else {
+        (
+            TableRows::default(),
+            format!("local row refused {:?}", rows.refused),
+        )
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -366,6 +409,51 @@ mod tests {
             .find(|row| row.browser == shipped.browser && row.version == shipped.version)
             .unwrap();
         assert!(first.omnibox.is_some());
+        // The security chip's own part does not make up for the address bar functions, which
+        // hold the chip's functions as well.
+        let mut chip_only = shipped.to_row();
+        chip_only.as_object_mut().unwrap().remove("omnibox");
+        chip_only["page_info"] = json!({
+            "security_level": ["0x1000", "5657"],
+            "show_dialog": ["0x2000", "4157"],
+        });
+        let chip_only: &'static builds::Build =
+            Box::leak(Box::new(builds::Build::from_row(&chip_only).unwrap()));
+        assert_eq!(chip_only.page_info.unwrap().show_dialog.0, 0x2000);
+        assert!(!builds::in_order(vec![chip_only], builds::compiled())
+            .iter()
+            .any(|row| std::ptr::eq(*row, chip_only)));
+        // A row with the suggestions' and the chip's own parts has as many parts, and comes first.
+        let mut own = shipped.to_row();
+        own.as_object_mut().unwrap().remove("omnibox");
+        own["page_info"] = json!({
+            "security_level": ["0x1000", "5657"],
+            "show_dialog": ["0x2000", "4157"],
+        });
+        own["suggest"] = json!({
+            "browser_context": ["0x3000", "5657"],
+            "classifier_for_profile": ["0x3100", "5657"],
+            "classifier_controller": "0x8",
+            "classifier_scheme": "0x10",
+            "input_new": ["0x3200", "5657"],
+            "input_page_argument": "0x2",
+            "input_drop": ["0x3300", "5657"],
+            "input_prevent_inline": "0x1b0",
+            "input_omit_asynchronous": "0x1b3",
+            "start": ["0x3400", "5657"],
+            "controller_published_result": "0x648",
+            "match_size": "0x690",
+            "match_destination": "0x68",
+            "match_contents": "0x2a0",
+            "match_description": "0x2d0",
+        });
+        let own: &'static builds::Build =
+            Box::leak(Box::new(builds::Build::from_row(&own).unwrap()));
+        assert_eq!(own.suggest.unwrap().input_page_argument, 2);
+        assert!(std::ptr::eq(
+            builds::in_order(vec![own], builds::compiled())[0],
+            own
+        ));
         // A signed row with as many parts still comes first.
         let same: &'static builds::Build = Box::leak(Box::new(
             builds::Build::from_row(&shipped.to_row()).unwrap(),
@@ -391,7 +479,10 @@ mod tests {
             assert_eq!(read.to_row(), row, "{} {:?}", build.browser, build.version);
             assert_eq!(read.version, build.version);
             assert_eq!(read.toolbar.get_color, build.toolbar.get_color);
-            assert_eq!(read.layout.on_paint_prologue, build.layout.on_paint_prologue);
+            assert_eq!(
+                read.layout.on_paint_prologue,
+                build.layout.on_paint_prologue
+            );
             assert_eq!(read.layout.caption_ink_ids, build.layout.caption_ink_ids);
         }
     }
@@ -414,13 +505,305 @@ mod tests {
         let mut row = builds::CHROME.to_row();
         for (part, key) in [
             ("layout", "frame_browser_window_offset"),
+            ("layout", "view_bounds_offset"),
             ("toolbar", "get_widget_slot"),
+            ("toolbar", "widget_for_window"),
         ] {
             row[part].as_object_mut().unwrap().remove(key);
         }
         let build = builds::Build::from_row(&row).expect("a row without window offsets reads");
         assert_eq!(build.layout.frame_browser_window_offset, None);
+        assert_eq!(build.layout.view_bounds_offset, None);
         assert_eq!(build.toolbar.get_widget_slot, None);
+        assert_eq!(build.toolbar.widget_for_window, None);
+        // Before the view walk has run, such a row knows no view fields yet, and no layout reads a
+        // view's bounds by a guessed offset.
+        assert_eq!(crate::features::app_window::view_fields(&build), None);
+    }
+
+    #[test]
+    fn nfr6_a_row_without_the_tab_getters_is_not_blocked() {
+        // The browser, its tab strip model and the active page are learned from the window's live
+        // objects, and the tabs are counted with GetWebContentsAt, so a row may leave these out.
+        let mut row = builds::CHROME.to_row();
+        for (part, key) in [
+            ("tabs", "browser_in_view"),
+            ("tabs", "get_tab_model"),
+            ("tabs", "tab_count"),
+            ("tabs", "active_web_contents"),
+            ("navigation", "active_web_contents"),
+            ("side_panel", "browser_offset"),
+        ] {
+            row[part].as_object_mut().unwrap().remove(key);
+        }
+        let build = builds::Build::from_row(&row).expect("a row without the tab getters reads");
+        assert_eq!(build.tabs.browser_in_view, None);
+        assert_eq!(build.tabs.get_tab_model, None);
+        assert_eq!(build.tabs.tab_count, None);
+        assert_eq!(build.tabs.active_web_contents, None);
+        assert_eq!(build.navigation.active_web_contents, None);
+        assert_eq!(build.side_panel.browser_offset, None);
+        // A row that has them keeps them, written as addresses.
+        assert_eq!(
+            builds::CHROME.to_row()["tabs"]["get_tab_model"]
+                .as_str()
+                .map(|text| &text[..2]),
+            Some("0x")
+        );
+    }
+
+    #[test]
+    fn nfr6_a_row_without_the_frame_table_or_hwnd_for_view_is_not_blocked() {
+        // The frame view's class table is read from the window's live frame view and a view's
+        // window is told by its widget, so a row and its frame entry may leave them out.
+        let mut row = builds::EDGE.to_row();
+        row["layout"]
+            .as_object_mut()
+            .unwrap()
+            .remove("frame_vtable");
+        let build = builds::Build::from_row(&row).expect("a row without the frame table reads");
+        assert_eq!(build.layout.frame_vtable, None);
+        let mut frame = frame();
+        for key in [
+            "frame_view_vtable",
+            "hwnd_for_view",
+            "hwnd_for_view_prologue",
+        ] {
+            frame.as_object_mut().unwrap().remove(key);
+        }
+        let rows = table_rows(&json!({"rows": [{"frame": frame, "build": row}]}));
+        assert!(rows.refused.is_empty(), "{:?}", rows.refused);
+        assert_eq!(rows.frames[0].frame_view_vtable, None);
+        assert_eq!(rows.frames[0].hwnd_for_view, None);
+    }
+
+    /// Code that gives each function bytes made from its address, in the form a made row writes.
+    struct MadeCode;
+
+    impl rivet_platform_windows::row_make::Code for MadeCode {
+        fn bytes(
+            &self,
+            rva: u32,
+            _how: rivet_platform_windows::row_make::Bytes,
+        ) -> Result<Vec<u8>, String> {
+            let mut bytes = vec![0x56, 0x57];
+            bytes.extend(rva.to_le_bytes());
+            Ok(bytes)
+        }
+    }
+
+    /// What the finder might find in one build: with `all`, every value a description could read;
+    /// else only the values without a switch, as on a build whose features are not described yet.
+    fn found_in_one_build(all: bool) -> rivet_platform_windows::row_find::Found {
+        use rivet_platform_windows::{row_features, row_make};
+        let mut found = rivet_platform_windows::row_find::Found::default();
+        let mut next = 0x0100_0000u64;
+        for field in row_make::FIELDS {
+            let findable = matches!(
+                field.kind,
+                row_make::Kind::Address
+                    | row_make::Kind::Value
+                    | row_make::Kind::Optional
+                    | row_make::Kind::Function(_)
+            );
+            let wanted = findable && (all || row_features::feature_of(field.path).is_none());
+            if wanted {
+                let value = match field.kind {
+                    row_make::Kind::Value => 0x58,
+                    _ => next,
+                };
+                found.values.insert(field.path.to_owned(), value);
+                next += 0x100;
+            }
+        }
+        found.values.insert("frame.client_view_slot".into(), 0x73);
+        found
+            .values
+            .insert("frame.client_view_bounds".into(), 0x0300_0000);
+        found
+    }
+
+    /// Every path of a row's objects, down to a value that is not an object.
+    fn paths(value: &Value, prefix: &str, out: &mut Vec<String>) {
+        match value.as_object() {
+            Some(object) if !object.is_empty() => {
+                for (key, item) in object {
+                    let path = match prefix {
+                        "" => key.clone(),
+                        _ => format!("{prefix}.{key}"),
+                    };
+                    paths(item, &path, out);
+                }
+            }
+            _ => out.push(prefix.to_owned()),
+        }
+    }
+
+    #[test]
+    fn nfr6_a_row_made_from_one_build_alone_reads_in_this_runtime() {
+        use rivet_platform_windows::{row_features, row_make};
+        let identity = row_make::Identity {
+            browser: "Microsoft Edge".into(),
+            module: "msedge.dll".into(),
+            version: [157, 0, 4341, 60],
+        };
+        for all in [false, true] {
+            let made = row_make::assemble(&identity, &found_in_one_build(all), &MadeCode)
+                .unwrap_or_else(|error| panic!("all {all}: {error}"));
+            let rows = table_rows(&json!({"rows": [made.row.clone()]}));
+            assert!(rows.refused.is_empty(), "all {all}: {:?}", rows.refused);
+            let build = rows.builds[0];
+            assert_eq!(build.version, [157, 0, 4341, 60]);
+            assert_eq!(rows.frames[0].version, "157.0.4341.60");
+            assert_eq!(rows.frames[0].client_view_slot, 0x73);
+            assert!(build.navigation.supported && build.tabs.supported);
+            // No description reads these facts of a build yet, so their features are off.
+            assert!(!build.split.supported);
+            assert!(!build.side_panel.supported);
+            assert!(!build.layout.provider_verified);
+            assert!(build.toolbar.dev.colours.is_empty());
+            // The second page view is always there, and a Rivet window can place its pages.
+            let part = build
+                .app_window
+                .as_ref()
+                .expect("a made row has the page view");
+            assert!(crate::features::app_window::parts_off(part, &[]).is_some());
+            assert_eq!(part.web_view_size, 0x58);
+            assert_eq!(build.tabs.new_tab_prologue.len(), 6);
+            assert!(!build.tabs.new_tab_takes_address);
+            // The suggestions use the browser's own autocomplete, so the older part is not made.
+            assert!(build.omnibox.is_none(), "all {all}");
+            assert_eq!(build.suggest.is_some(), all);
+            assert_eq!(build.page_info.is_some(), all);
+            assert_eq!(build.page_tools.is_some(), all);
+            assert_eq!(build.bubble_anchor.is_some(), all);
+            assert_eq!(part.detach.is_some(), all);
+            assert_eq!(part.feature_impl.is_some(), all);
+            assert_eq!(part.request_focus.is_some(), all);
+            assert_eq!(build.tabs.groups, all);
+            if !all {
+                assert!(
+                    crate::features::app_window::parts_absent(part).len() == 3,
+                    "the optional app window parts are off"
+                );
+            }
+            // The made row names every field this runtime reads, and no other, but the values
+            // the runtime finds in the browser's memory.
+            let read_again = build.to_row();
+            let mut want = Vec::new();
+            paths(&read_again, "", &mut want);
+            let mut made_paths = Vec::new();
+            paths(&made.row["build"], "", &mut made_paths);
+            for path in &want {
+                if !made_paths.contains(path)
+                    && !row_features::is_reflected(path)
+                    && row_features::left_out_why(&made.row["build"], path).is_none()
+                {
+                    panic!("all {all}: the made row has no {path}");
+                }
+            }
+            for path in &made_paths {
+                assert!(
+                    want.contains(path),
+                    "all {all}: {path} is no field of a row"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn nfr6_a_row_made_on_this_computer_is_read_only_for_its_own_module_and_rivet() {
+        use rivet_platform_windows::{local_rows, row_make};
+        let version = [158, 0, 4400, 12];
+        let identity = row_make::Identity {
+            browser: "Microsoft Edge".into(),
+            module: "msedge.dll".into(),
+            version,
+        };
+        let made = row_make::assemble(&identity, &found_in_one_build(true), &MadeCode).unwrap();
+        let fingerprint = local_rows::Fingerprint {
+            link_time: 0x6543_2100,
+            image_size: 0x0f00_0000,
+            checksum: 0x0123_4567,
+        };
+        let stored = local_rows::Stored {
+            format: local_rows::FORMAT,
+            maker: "this".into(),
+            browser: identity.browser.clone(),
+            module: identity.module.clone(),
+            version,
+            fingerprint,
+            file_size: 1000,
+            made_at: 1,
+            row: Some(made.row.clone()),
+            failed: None,
+        };
+        let root = rivet_core::paths::TestDir::new("rivet-rows-local");
+        let store = root.join("local");
+        local_rows::write(&store, "msedge.exe", &stored).unwrap();
+        let loaded = LoadedModule {
+            executable: "msedge.exe",
+            version,
+            fingerprint,
+        };
+        let (rows, note) = local_rows(&store, &loaded, "this");
+        assert_eq!(rows.builds.len(), 1, "{note}");
+        assert_eq!(rows.builds[0].version, version);
+        assert_eq!(rows.frames[0].version, "158.0.4400.12");
+        assert_eq!(note, "a row made on this computer");
+
+        let refused = |store: &std::path::Path, loaded: &LoadedModule, maker: &str| {
+            let (rows, note) = local_rows(store, loaded, maker);
+            assert!(rows.builds.is_empty() && rows.frames.is_empty(), "{note}");
+            note
+        };
+        // Another module of the same version: an update, or a file someone put in its place.
+        let other_module = LoadedModule {
+            fingerprint: local_rows::Fingerprint {
+                link_time: 0x6543_2101,
+                ..fingerprint
+            },
+            ..loaded
+        };
+        assert!(refused(&store, &other_module, "this").contains("another module file"));
+        // Another build of Rivet, another version, another browser and another folder.
+        assert!(refused(&store, &loaded, "another").contains("another build of Rivet"));
+        let other_version = LoadedModule {
+            version: [158, 0, 4400, 13],
+            ..loaded
+        };
+        assert!(refused(&store, &other_version, "this").contains("none was made"));
+        let other_browser = LoadedModule {
+            executable: "chrome.exe",
+            ..loaded
+        };
+        assert!(refused(&store, &other_browser, "this").contains("none was made"));
+        assert!(refused(&root.join("elsewhere"), &loaded, "this").contains("none was made"));
+        // A file whose row names another build than the file says is not read.
+        let mut swapped = stored.clone();
+        swapped.version = [158, 0, 4400, 13];
+        local_rows::write(&store, "msedge.exe", &swapped).unwrap();
+        assert!(refused(&store, &other_version, "this").contains("names another build"));
+    }
+
+    #[test]
+    fn nfr6_a_row_made_on_this_computer_comes_after_every_verified_row() {
+        // The rows are tried in order, so a verified row of the same build is the one that is used.
+        let local: &'static builds::Build = Box::leak(Box::new(
+            builds::Build::from_row(&builds::CHROME_157_38.to_row()).unwrap(),
+        ));
+        let mut order = builds::in_order(Vec::new(), builds::compiled());
+        order.push(local);
+        let first = order
+            .iter()
+            .position(|row| {
+                row.browser == local.browser
+                    && row.module == local.module
+                    && row.version == local.version
+            })
+            .unwrap();
+        assert!(std::ptr::eq(order[first], &builds::CHROME_157_38));
+        assert!(std::ptr::eq(*order.last().unwrap(), local));
     }
 
     #[test]

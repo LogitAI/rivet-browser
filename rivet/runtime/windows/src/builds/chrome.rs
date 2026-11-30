@@ -33,6 +33,8 @@ const DEV_CHROME_156: DevMode = DevMode {
 
 pub static CHROME: Build = Build {
     omnibox: None,
+    suggest: None,
+    page_info: None,
     page_tools: None,
     bubble_anchor: None,
     screen_origin: None,
@@ -45,7 +47,7 @@ pub static CHROME: Build = Build {
         dev: DEV_CHROME_156,
         get_color: 0x04AA24F0,
         content_window_for_hwnd: 0x00D5_64A0, // ?GetContentWindowForHWND@DesktopWindowTreeHostWin@views@@SAPEAVWindow@aura@@PEAUHWND__@@@Z
-        widget_for_window: 0x0315_C7C0, // ?GetWidgetForNativeView@Widget@views@@SAPEAV12@PEAVWindow@aura@@@Z
+        widget_for_window: Some(0x0315_C7C0), // ?GetWidgetForNativeView@Widget@views@@SAPEAV12@PEAVWindow@aura@@@Z
         skip: "",
         toolbar_layout: ABSENT,
     },
@@ -53,13 +55,16 @@ pub static CHROME: Build = Build {
         supported: true,
         content_window_for_hwnd: 0x00D5_64A0, // ?GetContentWindowForHWND@DesktopWindowTreeHostWin@views@@SAPEAVWindow@aura@@PEAUHWND__@@@Z
         browser_view_for_window: 0x0BC8_1E10, // ?GetBrowserViewForNativeWindow@BrowserView@@SAPEAV1@PEAVWindow@aura@@@Z
-        active_web_contents: 0x0BC8_2340, // ?GetActiveWebContents@BrowserView@@QEAAPEAVWebContents@content@@XZ
+        active_web_contents: Some(0x0BC8_2340), // ?GetActiveWebContents@BrowserView@@QEAAPEAVWebContents@content@@XZ
         gurl_from_text: 0x042B_C7A0, // ??0GURL@@QEAA@V?$basic_string_view@DU?$char_traits@D@__Cr@std@@@__Cr@std@@@Z
         gurl_wide: false,
-        gurl_empty: 0x0588_DF10,           // ??0GURL@@QEAA@XZ
-        gurl_drop: 0x03E0_01F0,            // ??1GURL@@QEAA@XZ
-        open_url_params: 0x072E_8660, // ??0OpenURLParams@content@@QEAA@AEBVGURL@@AEBUReferrer@1@W4WindowOpenDisposition@@W4PageTransition@ui
-        open_url_params_drop: 0x0204_54C0, // ??1OpenURLParams@content@@QEAA@XZ
+        gurl_empty: 0x0588_DF10,                 // ??0GURL@@QEAA@XZ
+        gurl_drop: 0x03E0_01F0,                  // ??1GURL@@QEAA@XZ
+        open_url_params: Some(0x072E_8660), // ??0OpenURLParams@content@@QEAA@AEBVGURL@@AEBUReferrer@1@W4WindowOpenDisposition@@W4PageTransition@ui
+        open_url_params_drop: Some(0x0204_54C0), // ??1OpenURLParams@content@@QEAA@XZ
+        get_controller: None,
+        load_url: None,
+        add_tab_at: None,
         open_url: 0x0366_BC50, // ?OpenURL@WebContentsImpl@content@@UEAAPEAVWebContents@2@AEBUOpenURLParams@2@V?$OnceCallback@$$A6AXAE
         signatures: &[
             (0x00D5_64A0, &[0x56, 0x48, 0x83, 0xec, 0x20, 0xe8]),
@@ -83,11 +88,11 @@ pub static CHROME: Build = Build {
         supported: true,
         content_window_for_hwnd: 0x00D5_64A0, // ?GetContentWindowForHWND@DesktopWindowTreeHostWin@views@@SAPEAVWindow@aura@@PEAUHWND__@@@Z
         browser_view_for_window: 0x0BC8_1E10, // ?GetBrowserViewForNativeWindow@BrowserView@@SAPEAV1@PEAVWindow@aura@@@Z
-        active_web_contents: 0x0BC8_2340, // ?GetActiveWebContents@BrowserView@@QEAAPEAVWebContents@content@@XZ
-        browser_in_view: 0x560,
+        active_web_contents: Some(0x0BC8_2340), // ?GetActiveWebContents@BrowserView@@QEAAPEAVWebContents@content@@XZ
+        browser_in_view: Some(0x560),
         groups: true,
-        get_tab_model: 0x04FB_01F0, // ?Client@WebLocalFrameImpl@blink@@UEBAPEAVWebLocalFrameClient@2@XZ
-        tab_count: 0x0369_CBE0,     // ?count@TabStripModel@@QEBAHXZ
+        get_tab_model: Some(0x04FB_01F0), // ?Client@WebLocalFrameImpl@blink@@UEBAPEAVWebLocalFrameClient@2@XZ
+        tab_count: Some(0x0369_CBE0),     // ?count@TabStripModel@@QEBAHXZ
         tab_at: 0x0311_22A0, // ?GetWebContentsAt@TabStripModel@@QEBAPEAVWebContents@content@@H@Z
         tab_object: ABSENT,
         tab_collection: 0,
@@ -221,7 +226,7 @@ pub static CHROME: Build = Build {
     side_panel: SidePanel {
         supported: true,
         side_panel_vtable: 0x0FE6_7CA8, // .weak.??_7SidePanel@@6BLayerDelegate@ui@@@.default.?RejectPromiseOnDestruction@?$CdmPromiseTemplate@
-        browser_offset: 0x560,
+        browser_offset: Some(0x560),
         features_offset: 0xd0,
         features_coordinator: 0x330,
         browser_view_view_vtable: 0x0FE7_BF68, // .weak.??_7BrowserView@@6BLayerDelegate@ui@@@.default.?RejectPromiseOnDestruction@?$CdmPromiseTemplat
@@ -271,8 +276,8 @@ pub static CHROME: Build = Build {
         caption_vtable: 0x0FF0_25C8, // .weak.??_7WindowsCaptionButton@@6BLayerDelegate@ui@@@.default.?RejectPromiseOnDestruction@?$CdmPromi
         caption_paint_slot: 114,
         caption_paint: 0x0313_32A0, // ?PaintButtonContents@WindowsCaptionButton@@UEAAXPEAVCanvas@gfx@@@Z
-        view_bounds_offset: 0x1C8,
-        frame_vtable: 0x0FE7_3E28, // .weak.??_7BrowserFrameViewWin@@6BLayerDelegate@ui@@@.default.?RejectPromiseOnDestruction@?$CdmPromis
+        view_bounds_offset: Some(0x1C8),
+        frame_vtable: Some(0x0FE7_3E28), // .weak.??_7BrowserFrameViewWin@@6BLayerDelegate@ui@@@.default.?RejectPromiseOnDestruction@?$CdmPromis
         on_paint_prologue: &[0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54],
         draw_color_prologue: &[0x48, 0x83, 0xec, 0x38, 0x48, 0x8b],
         get_color_provider_prologue: &[0x56, 0x57, 0x48, 0x83, 0xec, 0x78],
@@ -287,6 +292,8 @@ pub static CHROME: Build = Build {
 /// Google Chrome 156.0.8078.74, filled from that build's own public symbols and instruction bytes.
 pub static CHROME_156_74: Build = Build {
     omnibox: Some(super::omnibox_rows::OMNIBOX_CHROME_156_74),
+    suggest: None,
+    page_info: None,
     page_tools: None,
     bubble_anchor: None,
     screen_origin: None,
@@ -296,6 +303,7 @@ pub static CHROME_156_74: Build = Build {
             0x56, 0x48, 0x83, 0xEC, 0x20, 0x48, 0x89, 0xCE, 0x8B, 0x41, 0x10, 0x85, 0xC0,
         ],
         browser_type: 0x10,
+        feature_outer: None,
         detach: Some(0x09FB8750),
         detach_prologue: &[
             0x56, 0x57, 0x53, 0x48, 0x83, 0xEC, 0x40, 0x48, 0x89, 0xD6, 0x48, 0x8B, 0x05, 0xDF,
@@ -361,7 +369,7 @@ pub static CHROME_156_74: Build = Build {
         dev: DEV_CHROME_156,
         get_color: 0x0535_9A80,
         content_window_for_hwnd: 0x02F4_6B00, // ?GetContentWindowForHWND@DesktopWindowTreeHostWin@views@@SAPEAVWindow@aura@@PEAUHWND__@@@Z
-        widget_for_window: 0x02F4_8CE0, // ?GetWidgetForNativeView@Widget@views@@SAPEAV12@PEAVWindow@aura@@@Z
+        widget_for_window: Some(0x02F4_8CE0), // ?GetWidgetForNativeView@Widget@views@@SAPEAV12@PEAVWindow@aura@@@Z
         skip: "",
         toolbar_layout: 0x011C_98D0, // ?Layout@ToolbarView@@UEAAXVPassKey@@@Z
     },
@@ -369,13 +377,16 @@ pub static CHROME_156_74: Build = Build {
         supported: true,
         content_window_for_hwnd: 0x02F4_6B00, // ?GetContentWindowForHWND@DesktopWindowTreeHostWin@views@@SAPEAVWindow@aura@@PEAUHWND__@@@Z
         browser_view_for_window: 0x0BAA_79F0, // ?GetBrowserViewForNativeWindow@BrowserView@@SAPEAV1@PEAVWindow@aura@@@Z
-        active_web_contents: 0x0BAA_7F20, // ?GetActiveWebContents@BrowserView@@QEAAPEAVWebContents@content@@XZ
+        active_web_contents: Some(0x0BAA_7F20), // ?GetActiveWebContents@BrowserView@@QEAAPEAVWebContents@content@@XZ
         gurl_from_text: 0x04AA_5180, // ??0GURL@@QEAA@V?$basic_string_view@DU?$char_traits@D@__Cr@std@@@__Cr@std@@@Z
         gurl_wide: false,
-        gurl_empty: 0x054D_1240,           // ??0GURL@@QEAA@XZ
-        gurl_drop: 0x03BA_A460,            // ??1GURL@@QEAA@XZ
-        open_url_params: 0x0700_9CC0, // ??0OpenURLParams@content@@QEAA@AEBVGURL@@AEBUReferrer@1@W4WindowOpenDisposition@@W4PageTransition@ui
-        open_url_params_drop: 0x020C_7F60, // ??1OpenURLParams@content@@QEAA@XZ
+        gurl_empty: 0x054D_1240,                 // ??0GURL@@QEAA@XZ
+        gurl_drop: 0x03BA_A460,                  // ??1GURL@@QEAA@XZ
+        open_url_params: Some(0x0700_9CC0), // ??0OpenURLParams@content@@QEAA@AEBVGURL@@AEBUReferrer@1@W4WindowOpenDisposition@@W4PageTransition@ui
+        open_url_params_drop: Some(0x020C_7F60), // ??1OpenURLParams@content@@QEAA@XZ
+        get_controller: None,
+        load_url: None,
+        add_tab_at: None,
         open_url: 0x081D_4FC0, // ?OpenURL@WebContentsImpl@content@@UEAAPEAVWebContents@2@AEBUOpenURLParams@2@V?$OnceCallback@$$A6AXAE
         signatures: &[
             (0x02F4_6B00, &[0x56, 0x48, 0x83, 0xec, 0x20, 0xe8]),
@@ -399,11 +410,11 @@ pub static CHROME_156_74: Build = Build {
         supported: true,
         content_window_for_hwnd: 0x02F4_6B00, // ?GetContentWindowForHWND@DesktopWindowTreeHostWin@views@@SAPEAVWindow@aura@@PEAUHWND__@@@Z
         browser_view_for_window: 0x0BAA_79F0, // ?GetBrowserViewForNativeWindow@BrowserView@@SAPEAV1@PEAVWindow@aura@@@Z
-        active_web_contents: 0x0BAA_7F20, // ?GetActiveWebContents@BrowserView@@QEAAPEAVWebContents@content@@XZ
-        browser_in_view: 0x560,
+        active_web_contents: Some(0x0BAA_7F20), // ?GetActiveWebContents@BrowserView@@QEAAPEAVWebContents@content@@XZ
+        browser_in_view: Some(0x560),
         groups: true,
-        get_tab_model: 0x04E2_60C0, // ?Client@WebLocalFrameImpl@blink@@UEBAPEAVWebLocalFrameClient@2@XZ
-        tab_count: 0x0345_2D40,     // ?count@TabStripModel@@QEBAHXZ
+        get_tab_model: Some(0x04E2_60C0), // ?Client@WebLocalFrameImpl@blink@@UEBAPEAVWebLocalFrameClient@2@XZ
+        tab_count: Some(0x0345_2D40),     // ?count@TabStripModel@@QEBAHXZ
         tab_at: 0x009C_51D0, // ?GetWebContentsAt@TabStripModel@@QEBAPEAVWebContents@content@@H@Z
         tab_object: ABSENT,
         tab_collection: 0,
@@ -537,7 +548,7 @@ pub static CHROME_156_74: Build = Build {
     side_panel: SidePanel {
         supported: true,
         side_panel_vtable: 0x0FCD_9FB0, // .weak.??_7SidePanel@@6BLayerDelegate@ui@@@.default.?RejectPromiseOnDestruction@?$CdmPromiseTemplate@
-        browser_offset: 0x560,
+        browser_offset: Some(0x560),
         features_offset: 0xd0,
         features_coordinator: 0x330,
         browser_view_view_vtable: 0x0FCE_E270, // .weak.??_7BrowserView@@6BLayerDelegate@ui@@@.default.?RejectPromiseOnDestruction@?$CdmPromiseTemplat
@@ -587,8 +598,8 @@ pub static CHROME_156_74: Build = Build {
         caption_vtable: 0x0FD7_48D0, // .weak.??_7WindowsCaptionButton@@6BLayerDelegate@ui@@@.default.?RejectPromiseOnDestruction@?$CdmPromi
         caption_paint_slot: 114,
         caption_paint: 0x02F2_0040, // ?PaintButtonContents@WindowsCaptionButton@@UEAAXPEAVCanvas@gfx@@@Z
-        view_bounds_offset: 0x1C8,
-        frame_vtable: 0x0FCE_6130, // .weak.??_7BrowserFrameViewWin@@6BLayerDelegate@ui@@@.default.?RejectPromiseOnDestruction@?$CdmPromis
+        view_bounds_offset: Some(0x1C8),
+        frame_vtable: Some(0x0FCE_6130), // .weak.??_7BrowserFrameViewWin@@6BLayerDelegate@ui@@@.default.?RejectPromiseOnDestruction@?$CdmPromis
         on_paint_prologue: &[0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54],
         draw_color_prologue: &[0x48, 0x83, 0xec, 0x38, 0x48, 0x8b],
         get_color_provider_prologue: &[0x48, 0x83, 0xEC, 0x28, 0x48, 0x8B],
@@ -606,6 +617,8 @@ pub static CHROME_156_74: Build = Build {
 /// does not open it.
 pub static CHROME_156_80: Build = Build {
     omnibox: Some(super::omnibox_rows::OMNIBOX_CHROME_156_80),
+    suggest: None,
+    page_info: None,
     page_tools: None,
     bubble_anchor: None,
     screen_origin: None,
@@ -615,6 +628,7 @@ pub static CHROME_156_80: Build = Build {
             0x56, 0x48, 0x83, 0xEC, 0x20, 0x48, 0x89, 0xCE, 0x8B, 0x41, 0x10, 0x85, 0xC0,
         ],
         browser_type: 0x10,
+        feature_outer: None,
         detach: Some(0x09FADA10),
         detach_prologue: &[
             0x56, 0x57, 0x53, 0x48, 0x83, 0xEC, 0x40, 0x48, 0x89, 0xD6, 0x48, 0x8B, 0x05, 0x1F,
@@ -680,7 +694,7 @@ pub static CHROME_156_80: Build = Build {
         dev: DEV_CHROME_156,
         get_color: 0x052B_06D0,
         content_window_for_hwnd: 0x02F9_C1F0, // ?GetContentWindowForHWND@DesktopWindowTreeHostWin@views@@SAPEAVWindow@aura@@PEAUHWND__@@@Z
-        widget_for_window: 0x02F9_E210, // ?GetWidgetForNativeView@Widget@views@@SAPEAV12@PEAVWindow@aura@@@Z
+        widget_for_window: Some(0x02F9_E210), // ?GetWidgetForNativeView@Widget@views@@SAPEAV12@PEAVWindow@aura@@@Z
         skip: "",
         toolbar_layout: 0x0130_94D0, // ?Layout@ToolbarView@@UEAAXVPassKey@@@Z
     },
@@ -688,13 +702,16 @@ pub static CHROME_156_80: Build = Build {
         supported: true,
         content_window_for_hwnd: 0x02F9_C1F0, // ?GetContentWindowForHWND@DesktopWindowTreeHostWin@views@@SAPEAVWindow@aura@@PEAUHWND__@@@Z
         browser_view_for_window: 0x0BAA_3630, // ?GetBrowserViewForNativeWindow@BrowserView@@SAPEAV1@PEAVWindow@aura@@@Z
-        active_web_contents: 0x0BAA_3B60, // ?GetActiveWebContents@BrowserView@@QEAAPEAVWebContents@content@@XZ
+        active_web_contents: Some(0x0BAA_3B60), // ?GetActiveWebContents@BrowserView@@QEAAPEAVWebContents@content@@XZ
         gurl_from_text: 0x0476_5290, // ??0GURL@@QEAA@V?$basic_string_view@DU?$char_traits@D@__Cr@std@@@__Cr@std@@@Z
         gurl_wide: false,
-        gurl_empty: 0x054B_BA70,           // ??0GURL@@QEAA@XZ
-        gurl_drop: 0x03BC_5750,            // ??1GURL@@QEAA@XZ
-        open_url_params: 0x06FF_87B0, // ??0OpenURLParams@content@@QEAA@AEBVGURL@@AEBUReferrer@1@W4WindowOpenDisposition@@W4PageTransition@ui
-        open_url_params_drop: 0x0214_4DD0, // ??1OpenURLParams@content@@QEAA@XZ
+        gurl_empty: 0x054B_BA70,                 // ??0GURL@@QEAA@XZ
+        gurl_drop: 0x03BC_5750,                  // ??1GURL@@QEAA@XZ
+        open_url_params: Some(0x06FF_87B0), // ??0OpenURLParams@content@@QEAA@AEBVGURL@@AEBUReferrer@1@W4WindowOpenDisposition@@W4PageTransition@ui
+        open_url_params_drop: Some(0x0214_4DD0), // ??1OpenURLParams@content@@QEAA@XZ
+        get_controller: None,
+        load_url: None,
+        add_tab_at: None,
         open_url: 0x081C_7A40, // ?OpenURL@WebContentsImpl@content@@UEAAPEAVWebContents@2@AEBUOpenURLParams@2@V?$OnceCallback@$$A6AXAE
         signatures: &[
             (0x02F9_C1F0, &[0x56, 0x48, 0x83, 0xec, 0x20, 0xe8]),
@@ -718,11 +735,11 @@ pub static CHROME_156_80: Build = Build {
         supported: true,
         content_window_for_hwnd: 0x02F9_C1F0, // ?GetContentWindowForHWND@DesktopWindowTreeHostWin@views@@SAPEAVWindow@aura@@PEAUHWND__@@@Z
         browser_view_for_window: 0x0BAA_3630, // ?GetBrowserViewForNativeWindow@BrowserView@@SAPEAV1@PEAVWindow@aura@@@Z
-        active_web_contents: 0x0BAA_3B60, // ?GetActiveWebContents@BrowserView@@QEAAPEAVWebContents@content@@XZ
-        browser_in_view: 0x560,
+        active_web_contents: Some(0x0BAA_3B60), // ?GetActiveWebContents@BrowserView@@QEAAPEAVWebContents@content@@XZ
+        browser_in_view: Some(0x560),
         groups: true,
-        get_tab_model: 0x04BF_5770, // ?Client@WebLocalFrameImpl@blink@@UEBAPEAVWebLocalFrameClient@2@XZ
-        tab_count: 0x0348_14B0,     // ?count@TabStripModel@@QEBAHXZ
+        get_tab_model: Some(0x04BF_5770), // ?Client@WebLocalFrameImpl@blink@@UEBAPEAVWebLocalFrameClient@2@XZ
+        tab_count: Some(0x0348_14B0),     // ?count@TabStripModel@@QEBAHXZ
         tab_at: 0x0045_8950, // ?GetWebContentsAt@TabStripModel@@QEBAPEAVWebContents@content@@H@Z
         tab_object: ABSENT,
         tab_collection: 0,
@@ -856,7 +873,7 @@ pub static CHROME_156_80: Build = Build {
     side_panel: SidePanel {
         supported: true,
         side_panel_vtable: 0x0FCD_4EF0, // .weak.??_7SidePanel@@6BLayerDelegate@ui@@@.default.?RejectPromiseOnDestruction@?$CdmPromiseTemplate@
-        browser_offset: 0x560,
+        browser_offset: Some(0x560),
         features_offset: 0xd0,
         features_coordinator: 0x330,
         browser_view_view_vtable: 0x0FCE_91B0, // .weak.??_7BrowserView@@6BLayerDelegate@ui@@@.default.?RejectPromiseOnDestruction@?$CdmPromiseTemplat
@@ -906,8 +923,8 @@ pub static CHROME_156_80: Build = Build {
         caption_vtable: 0x0FD6_F810, // .weak.??_7WindowsCaptionButton@@6BLayerDelegate@ui@@@.default.?RejectPromiseOnDestruction@?$CdmPromi
         caption_paint_slot: 114,
         caption_paint: 0x0216_2380, // ?PaintButtonContents@WindowsCaptionButton@@UEAAXPEAVCanvas@gfx@@@Z
-        view_bounds_offset: 0x1C8,
-        frame_vtable: 0x0FCE_1070, // .weak.??_7BrowserFrameViewWin@@6BLayerDelegate@ui@@@.default.?RejectPromiseOnDestruction@?$CdmPromis
+        view_bounds_offset: Some(0x1C8),
+        frame_vtable: Some(0x0FCE_1070), // .weak.??_7BrowserFrameViewWin@@6BLayerDelegate@ui@@@.default.?RejectPromiseOnDestruction@?$CdmPromis
         on_paint_prologue: &[0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54],
         draw_color_prologue: &[0x48, 0x83, 0xec, 0x38, 0x48, 0x8b],
         get_color_provider_prologue: &[0x56, 0x57, 0x48, 0x83, 0xEC, 0x78],
@@ -957,6 +974,8 @@ const DEV_CHROME_157_38: DevMode = DevMode {
 /// unverified: no window of this build has been driven yet.
 pub static CHROME_157_38: Build = Build {
     omnibox: Some(super::omnibox_rows::OMNIBOX_CHROME_157_38),
+    suggest: None,
+    page_info: None,
     page_tools: None,
     bubble_anchor: None,
     screen_origin: None,
@@ -966,6 +985,7 @@ pub static CHROME_157_38: Build = Build {
             0x56, 0x48, 0x83, 0xEC, 0x20, 0x48, 0x89, 0xCE, 0x8B, 0x41, 0x10, 0x85, 0xC0,
         ],
         browser_type: 0x10,
+        feature_outer: None,
         detach: Some(0x0A894650),
         detach_prologue: &[
             0x56, 0x57, 0x53, 0x48, 0x83, 0xEC, 0x40, 0x48, 0x89, 0xD6, 0x48, 0x8B, 0x05, 0xDF,
@@ -1031,7 +1051,7 @@ pub static CHROME_157_38: Build = Build {
         dev: DEV_CHROME_157_38,
         get_color: 0x0454_F050,
         content_window_for_hwnd: 0x00E1_3BC0, // ?GetContentWindowForHWND@DesktopWindowTreeHostWin@views@@SAPEAVWindow@aura@@PEAUHWND__@@@Z
-        widget_for_window: 0x0321_2390, // ?GetWidgetForNativeView@Widget@views@@SAPEAV12@PEAVWindow@aura@@@Z
+        widget_for_window: Some(0x0321_2390), // ?GetWidgetForNativeView@Widget@views@@SAPEAV12@PEAVWindow@aura@@@Z
         skip: "",
         toolbar_layout: 0x0119_5EC0, // ?Layout@ToolbarView@@UEAAXVPassKey@@@Z
     },
@@ -1039,13 +1059,16 @@ pub static CHROME_157_38: Build = Build {
         supported: true,
         content_window_for_hwnd: 0x00E1_3BC0, // ?GetContentWindowForHWND@DesktopWindowTreeHostWin@views@@SAPEAVWindow@aura@@PEAUHWND__@@@Z
         browser_view_for_window: 0x0AB8_53E0, // ?GetBrowserViewForNativeWindow@BrowserView@@SAPEAV1@PEAVWindow@aura@@@Z
-        active_web_contents: 0x0AB8_5910, // ?GetActiveWebContents@BrowserView@@QEAAPEAVWebContents@content@@XZ
+        active_web_contents: Some(0x0AB8_5910), // ?GetActiveWebContents@BrowserView@@QEAAPEAVWebContents@content@@XZ
         gurl_from_text: 0x045A_7640, // ??0GURL@@QEAA@V?$basic_string_view@DU?$char_traits@D@__Cr@std@@@__Cr@std@@@Z
         gurl_wide: false,
-        gurl_empty: 0x059C_4BF0,           // ??0GURL@@QEAA@XZ
-        gurl_drop: 0x03EA_2C10,            // ??1GURL@@QEAA@XZ
-        open_url_params: 0x0744_1C10, // ??0OpenURLParams@content@@QEAA@AEBVGURL@@AEBUReferrer@1@W4WindowOpenDisposition@@W4PageTransition@ui
-        open_url_params_drop: 0x0225_DB70, // ??1OpenURLParams@content@@QEAA@XZ
+        gurl_empty: 0x059C_4BF0,                 // ??0GURL@@QEAA@XZ
+        gurl_drop: 0x03EA_2C10,                  // ??1GURL@@QEAA@XZ
+        open_url_params: Some(0x0744_1C10), // ??0OpenURLParams@content@@QEAA@AEBVGURL@@AEBUReferrer@1@W4WindowOpenDisposition@@W4PageTransition@ui
+        open_url_params_drop: Some(0x0225_DB70), // ??1OpenURLParams@content@@QEAA@XZ
+        get_controller: None,
+        load_url: None,
+        add_tab_at: None,
         open_url: 0x085D_FCE0, // ?OpenURL@WebContentsImpl@content@@UEAAPEAVWebContents@2@AEBUOpenURLParams@2@V?$OnceCallback@$$A6AXAE
         signatures: &[
             (0x00E1_3BC0, &[0x56, 0x48, 0x83, 0xEC, 0x20, 0xE8]),
@@ -1069,11 +1092,11 @@ pub static CHROME_157_38: Build = Build {
         supported: true,
         content_window_for_hwnd: 0x00E1_3BC0, // ?GetContentWindowForHWND@DesktopWindowTreeHostWin@views@@SAPEAVWindow@aura@@PEAUHWND__@@@Z
         browser_view_for_window: 0x0AB8_53E0, // ?GetBrowserViewForNativeWindow@BrowserView@@SAPEAV1@PEAVWindow@aura@@@Z
-        active_web_contents: 0x0AB8_5910, // ?GetActiveWebContents@BrowserView@@QEAAPEAVWebContents@content@@XZ
-        browser_in_view: 0x558,
+        active_web_contents: Some(0x0AB8_5910), // ?GetActiveWebContents@BrowserView@@QEAAPEAVWebContents@content@@XZ
+        browser_in_view: Some(0x558),
         groups: true,
-        get_tab_model: 0x0510_76F0, // ?Client@WebLocalFrameImpl@blink@@UEBAPEAVWebLocalFrameClient@2@XZ
-        tab_count: 0x0372_FB60,     // ?count@TabStripModel@@QEBAHXZ
+        get_tab_model: Some(0x0510_76F0), // ?Client@WebLocalFrameImpl@blink@@UEBAPEAVWebLocalFrameClient@2@XZ
+        tab_count: Some(0x0372_FB60),     // ?count@TabStripModel@@QEBAHXZ
         tab_at: 0x031E_A110, // ?GetWebContentsAt@TabStripModel@@QEBAPEAVWebContents@content@@H@Z
         tab_object: ABSENT,
         tab_collection: 0,
@@ -1207,7 +1230,7 @@ pub static CHROME_157_38: Build = Build {
     side_panel: SidePanel {
         supported: true,
         side_panel_vtable: 0x1014_07B0, // .weak.??_7SidePanel@@6BLayerDelegate@ui@@@.default.?RejectPromiseOnDestruction@?$CdmPromiseTemplate@
-        browser_offset: 0x558,
+        browser_offset: Some(0x558),
         features_offset: 0xd0,
         features_coordinator: 0x330,
         browser_view_view_vtable: 0x1016_E590, // .weak.??_7BrowserView@@6BLayerDelegate@ui@@@.default.?RejectPromiseOnDestruction@?$CdmPromiseTemplat
@@ -1257,8 +1280,8 @@ pub static CHROME_157_38: Build = Build {
         caption_vtable: 0x101E_13F0, // .weak.??_7WindowsCaptionButton@@6BLayerDelegate@ui@@@.default.?RejectPromiseOnDestruction@?$CdmPromi
         caption_paint_slot: 113,
         caption_paint: 0x01E3_7DF0, // ?PaintButtonContents@WindowsCaptionButton@@UEAAXPEAVCanvas@gfx@@@Z
-        view_bounds_offset: 0x1C8,
-        frame_vtable: 0x1017_4650, // .weak.??_7BrowserFrameViewWin@@6BLayerDelegate@ui@@@.default.?RejectPromiseOnDestruction@?$CdmPromis
+        view_bounds_offset: Some(0x1C8),
+        frame_vtable: Some(0x1017_4650), // .weak.??_7BrowserFrameViewWin@@6BLayerDelegate@ui@@@.default.?RejectPromiseOnDestruction@?$CdmPromis
         on_paint_prologue: &[0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54],
         draw_color_prologue: &[0x48, 0x83, 0xEC, 0x38, 0x48, 0x8B],
         get_color_provider_prologue: &[0x56, 0x57, 0x48, 0x83, 0xEC, 0x78],
@@ -1274,6 +1297,8 @@ pub static CHROME_157_38: Build = Build {
 /// build's symbols; every other feature stays off until its addresses are verified.
 pub static CHROME_150: Build = Build {
     omnibox: None,
+    suggest: None,
+    page_info: None,
     page_tools: None,
     bubble_anchor: None,
     screen_origin: None,
@@ -1301,8 +1326,8 @@ pub static CHROME_150: Build = Build {
         caption_vtable: 0xef54f58,
         caption_paint_slot: 114,
         caption_paint: 0x1d823e0,
-        view_bounds_offset: 0x1c0,
-        frame_vtable: 0xef32f18,
+        view_bounds_offset: Some(0x1c0),
+        frame_vtable: Some(0xef32f18),
         on_paint_prologue: &[0x56, 0x57, 0x48, 0x83, 0xEC, 0x28, 0x48, 0x89],
         draw_color_prologue: &[0x48, 0x83, 0xEC, 0x38, 0x48, 0x8B],
         get_color_provider_prologue: &[0x56, 0x57, 0x48, 0x83, 0xEC, 0x68],

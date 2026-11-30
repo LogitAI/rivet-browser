@@ -51,8 +51,8 @@ fn fr3_whale_new_tab_hook_is_recorded_with_its_address_argument() {
         nav.gurl_from_text,
         nav.gurl_empty,
         nav.gurl_drop,
-        nav.open_url_params,
-        nav.open_url_params_drop,
+        nav.open_url_params.unwrap_or(ABSENT),
+        nav.open_url_params_drop.unwrap_or(ABSENT),
         nav.open_url,
     ] {
         assert!(nav.signatures.iter().any(|(at, _)| *at == rva), "{rva:#x}");
@@ -167,7 +167,7 @@ fn nfr3_chrome_150_checks_only_the_frame_hooks() {
     assert_ne!(CHROME_150.layout.frame_vtable, CHROME.layout.frame_vtable);
     // Colour ids and View member offsets moved between milestones 150 and 156.
     assert_eq!(CHROME_150.layout.caption_ink_ids, &[1593, 1594, 1595]);
-    assert_eq!(CHROME_150.layout.view_bounds_offset, 0x1C0);
+    assert_eq!(CHROME_150.layout.view_bounds_offset, Some(0x1C0));
 }
 
 #[test]
@@ -190,11 +190,7 @@ fn nfr3_provider_colours_are_only_touched_on_verified_builds() {
 fn nfr3_whale_maps_only_the_frame_hooks() {
     assert_eq!(WHALE.module, "whale.dll");
     assert_eq!(WHALE.version, [5, 39, 412, 57]);
-    assert!(
-        WHALE.tabs.supported
-            && !WHALE.tabs.groups
-            && !WHALE.split.supported
-    );
+    assert!(WHALE.tabs.supported && !WHALE.tabs.groups && !WHALE.split.supported);
     assert!(WHALE.navigation.supported && WHALE.side_panel.supported);
     assert_eq!(WHALE.toolbar.skip, "toolbar");
     // Hooks without a verified address are absent, so their checks fail.
@@ -215,7 +211,7 @@ fn fr2_whale_records_chromium_s_frame_paint() {
     let layout = &WHALE.layout;
     assert_eq!(
         (layout.frame_vtable, layout.on_paint),
-        (0x0FB1_7440, 0x0253_D0E0)
+        (Some(0x0FB1_7440), 0x0253_D0E0)
     );
     assert_eq!(layout.on_paint_slot, 89);
     assert!(layout.on_paint_prologue.len() >= 12);
@@ -227,8 +223,11 @@ fn fr2_whale_records_chromium_s_frame_paint() {
         Some(layout.on_paint_prologue)
     );
     // The vtable slot holds the paint function.
-    let entry = file_bytes(&file, layout.frame_vtable + layout.on_paint_slot * 8, 8)
-        .expect("the vtable is in the file");
+    let table = layout
+        .frame_vtable
+        .expect("Whale's row records the frame table");
+    let entry =
+        file_bytes(&file, table + layout.on_paint_slot * 8, 8).expect("the vtable is in the file");
     let pointer = u64::from_le_bytes(entry.try_into().unwrap()) as usize;
     assert_eq!(pointer - 0x1_8000_0000, layout.on_paint);
 }
@@ -251,20 +250,22 @@ fn nfr3_brave_156_frame_hooks_match_the_installed_build() {
 }
 
 fn check_brave_frame_hooks(brave: &Build) {
-    assert!(
-        brave.tabs.supported
-            && !brave.tabs.groups
-            && brave.navigation.supported
-    );
+    assert!(brave.tabs.supported && !brave.tabs.groups && brave.navigation.supported);
     assert!(!brave.split.supported);
     // The .62 row records no frame paint. The .63 row records Chromium's own.
     if brave.version == BRAVE.version {
         assert_eq!(
             (brave.layout.frame_vtable, brave.layout.on_paint),
-            (ABSENT, ABSENT)
+            (None, ABSENT)
         );
     } else {
-        assert!(brave.layout.frame_vtable != ABSENT && brave.layout.on_paint != ABSENT);
+        assert!(
+            brave
+                .layout
+                .frame_vtable
+                .is_some_and(|table| table != ABSENT)
+                && brave.layout.on_paint != ABSENT
+        );
     }
     let Some(file) = brave_dll(brave) else {
         return;
@@ -432,11 +433,7 @@ fn nfr3_samsung_frame_and_tab_hooks_match_the_installed_build() {
     assert_eq!(SAMSUNG.module, "samsunginternet.dll");
     assert_eq!(SAMSUNG.version, [30, 0, 4, 29]);
     assert_eq!(SAMSUNG.toolbar.skip, "toolbar");
-    assert!(
-        SAMSUNG.tabs.supported
-            && !SAMSUNG.tabs.groups
-            && !SAMSUNG.split.supported
-    );
+    assert!(SAMSUNG.tabs.supported && !SAMSUNG.tabs.groups && !SAMSUNG.split.supported);
     // Nothing outside Chromium is recorded for the frame: no paint and no colours.
     for rva in [
         SAMSUNG.layout.on_paint,
@@ -520,7 +517,10 @@ fn fr3_a_build_with_tabs_checks_only_functions_it_has() {
                     build.module
                 );
             }
-            assert!(build.tabs.browser_in_view >= 0x100);
+            assert!(build
+                .tabs
+                .browser_in_view
+                .is_none_or(|field| field >= 0x100));
         }
     }
     // The Edge row reads the Browser at another offset in the browser view, and not its groups.
@@ -928,9 +928,9 @@ fn nfr3_chromium_157_rows_record_the_members_that_moved() {
     // from each build's instructions, not carried over.
     for build in [&CHROME_157_38, &BRAVE_157_55] {
         let name = build.browser;
-        assert_eq!(build.tabs.browser_in_view, 0x558, "{name}");
-        assert_eq!(build.side_panel.browser_offset, 0x558, "{name}");
-        assert_eq!(build.layout.view_bounds_offset, 0x1C8, "{name}");
+        assert_eq!(build.tabs.browser_in_view, Some(0x558), "{name}");
+        assert_eq!(build.side_panel.browser_offset, Some(0x558), "{name}");
+        assert_eq!(build.layout.view_bounds_offset, Some(0x1C8), "{name}");
         assert_eq!(
             build.layout.frame_browser_window_offset,
             Some(0x338),
@@ -1021,7 +1021,7 @@ fn fr9_whale_split_functions_match_the_installed_build() {
     assert!(!row.supported && row.split_adds_active && row.split_vector_ends_by_pointer);
     assert_eq!(row.set_rounded_corners, ABSENT);
     assert_eq!(row.flex_layout, ABSENT);
-    assert_eq!(WHALE.layout.view_bounds_offset, 0x1C0);
+    assert_eq!(WHALE.layout.view_bounds_offset, Some(0x1C0));
     let Ok(file) = std::fs::read(WHALE_DLL) else {
         return;
     };
@@ -1112,8 +1112,8 @@ fn nfr3_recorded_addresses_lie_inside_a_plausible_image() {
     for build in all() {
         for rva in [
             build.toolbar.get_color,
-            build.layout.frame_vtable,
-            build.tabs.tab_count,
+            build.layout.frame_vtable.unwrap_or(ABSENT),
+            build.tabs.tab_count.unwrap_or(ABSENT),
             build.split.add_to_new_split,
             build.side_panel.show,
             build.navigation.open_url,
@@ -1426,9 +1426,9 @@ fn nfr6_a_views_parent_and_children_are_not_row_values() {
             continue;
         }
         let expected = match build.layout.view_bounds_offset {
-            0x1C8 => (0x198, 0x1A0),
-            0x1C0 => (0x190, 0x198),
-            other => panic!("{} keeps a view's bounds at {other:#x}", build.browser),
+            Some(0x1C8) => (0x198, 0x1A0),
+            Some(0x1C0) => (0x190, 0x198),
+            other => panic!("{} keeps a view's bounds at {other:x?}", build.browser),
         };
         assert_eq!(
             crate::features::app_window::view_fields(build),
