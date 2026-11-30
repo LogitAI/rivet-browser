@@ -6,6 +6,7 @@ use crate::detect::Browser;
 use rivet_platform_windows::background::hidden;
 use rivet_platform_windows::hold;
 use rivet_platform_windows::local_rows::{self, Outcome};
+use rivet_platform_windows::notice;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -142,15 +143,61 @@ pub fn gate(
     }
 }
 
+/// What the notification area says while the build that `browser` loads is prepared.
+pub fn notice_text(browser: &Path) -> String {
+    let executable = browser
+        .file_name()
+        .and_then(|name| name.to_str())
+        .unwrap_or_default();
+    let version = hold::installed_module(browser).map(|(_, version)| version);
+    notice::text(executable, version)
+}
+
+/// [`plan`] for a launch with nothing on screen. `begin` is called once, with what to say, when a
+/// row has to be made, and what it gives is kept until the row is made or could not be. A build
+/// that has its row never calls it.
+pub fn plan_unseen<N>(
+    browser: &Path,
+    held: &Path,
+    now: u64,
+    begin: impl FnOnce(String) -> N,
+) -> Result<hold::Launch, String> {
+    let mut begin = Some(begin);
+    let mut shown = None;
+    // Only making a row says anything, so the first word is the start of the wait.
+    let planned = plan(browser, held, now, &mut |_| {
+        if let Some(begin) = begin.take() {
+            shown = Some(begin(notice_text(browser)));
+        }
+    });
+    drop(shown);
+    planned
+}
+
 /// Opens the session of a saved setup. A refusal of the hold policy comes back as the reason, and
-/// nothing opens in that case, because a window without Rivet's surface is never an answer.
+/// nothing opens in that case, because a window without Rivet's surface is never an answer. The
+/// caller has a window and says what takes time there, with `wait_note`.
 pub fn start(saved: &Saved, root: &Path) -> Result<(), String> {
-    let now = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |elapsed| elapsed.as_secs());
     let held = held_folder(root);
-    // The launcher has no terminal, so what takes time is said by its caller, with `wait_note`.
-    plan(&saved.browser, &held, now, &mut |_| {})?;
+    plan(&saved.browser, &held, unix_now(), &mut |_| {})?;
+    open_session(saved, root)
+}
+
+/// [`start`] for a launcher with no window and no terminal. While a row is made, a notice in the
+/// notification area says so. It shows only when making takes a while and goes when making ends.
+pub fn start_unseen(saved: &Saved, root: &Path) -> Result<(), String> {
+    let held = held_folder(root);
+    plan_unseen(&saved.browser, &held, unix_now(), notice::making)?;
+    open_session(saved, root)
+}
+
+fn unix_now() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |elapsed| elapsed.as_secs())
+}
+
+fn open_session(saved: &Saved, root: &Path) -> Result<(), String> {
     hidden(&mut Command::new(rivet_executable()?))
         .args(session_arguments(
             &saved.browser,
@@ -238,6 +285,28 @@ mod tests {
         assert_eq!(planned, Ok(hold::Launch::Installed { keep: false }));
         assert_eq!(notes, 0);
         assert_eq!(wait_note(&root.join("other.exe")), None);
+    }
+
+    #[test]
+    fn nfr6_a_launch_that_makes_no_row_shows_no_notice() {
+        let root = rivet_core::paths::TestDir::new("rivet-launch-unseen");
+        let mut notices = 0;
+        let planned = plan_unseen(&root.join("other.exe"), &root.join("held"), 1, |_| {
+            notices += 1
+        });
+        assert_eq!(planned, Ok(hold::Launch::Installed { keep: false }));
+        assert_eq!(notices, 0);
+    }
+
+    #[test]
+    fn nfr6_the_notice_of_an_unseen_launch_names_the_browser() {
+        // No such browser is installed here, so there is no version to name.
+        let root = rivet_core::paths::TestDir::new("rivet-launch-notice");
+        assert_eq!(
+            notice_text(&root.join("chrome.exe")),
+            notice::text("chrome.exe", None)
+        );
+        assert!(notice_text(&root.join("chrome.exe")).starts_with("Preparing Rivet for "));
     }
 
     #[test]
