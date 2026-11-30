@@ -552,10 +552,10 @@
       "path": "_tab_at_index",
       "kind": "from",
       "function": "tabs.activate_tab",
-      "steps": [{"callee_nth": 0}],
+      "steps": [{"callee_nth": 0}, {"at_most_bytes": 256}, {"call_sites_least": 32}],
       "source": ["chrome/browser/ui/tabs/tab_strip_model.cc"],
       "tag": "156.0.8078.80",
-      "note": "ActivateTabAt is CHECK(ContainsIndex(index)) and ActivateTab(GetTabAtIndex(index), ...). The tab is ActivateTab's argument, so the call that answers it comes first."
+      "note": "ActivateTabAt is CHECK(ContainsIndex(index)) and ActivateTab(GetTabAtIndex(index), ...). The tab is ActivateTab's argument, so the call that answers it comes first. GetTabAtIndex is one statement, return contents_data_->GetTabAtIndexRecursive(index), so it is small, and tab_strip_model.cc alone calls it in more than fifty places. A build whose ActivateTabAt calls something else first gives a function that is not so, and no value."
     },
     {
       "path": "tabs.tab_at",
@@ -608,46 +608,64 @@
       "path": "tabs.allocate",
       "kind": "from",
       "function": "tabs.new_tab",
-      "steps": [{"most_called_callee": {"lead": 2}}],
+      "steps": [{"most_called_callee": {"lead": 2}}, {"call_sites_least": 50000}],
       "source": ["chrome/browser/ui/browser_commands.cc"],
       "tag": "156.0.8078.80",
-      "note": "chrome::NewTab makes NewTabGroupingUserData with std::make_unique. Of the functions it calls, operator new is called from the most places by far, once __security_check_cookie (named by the PE load config's security cookie) is left out."
+      "note": "chrome::NewTab makes NewTabGroupingUserData with std::make_unique. Of the functions it calls, operator new is called from the most places by far, once __security_check_cookie (named by the PE load config's security cookie) is left out. Every part of Chromium allocates with new or std::make_unique, in tens of thousands of places. A build whose NewTab does not call operator new itself gives a function called from far fewer, and no value."
     },
     {
       "path": "navigation.gurl_drop",
       "kind": "from",
       "function": "tabs.new_tab",
-      "steps": [{"most_called_callee": {"lead": 2, "except": ["tabs.allocate"]}}],
-      "source": ["chrome/browser/ui/browser_commands.cc", "url/gurl.h"],
+      "steps": [{"most_called_callee": {"lead": 2, "except": ["tabs.allocate"]}}, {"calls_itself": true}],
+      "source": ["chrome/browser/ui/browser_commands.cc", "url/gurl.h", "url/gurl.cc"],
       "tag": "156.0.8078.80",
-      "note": "chrome::NewTab passes GURL() temporaries to AddAndReturnTabAt and destroys them. After operator new, GURL::~GURL is the function it calls that is called from the most places."
+      "note": "chrome::NewTab passes GURL() temporaries to AddAndReturnTabAt and destroys them. After operator new, GURL::~GURL is the function it calls that is called from the most places. A GURL owns another GURL, std::unique_ptr<GURL> inner_url_, and GURL::~GURL() = default destroys it, so the destructor calls itself."
+    },
+    {
+      "path": "_gurl_empty_in_new_tab",
+      "kind": "from",
+      "function": "tabs.new_tab",
+      "steps": [{"callee_before": {"function": "navigation.gurl_drop", "back": 2}}, {"fills_this_at_most_bytes": 128}, {"call_sites_least": 500}],
+      "source": ["chrome/browser/ui/browser_commands.cc", "url/gurl.h", "url/gurl.cc"],
+      "tag": "156.0.8078.80",
+      "note": "chrome::NewTab calls AddAndReturnTabAt(browser, GURL(), -1, ...): the GURL() temporary is made right before that call, as its argument, and destroyed right after it, by the first GURL::~GURL call. GURL::GURL() : is_valid_(false) {} only gives the members their first values, so it calls nothing and returns its object, and GURL() is written in thousands of places. A build that makes the temporary in place, without a call, has another call there: that function is not so, and this way gives no value."
+    },
+    {
+      "path": "_gurl_empty_beside_drop",
+      "kind": "filler_beside",
+      "beside": "navigation.gurl_drop",
+      "call_sites_least": 500,
+      "at_most_bytes": 128,
+      "source": ["url/gurl.h", "url/gurl.cc"],
+      "tag": "156.0.8078.80",
+      "note": "GURL::GURL() : is_valid_(false) {} only gives the members their first values and returns its object. GURL() is written in thousands of places as a local, a temporary or an argument, and each of those is destroyed in the same function by GURL::~GURL. So it is the much-called function of that shape with most of its call sites beside a call to the destructor. No single caller has to keep the call."
     },
     {
       "path": "navigation.gurl_empty",
-      "kind": "from",
-      "function": "tabs.new_tab",
-      "steps": [{"callee_before": {"function": "navigation.gurl_drop", "back": 2}}],
-      "source": ["chrome/browser/ui/browser_commands.cc", "url/gurl.h"],
+      "kind": "agreed",
+      "values": ["_gurl_empty_in_new_tab", "_gurl_empty_beside_drop"],
+      "source": ["chrome/browser/ui/browser_commands.cc", "url/gurl.h", "url/gurl.cc"],
       "tag": "156.0.8078.80",
-      "note": "chrome::NewTab calls AddAndReturnTabAt(browser, GURL(), -1, ...): the GURL() temporary is made right before that call, as its argument, and destroyed right after it, by the first GURL::~GURL call."
+      "note": "GURL's constructor that takes nothing, read two ways: as the call chrome::NewTab makes for its GURL() argument, and as the much-called filling function that lies beside GURL::~GURL. Each way gives up rather than take a function of another shape, and where both find one they must find the same."
     },
     {
       "path": "tabs.has_group",
       "kind": "trace",
       "texts": ["TabContextMenu_AddToExistingGroup"],
-      "steps": [{"first_callee": true}],
+      "steps": [{"first_callee": true}, {"at_most_bytes": 256}, {"call_sites_least": 16}],
       "source": ["chrome/browser/ui/tabs/tab_strip_model.cc", "chrome/browser/ui/tabs/tab_group_model.cc"],
       "tag": "156.0.8078.80",
-      "note": "ExecuteAddToExistingGroupCommand returns unless group_model_->ContainsTabGroup(group) before it records TabContextMenu_AddToExistingGroup, so ContainsTabGroup is its first call."
+      "note": "ExecuteAddToExistingGroupCommand returns unless group_model_->ContainsTabGroup(group) before it records TabContextMenu_AddToExistingGroup, so ContainsTabGroup is its first call. ContainsTabGroup is one statement, return groups_.contains(id), so it is small, and tab_strip_model.cc and tab_group_model.cc alone call it in nineteen places. A build that calls something else first gives a function that is not so, and no value."
     },
     {
       "path": "navigation.open_url_params_drop",
       "kind": "trace",
       "texts": ["https://sites.google.com/a/chromium.org/dev/administrators/common-problems-and-solutions#network_profile"],
-      "steps": [{"last_callee": true}],
-      "source": ["chrome/browser/ui/views/network_profile_bubble_view.cc", "content/public/browser/page_navigator.cc"],
+      "steps": [{"last_callee": true}, {"calls": "navigation.gurl_drop"}],
+      "source": ["chrome/browser/ui/views/network_profile_bubble_view.cc", "content/public/browser/page_navigator.cc", "content/public/browser/page_navigator.h"],
       "tag": "156.0.8078.80",
-      "note": "NetworkProfileBubbleView::LinkClicked builds OpenURLParams for that address, opens it, updates a pref and closes the widget; the params go out of scope last, so ~OpenURLParams is its last call."
+      "note": "NetworkProfileBubbleView::LinkClicked builds OpenURLParams for that address, opens it, updates a pref and closes the widget; the params go out of scope last, so ~OpenURLParams is its last call. OpenURLParams keeps its address in a GURL url member, and OpenURLParams::~OpenURLParams() = default destroys it, so the destructor calls GURL::~GURL."
     },
     {
       "path": "navigation.get_controller",
