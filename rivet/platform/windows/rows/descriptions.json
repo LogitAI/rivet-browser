@@ -826,13 +826,21 @@
       "note": "WindowFeatureController::SupportsWindowFeature(feature) itself, the function chrome::NewTab asks. At this tag it calls SupportsWindowFeatureImpl(feature, false) and then checks the answer with CanSupportWindowFeature(feature) in a CHECK that release builds keep. A build that keeps the Impl inside it has no Impl of its own to answer, and this function answers in its place."
     },
     {
-      "path": "app_window.feature_outer.browser_type",
+      "path": "_feature_outer_own_type",
       "kind": "this_member",
       "function": "app_window.feature_outer.function",
       "width": 4,
       "source": ["chrome/browser/ui/window_feature_controller/window_feature_controller.h", "chrome/browser/ui/window_feature_controller/window_feature_controller.cc", "chrome/browser/ui/browser_window/public/browser_window_interface.h"],
       "tag": "158.0.8127.88",
       "note": "Only a SupportsWindowFeature that keeps SupportsWindowFeatureImpl inside it reads a member of the controller: the Impl's switch on browser_type_, the only 4-byte member it reads. One that calls the Impl passes the controller on and reads none, so this is found only where the Impl is not a function of its own."
+    },
+    {
+      "path": "app_window.feature_outer.browser_type",
+      "kind": "agreed",
+      "values": ["_feature_outer_own_type", "app_window.browser_type"],
+      "source": ["chrome/browser/ui/window_feature_controller/window_feature_controller.h", "chrome/browser/ui/window_feature_controller/window_feature_controller.cc"],
+      "tag": "158.0.8127.88",
+      "note": "SupportsWindowFeature and SupportsWindowFeatureImpl are members of the same WindowFeatureController, and SupportsWindowFeature passes its own this on to the Impl. So browser_type_ lies at the one offset whichever of the two reads it: SupportsWindowFeature where it keeps the Impl inside it, the Impl where it is a function of its own. Where both read a member, they must read the same one."
     },
     {
       "path": "app_window.detach",
@@ -847,9 +855,10 @@
       "kind": "called_next_after",
       "function": "app_window.detach",
       "called_by_texts": ["Failed to detach tab"],
+      "callers_least": 2,
       "source": ["chrome/browser/ui/tabs/tab_drag_api/desktop_tab_drag_impl/tab_drag_window_adapter_impl.cc", "chrome/browser/ui/tabs/tab_list_bridge.cc", "chrome/browser/ui/views/tabs/dragging/tab_drag_controller.cc"],
       "tag": "156.0.8078.80",
-      "note": "MigrateTabs calls InsertDetachedTabAt with the tab it detached. TabListBridge::MoveTabToWindow and TabDragController::RevertTabAt call InsertDetachedTabAt right after DetachTabAtForInsertion. Of the functions called next after DetachTabAtForInsertion elsewhere, only it is called by MigrateTabs."
+      "note": "MigrateTabs calls InsertDetachedTabAt with the tab it detached. Two other functions, TabListBridge::MoveTabToWindow and TabDragController::RevertTabAt, call InsertDetachedTabAt right after DetachTabAtForInsertion. So it is the function MigrateTabs calls that at least two other callers of DetachTabAtForInsertion call next. A helper that a single caller happens to call next, and MigrateTabs calls too, is not it."
     },
     {
       "path": "_focus_behavior_property",

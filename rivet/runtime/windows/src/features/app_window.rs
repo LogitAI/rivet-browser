@@ -799,10 +799,10 @@ type FeatureOuterFn = unsafe extern "system" fn(*mut u8, u32) -> u8;
 /// `BrowserWindowInterface::TYPE_NORMAL`.
 const TYPE_NORMAL: i32 = 0;
 
-/// What `SupportsWindowFeature` answers on a build that keeps the Impl inside it. `chrome::NewTab`
-/// asks it whether the window has a tab strip before it adds the tab, so an app window says yes
-/// while a new-tab command runs. Every other question keeps the browser's own answer, so layout
-/// still draws no tab strip.
+/// What `SupportsWindowFeature` answers on a build that keeps the Impl inside it, or whose Impl
+/// starts with code a detour cannot copy. `chrome::NewTab` asks it whether the window has a tab
+/// strip before it adds the tab, so an app window says yes while a new-tab command runs. Every
+/// other question keeps the browser's own answer, so layout still draws no tab strip.
 pub(crate) fn outer_feature_answer(
     numbers: Features,
     kind: i32,
@@ -818,9 +818,10 @@ pub(crate) fn outer_feature_answer(
 
 /// Whether a question turns the controller's browser type to a normal window's until the new-tab
 /// command ends: the command asks an app window's controller about its tab strip, and no other
-/// controller is turned. Such a build also keeps `CanSupportWindowFeature` inside the navigation
-/// that places the new tab, which reads the browser type itself and keeps the tab in a window of
-/// normal type. Nothing else reads the controller's copy of the type.
+/// controller is turned. The navigation that places the new tab asks `CanSupportWindowFeature`,
+/// which reads the browser type in the Impl, or in the copy of it such a build keeps inside the
+/// navigation, and keeps the tab in a window of normal type. Only window feature questions read
+/// the controller's copy of the type.
 pub(crate) fn turns_type(
     numbers: Features,
     kind: i32,
@@ -915,8 +916,8 @@ pub(crate) fn install_features() {
         crate::trace::trace("app window features: no recorded image");
         return;
     };
-    // The Impl answers where the build has one. A build that keeps it inside SupportsWindowFeature
-    // is answered there instead.
+    // The Impl answers where the row records it. A row without it, for a build that keeps the Impl
+    // inside SupportsWindowFeature or whose Impl a detour cannot take, is answered there instead.
     let by_impl = (recorded("feature_impl"), recorded("feature_len"));
     let by_outer = (recorded("feature_outer"), recorded("outer_len"));
     let (rva, length, kind, hook, original) = match (by_impl, by_outer) {
