@@ -847,9 +847,10 @@
       "kind": "called_next_after",
       "function": "app_window.detach",
       "called_by_texts": ["Failed to detach tab"],
+      "callers_least": 2,
       "source": ["chrome/browser/ui/tabs/tab_drag_api/desktop_tab_drag_impl/tab_drag_window_adapter_impl.cc", "chrome/browser/ui/tabs/tab_list_bridge.cc", "chrome/browser/ui/views/tabs/dragging/tab_drag_controller.cc"],
       "tag": "156.0.8078.80",
-      "note": "MigrateTabs calls InsertDetachedTabAt with the tab it detached. TabListBridge::MoveTabToWindow and TabDragController::RevertTabAt call InsertDetachedTabAt right after DetachTabAtForInsertion. Of the functions called next after DetachTabAtForInsertion elsewhere, only it is called by MigrateTabs."
+      "note": "MigrateTabs calls InsertDetachedTabAt with the tab it detached. Two other functions, TabListBridge::MoveTabToWindow and TabDragController::RevertTabAt, call InsertDetachedTabAt right after DetachTabAtForInsertion. So it is the function MigrateTabs calls that at least two other callers of DetachTabAtForInsertion call next. A helper that a single caller happens to call next, and MigrateTabs calls too, is not it."
     },
     {
       "path": "_focus_behavior_property",
