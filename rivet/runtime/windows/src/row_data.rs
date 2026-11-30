@@ -256,6 +256,49 @@ pub fn signed_rows(store: &std::path::Path, key: Option<&str>) -> (TableRows, St
     }
 }
 
+/// The module loaded in this process, as the browser that `executable` starts.
+pub struct LoadedModule<'a> {
+    pub executable: &'a str,
+    pub version: [u16; 4],
+    pub fingerprint: rivet_platform_windows::local_rows::Fingerprint,
+}
+
+/// The row Rivet made on this computer for the loaded module, from `store`. Such a row is not
+/// signed, so it is taken only from Rivet's own folder of made rows, only when it was made by
+/// `maker`, the Rivet build this runtime belongs to, and only for a module with the loaded one's
+/// version and fingerprint. Any failure leaves it out and says why.
+pub fn local_rows(
+    store: &std::path::Path,
+    loaded: &LoadedModule,
+    maker: &str,
+) -> (TableRows, String) {
+    use rivet_platform_windows::{hold, local_rows};
+    let row = match local_rows::row_for_loaded(
+        store,
+        loaded.executable,
+        loaded.version,
+        loaded.fingerprint,
+        maker,
+    ) {
+        Ok(row) => row,
+        Err(why) => return (TableRows::default(), format!("no local row: {why}")),
+    };
+    let rows = table_rows(&serde_json::json!({ "rows": [row] }));
+    // The row must read as the loaded build, whatever the file around it said.
+    let fits = rows.builds.len() == 1
+        && rows.builds[0].version == loaded.version
+        && hold::module_of(loaded.executable)
+            .is_some_and(|module| rows.builds[0].module.eq_ignore_ascii_case(module));
+    if fits {
+        (rows, "a row made on this computer".to_owned())
+    } else {
+        (
+            TableRows::default(),
+            format!("local row refused {:?}", rows.refused),
+        )
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -666,6 +709,101 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn nfr6_a_row_made_on_this_computer_is_read_only_for_its_own_module_and_rivet() {
+        use rivet_platform_windows::{local_rows, row_make};
+        let version = [158, 0, 4400, 12];
+        let identity = row_make::Identity {
+            browser: "Microsoft Edge".into(),
+            module: "msedge.dll".into(),
+            version,
+        };
+        let made = row_make::assemble(&identity, &found_in_one_build(true), &MadeCode).unwrap();
+        let fingerprint = local_rows::Fingerprint {
+            link_time: 0x6543_2100,
+            image_size: 0x0f00_0000,
+            checksum: 0x0123_4567,
+        };
+        let stored = local_rows::Stored {
+            format: local_rows::FORMAT,
+            maker: "this".into(),
+            browser: identity.browser.clone(),
+            module: identity.module.clone(),
+            version,
+            fingerprint,
+            file_size: 1000,
+            made_at: 1,
+            row: Some(made.row.clone()),
+            failed: None,
+        };
+        let root = rivet_core::paths::TestDir::new("rivet-rows-local");
+        let store = root.join("local");
+        local_rows::write(&store, "msedge.exe", &stored).unwrap();
+        let loaded = LoadedModule {
+            executable: "msedge.exe",
+            version,
+            fingerprint,
+        };
+        let (rows, note) = local_rows(&store, &loaded, "this");
+        assert_eq!(rows.builds.len(), 1, "{note}");
+        assert_eq!(rows.builds[0].version, version);
+        assert_eq!(rows.frames[0].version, "158.0.4400.12");
+        assert_eq!(note, "a row made on this computer");
+
+        let refused = |store: &std::path::Path, loaded: &LoadedModule, maker: &str| {
+            let (rows, note) = local_rows(store, loaded, maker);
+            assert!(rows.builds.is_empty() && rows.frames.is_empty(), "{note}");
+            note
+        };
+        // Another module of the same version: an update, or a file someone put in its place.
+        let other_module = LoadedModule {
+            fingerprint: local_rows::Fingerprint {
+                link_time: 0x6543_2101,
+                ..fingerprint
+            },
+            ..loaded
+        };
+        assert!(refused(&store, &other_module, "this").contains("another module file"));
+        // Another build of Rivet, another version, another browser and another folder.
+        assert!(refused(&store, &loaded, "another").contains("another build of Rivet"));
+        let other_version = LoadedModule {
+            version: [158, 0, 4400, 13],
+            ..loaded
+        };
+        assert!(refused(&store, &other_version, "this").contains("none was made"));
+        let other_browser = LoadedModule {
+            executable: "chrome.exe",
+            ..loaded
+        };
+        assert!(refused(&store, &other_browser, "this").contains("none was made"));
+        assert!(refused(&root.join("elsewhere"), &loaded, "this").contains("none was made"));
+        // A file whose row names another build than the file says is not read.
+        let mut swapped = stored.clone();
+        swapped.version = [158, 0, 4400, 13];
+        local_rows::write(&store, "msedge.exe", &swapped).unwrap();
+        assert!(refused(&store, &other_version, "this").contains("names another build"));
+    }
+
+    #[test]
+    fn nfr6_a_row_made_on_this_computer_comes_after_every_verified_row() {
+        // The rows are tried in order, so a verified row of the same build is the one that is used.
+        let local: &'static builds::Build = Box::leak(Box::new(
+            builds::Build::from_row(&builds::CHROME_157_38.to_row()).unwrap(),
+        ));
+        let mut order = builds::in_order(Vec::new(), builds::compiled());
+        order.push(local);
+        let first = order
+            .iter()
+            .position(|row| {
+                row.browser == local.browser
+                    && row.module == local.module
+                    && row.version == local.version
+            })
+            .unwrap();
+        assert!(std::ptr::eq(order[first], &builds::CHROME_157_38));
+        assert!(std::ptr::eq(*order.last().unwrap(), local));
     }
 
     #[test]
