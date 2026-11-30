@@ -392,12 +392,11 @@
     },
     {
       "path": "layout.on_paint_slot",
-      "kind": "slot_of",
-      "table": "side_panel.browser_view_view_vtable",
+      "kind": "slot_held",
       "function": "_view_on_paint",
-      "source": ["ui/views/view.h", "chrome/browser/ui/views/frame/browser_view.h", "ui/views/window/client_view.h"],
+      "source": ["ui/views/view.h"],
       "tag": "156.0.8078.80",
-      "note": "The OnPaint slot of every views::View, read where BrowserView keeps View::OnPaint. The same value as _view_on_paint_slot."
+      "note": "The OnPaint slot of every views::View. The same value as _view_on_paint_slot."
     },
     {
       "path": "layout.corner_paint",
@@ -524,12 +523,11 @@
     },
     {
       "path": "_view_on_paint_slot",
-      "kind": "slot_of",
-      "table": "side_panel.browser_view_view_vtable",
+      "kind": "slot_held",
       "function": "_view_on_paint",
-      "source": ["ui/views/view.h", "chrome/browser/ui/views/frame/browser_view.h", "ui/views/window/client_view.h"],
+      "source": ["ui/views/view.h"],
       "tag": "156.0.8078.80",
-      "note": "Neither BrowserView nor views::ClientView overrides OnPaint, so the views::View table of BrowserView holds View::OnPaint in the OnPaint slot of every views::View."
+      "note": "view.h declares OnPaint as a virtual of views::View, whose first base gives every view its class table. Each views class that does not override OnPaint keeps View::OnPaint in that slot of its own table, so every table that holds the function holds it in the OnPaint slot of every views::View, and no one class has to be found."
     },
     {
       "path": "frame.client_view_slot",
