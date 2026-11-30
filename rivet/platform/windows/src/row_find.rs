@@ -197,6 +197,9 @@ pub enum How {
         #[serde(default = "one_caller")]
         callers_least: u32,
     },
+    /// The value that other descriptions of the same fact give, each read from the build another
+    /// way. Every one that is found must give the same value, and at least one must be found.
+    Agreed { values: Vec<String> },
     /// The first class table the one function that uses one of the texts, and every text of
     /// `also`, loads after its first use of the texts: the table of the object the text names, as
     /// a views metadata macro builds a property object from its name and type.
@@ -394,6 +397,7 @@ impl How {
                 function, start, ..
             } => vec![function, start],
             How::MatchAssignRead { function, .. } => vec![function],
+            How::Agreed { values } => values.iter().map(String::as_str).collect(),
         }
     }
 }
@@ -440,6 +444,7 @@ pub fn parse(text: &str) -> Result<Vec<Description>, String> {
                 callers_least,
                 ..
             } => called_by_texts.is_empty() || *callers_least == 0,
+            How::Agreed { values } => values.is_empty(),
             How::ThisMember { width, .. } => !matches!(*width, 1 | 2 | 4 | 8),
             How::Linked {
                 calls,
@@ -1869,6 +1874,16 @@ impl Finder<'_, '_, '_> {
             } => self
                 .called_next_after(function, called_by_texts, *callers_least)
                 .map(u64::from),
+            How::Agreed { values } => {
+                // A way that finds nothing says nothing. The ways that find a value must agree.
+                let mut given = BTreeSet::new();
+                for path in values {
+                    if let Ok(value) = self.value(path) {
+                        given.insert(value);
+                    }
+                }
+                one(&given, "values the descriptions of it give")
+            }
             How::TableAfterText { texts, also } => {
                 self.table_after_text(texts, also).map(u64::from)
             }
@@ -5637,6 +5652,73 @@ mod tests {
         assert!(entry(json!({"callers_least": 0}))
             .unwrap_err()
             .contains("nothing"));
+    }
+
+    #[test]
+    fn nfr6_a_value_two_descriptions_read_is_the_one_they_agree_on() {
+        // 0x101000 uses "Reads" and reads the dword at +0x10 of `this`: `mov eax, [rcx+10h]`.
+        // 0x101100 uses "Other" and reads the one at +0x18. 0x101200 uses "None" and reads none.
+        let bytes = listed(
+            vec![
+                (
+                    0x101000,
+                    code(
+                        0x101000,
+                        &[Piece::Raw(&[0x8B, 0x41, 0x10]), Piece::Lea(0x201000), RET],
+                    ),
+                ),
+                (
+                    0x101100,
+                    code(
+                        0x101100,
+                        &[Piece::Raw(&[0x8B, 0x41, 0x18]), Piece::Lea(0x201100), RET],
+                    ),
+                ),
+                (0x101200, code(0x101200, &[Piece::Lea(0x201200), RET])),
+            ],
+            vec![
+                (0x201000, text("Reads")),
+                (0x201100, text("Other")),
+                (0x201200, text("None")),
+            ],
+        );
+        let pe = PeFile::parse(&bytes).unwrap();
+        let member = |function: &str| How::ThisMember {
+            function: function.into(),
+            width: 4,
+        };
+        let agreed = |values: &[&str]| How::Agreed {
+            values: values.iter().map(|value| (*value).to_owned()).collect(),
+        };
+        let descriptions = [
+            describe("_reads", trace(&["Reads"], &[])),
+            describe("_other", trace(&["Other"], &[])),
+            describe("_none", trace(&["None"], &[])),
+            describe("_inside", member("_reads")),
+            describe("_apart", member("_other")),
+            describe("_nothing", member("_none")),
+            // One way finds the member and the other finds nothing: the value is the one found.
+            describe("one", agreed(&["_nothing", "_inside"])),
+            // The two ways differ, so neither is taken.
+            describe("differ", agreed(&["_inside", "_apart"])),
+            // No way finds a value, and a way without a description counts as none.
+            describe("none", agreed(&["_nothing", "_undescribed"])),
+        ];
+        let found = find(&pe, &descriptions);
+        assert_eq!(found.values["_inside"], 0x10);
+        assert_eq!(found.values["_apart"], 0x18);
+        assert_eq!(found.values["one"], 0x10);
+        assert!(found.not_found["differ"].starts_with("2 values"));
+        assert!(found.not_found["none"].starts_with("no values"));
+        assert_eq!(descriptions[6].how.needs(), ["_nothing", "_inside"]);
+        // The checked-in browser type of SupportsWindowFeature is read both ways.
+        assert_eq!(
+            checked_in_how("app_window.feature_outer.browser_type"),
+            agreed(&["_feature_outer_own_type", "app_window.browser_type"])
+        );
+        let empty = json!({"schema": 1, "values": [{"path": "p", "source": ["x.cc"],
+            "tag": "1.2.3.4", "kind": "agreed", "values": []}]});
+        assert!(parse(&empty.to_string()).unwrap_err().contains("nothing"));
     }
 
     /// How the checked-in descriptions find a value.
