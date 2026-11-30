@@ -136,16 +136,13 @@ pub struct Wanted<'a> {
 /// Every difference refuses it, and the reason says which.
 pub fn check(stored: &Stored, wanted: &Wanted) -> Result<(), String> {
     if stored.format != FORMAT {
-        return Err(format!(
-            "it has format {}, not {FORMAT}",
-            stored.format
-        ));
+        return Err(format!("it has format {}, not {FORMAT}", stored.format));
     }
     if stored.maker != wanted.maker {
         return Err("another build of Rivet made it".to_owned());
     }
-    let module = hold::module_of(wanted.executable)
-        .ok_or("Rivet does not integrate with this browser")?;
+    let module =
+        hold::module_of(wanted.executable).ok_or("Rivet does not integrate with this browser")?;
     if stored.browser != hold::display_name(wanted.executable)
         || !stored.module.eq_ignore_ascii_case(module)
     {
@@ -398,14 +395,10 @@ impl Failure {
 /// Makes the row of one installed module from that file alone: the values the checked-in
 /// descriptions find in it, assembled and then read again by their recipes.
 pub fn make_from_file(executable: &str, module: &Module) -> Result<Value, Failure> {
-    let name = hold::module_of(executable).ok_or_else(|| {
-        Failure::lasting("Rivet does not integrate with this browser".to_owned())
-    })?;
+    let name = hold::module_of(executable)
+        .ok_or_else(|| Failure::lasting("Rivet does not integrate with this browser".to_owned()))?;
     let bytes = std::fs::read(&module.path).map_err(|error| {
-        Failure::passing(format!(
-            "could not read {}: {error}",
-            module.path.display()
-        ))
+        Failure::passing(format!("could not read {}: {error}", module.path.display()))
     })?;
     // An update may have replaced the file since it was measured. The row must be of the measured one.
     let headers = &bytes[..bytes.len().min(HEADERS)];
@@ -747,9 +740,7 @@ mod tests {
     }
 
     /// A maker that counts its calls and gives the row of the module it was asked for.
-    fn counting(
-        calls: &Cell<u32>,
-    ) -> impl Fn(&str, &Module) -> Result<Value, Failure> + '_ {
+    fn counting(calls: &Cell<u32>) -> impl Fn(&str, &Module) -> Result<Value, Failure> + '_ {
         move |executable, module| {
             calls.set(calls.get() + 1);
             Ok(row(
@@ -935,20 +926,17 @@ mod tests {
         let make = counting(&calls);
         let mut notes = Vec::new();
         let mut ensure = |module: &Module, maker: &str| {
-            ensure_module(
-                "chrome.exe",
-                module,
-                &dir,
-                &[],
-                maker,
-                &make,
-                &mut |note| notes.push(note.to_owned()),
-            )
+            ensure_module("chrome.exe", module, &dir, &[], maker, &make, &mut |note| {
+                notes.push(note.to_owned())
+            })
         };
         let first = module(VERSION, PRINT);
         assert!(matches!(
             ensure(&first, "this"),
-            Outcome::Made { version: VERSION, .. }
+            Outcome::Made {
+                version: VERSION,
+                ..
+            }
         ));
         assert_eq!(ensure(&first, "this"), Outcome::Reused(VERSION));
         assert_eq!(ensure(&first, "this"), Outcome::Reused(VERSION));
@@ -1000,10 +988,7 @@ mod tests {
         assert!(!row_file(&dir, "chrome.exe", VERSION).exists());
         // Even with a local row in the store, the verified one is the answer.
         write(&dir, "chrome.exe", &stored(VERSION)).unwrap();
-        assert_eq!(
-            step(true, &lookup(&dir, &wanted("this"))),
-            Step::Verified
-        );
+        assert_eq!(step(true, &lookup(&dir, &wanted("this"))), Step::Verified);
     }
 
     #[test]
@@ -1069,8 +1054,15 @@ mod tests {
         };
         let first = module(VERSION, PRINT);
         for _ in 0..2 {
-            let outcome =
-                ensure_module("chrome.exe", &first, &dir, &[], "this", &unreadable, &mut |_| {});
+            let outcome = ensure_module(
+                "chrome.exe",
+                &first,
+                &dir,
+                &[],
+                "this",
+                &unreadable,
+                &mut |_| {},
+            );
             assert!(!outcome.has_row());
         }
         assert_eq!(calls.get(), 2);
@@ -1085,7 +1077,15 @@ mod tests {
                 ..PRINT
             },
         );
-        ensure_module("chrome.exe", &replaced, &dir, &[], "this", &unreadable, &mut |_| {});
+        ensure_module(
+            "chrome.exe",
+            &replaced,
+            &dir,
+            &[],
+            "this",
+            &unreadable,
+            &mut |_| {},
+        );
         assert!(usable_versions(&dir, "chrome.exe", "this").is_empty());
     }
 

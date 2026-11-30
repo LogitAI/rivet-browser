@@ -974,6 +974,7 @@ mod tests {
             .map(PathBuf::from)
             .unwrap()
             .join("System32");
+        let sources = scratch("loads-sources");
         let mut files: Vec<(Version, PathBuf)> = [
             "kernel32.dll",
             "msxml6.dll",
@@ -984,7 +985,16 @@ mod tests {
         ]
         .iter()
         .map(|name| system.join(name))
-        .filter_map(|path| Some((file_version(&path)?, path)))
+        .collect::<Vec<_>>()
+        .into_iter()
+        .enumerate()
+        .filter_map(|(index, path)| {
+            // Windows may report another version for a system file in place than for a copy, so
+            // each file is copied first and its copy read.
+            let copy = sources.join(format!("{index}.dll"));
+            std::fs::copy(&path, &copy).ok()?;
+            Some((file_version(&copy)?, copy))
+        })
         .collect();
         files.sort();
         files.dedup_by_key(|(version, _)| *version);
@@ -1012,6 +1022,7 @@ mod tests {
         std::fs::write(&browser, "stub").unwrap();
         assert_eq!(installed_version(&browser), Some(*newer));
         std::fs::remove_dir_all(root).unwrap();
+        std::fs::remove_dir_all(sources).unwrap();
     }
 
     #[cfg(windows)]

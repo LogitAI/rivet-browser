@@ -1489,7 +1489,8 @@ fn classify_reads(ops: &[(u32, Vec<u8>)], start: u32) -> Result<ClassifyReads, S
         }
     };
     let &(new_at, input_new, _, _, r8) = calls
-        .iter().rfind(|call| call.0 < at_start && call.2 == Some(Held::Stack(input)))
+        .iter()
+        .rfind(|call| call.0 < at_start && call.2 == Some(Held::Stack(input)))
         .ok_or("no call before start builds the input")?;
     let page_argument = match r8 {
         Some(Held::Number(-1)) => 3,

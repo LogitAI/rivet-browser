@@ -358,12 +358,11 @@ fn run_start(options: StartOptions) -> Result<(), String> {
     ) {
         // A build with no verified row gets its row made first, from the installed browser alone.
         // That takes up to a minute once for each build, and the notes say so while it runs.
-        (Some(root), Ok(DisplayMode::Visible)) => rivet_cli::launch::plan(
-            &request.browser,
-            root,
-            unix_now(),
-            &mut |note| eprintln!("rivet: {note}"),
-        )?,
+        (Some(root), Ok(DisplayMode::Visible)) => {
+            rivet_cli::launch::plan(&request.browser, root, unix_now(), &mut |note| {
+                eprintln!("rivet: {note}")
+            })?
+        }
         _ => {
             // A hidden session's runtime needs the row as well, to attach at all.
             rivet_platform_windows::local_rows::ensure(&request.browser, &mut |note| {

@@ -50,10 +50,7 @@ fn main() {
             .for_each(&mut mix);
         mix(0);
     }
-    println!(
-        "cargo:rerun-if-changed={}",
-        manifest.join("src").display()
-    );
+    println!("cargo:rerun-if-changed={}", manifest.join("src").display());
     println!("cargo:rerun-if-changed=build.rs");
     let version = env::var("CARGO_PKG_VERSION").expect("a package version");
     println!("cargo:rustc-env=RIVET_ROW_MAKER={version}-{hash:016x}");

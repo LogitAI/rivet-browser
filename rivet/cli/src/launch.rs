@@ -232,12 +232,9 @@ mod tests {
     fn nfr6_a_program_rivet_does_not_integrate_with_is_planned_without_a_row() {
         let root = rivet_core::paths::TestDir::new("rivet-launch-plan");
         let mut notes = 0;
-        let planned = plan(
-            &root.join("other.exe"),
-            &root.join("held"),
-            1,
-            &mut |_| notes += 1,
-        );
+        let planned = plan(&root.join("other.exe"), &root.join("held"), 1, &mut |_| {
+            notes += 1
+        });
         assert_eq!(planned, Ok(hold::Launch::Installed { keep: false }));
         assert_eq!(notes, 0);
         assert_eq!(wait_note(&root.join("other.exe")), None);
