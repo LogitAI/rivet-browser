@@ -428,20 +428,52 @@ pub fn held_status(executable: &Path) -> Option<Clock> {
     }
 }
 
-/// The newest version of `module` beside a browser executable, by each folder's version resource.
+/// The version of the module a browser executable loads, by the module's version resource.
 pub fn installed_version(browser: &Path) -> Option<Version> {
+    installed_module(browser).map(|(_, version)| version)
+}
+
+/// The module a browser executable loads, and its version. Chromium's launcher loads the module
+/// in the folder named by the launcher's own version, and the one beside itself when that folder
+/// has none. While an update waits for the browser to close, a newer folder sits beside the one
+/// in use, so the newest folder is only the answer for a launcher whose version names no folder.
+pub fn installed_module(browser: &Path) -> Option<(PathBuf, Version)> {
     let module = module_of(browser.file_name()?.to_str()?)?;
     let folder = browser.parent()?;
-    // An unpacked browser keeps its module beside the executable, without a version folder.
-    let beside = file_version(&folder.join(module));
-    let entries = std::fs::read_dir(folder).ok()?;
-    entries
-        .filter_map(Result::ok)
-        .map(|entry| entry.path().join(module))
+    if let Some(own) = file_version(browser) {
+        let path = folder.join(format_version(own)).join(module);
+        if let Some(version) = file_version(&path) {
+            return Some((path, version));
+        }
+    }
+    modules_beside(browser)
+        .into_iter()
+        .max_by_key(|(_, version)| *version)
+}
+
+/// Every module of the browser beside its executable: one in each version folder, and the one an
+/// unpacked browser keeps beside the executable itself.
+pub fn modules_beside(browser: &Path) -> Vec<(PathBuf, Version)> {
+    let Some(module) = browser
+        .file_name()
+        .and_then(|name| name.to_str())
+        .and_then(module_of)
+    else {
+        return Vec::new();
+    };
+    let Some(folder) = browser.parent() else {
+        return Vec::new();
+    };
+    let inner = std::fs::read_dir(folder)
+        .map(|entries| entries.filter_map(Result::ok).collect::<Vec<_>>())
+        .unwrap_or_default()
+        .into_iter()
+        .map(|entry| entry.path().join(module));
+    inner
+        .chain(Some(folder.join(module)))
         .filter(|path| path.is_file())
-        .filter_map(|path| file_version(&path))
-        .chain(beside)
-        .max()
+        .filter_map(|path| file_version(&path).map(|version| (path, version)))
+        .collect()
 }
 
 /// The folder beside `browser` with the module of `version`.
@@ -914,6 +946,54 @@ mod tests {
         )
         .unwrap();
         assert!(installed_version(&root.join("chrome.exe")).is_some());
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn nfr6_the_installed_build_is_the_one_the_launcher_loads_not_the_newest_beside_it() {
+        // Two system files with different versions stand in for two builds of a browser.
+        let system = std::env::var_os("SystemRoot")
+            .map(PathBuf::from)
+            .unwrap()
+            .join("System32");
+        let mut files: Vec<(Version, PathBuf)> = [
+            "kernel32.dll",
+            "msxml6.dll",
+            "comctl32.dll",
+            "gdiplus.dll",
+            "msvcrt.dll",
+            "d3dcompiler_47.dll",
+        ]
+        .iter()
+        .map(|name| system.join(name))
+        .filter_map(|path| Some((file_version(&path)?, path)))
+        .collect();
+        files.sort();
+        files.dedup_by_key(|(version, _)| *version);
+        let [(older, older_file), (newer, newer_file), ..] = &files[..] else {
+            // This machine has no two such files, so there is nothing to tell apart.
+            return;
+        };
+        let root = scratch("loads");
+        let app = root.join("Application");
+        for (version, file) in [(older, older_file), (newer, newer_file)] {
+            let inner = app.join(format_version(*version));
+            std::fs::create_dir_all(&inner).unwrap();
+            std::fs::copy(file, inner.join("chrome.dll")).unwrap();
+        }
+        // An update placed the newer build beside the one in use, whose launcher is still the older.
+        let browser = app.join("chrome.exe");
+        std::fs::copy(older_file, &browser).unwrap();
+        assert_eq!(installed_version(&browser), Some(*older));
+        assert_eq!(
+            installed_module(&browser).unwrap().0,
+            app.join(format_version(*older)).join("chrome.dll")
+        );
+        assert_eq!(modules_beside(&browser).len(), 2);
+        // A launcher whose version names no folder leaves the newest one as the answer.
+        std::fs::write(&browser, "stub").unwrap();
+        assert_eq!(installed_version(&browser), Some(*newer));
         std::fs::remove_dir_all(root).unwrap();
     }
 
