@@ -187,12 +187,19 @@ pub enum How {
     /// a direct call, then straight code to a conditional jump that goes to, or falls through to,
     /// straight code that uses the text. A source `if (!result) return Error("text");` reads so.
     TestedBeforeText { texts: Vec<String> },
-    /// The one function that a function using one of the texts calls directly and that another
-    /// caller of `function`, which another value found, calls next after its call to `function`.
+    /// The one function that a function using one of the texts calls directly and that other
+    /// callers of `function`, which another value found, call next after their call to `function`,
+    /// at least `callers_least` of them. Where public source shows more than one such caller, a
+    /// function that only one caller happens to call next is left out.
     CalledNextAfter {
         function: String,
         called_by_texts: Vec<String>,
+        #[serde(default = "one_caller")]
+        callers_least: u32,
     },
+    /// The value that other descriptions of the same fact give, each read from the build another
+    /// way. Every one that is found must give the same value, and at least one must be found.
+    Agreed { values: Vec<String> },
     /// The first class table the one function that uses one of the texts, and every text of
     /// `also`, loads after its first use of the texts: the table of the object the text names, as
     /// a views metadata macro builds a property object from its name and type.
@@ -240,6 +247,11 @@ pub enum How {
     /// What the copy assignment of `AutocompleteMatch`, which another value found, assigns. See
     /// `match_assign_reads`.
     MatchAssignRead { function: String, read: MatchPart },
+}
+
+/// A function is called next by one caller unless its description asks for more.
+fn one_caller() -> u32 {
+    1
 }
 
 /// What a `classify_read` description reads.
@@ -385,6 +397,7 @@ impl How {
                 function, start, ..
             } => vec![function, start],
             How::MatchAssignRead { function, .. } => vec![function],
+            How::Agreed { values } => values.iter().map(String::as_str).collect(),
         }
     }
 }
@@ -427,8 +440,11 @@ pub fn parse(text: &str) -> Result<Vec<Description>, String> {
                 ..
             } => (texts.is_empty() && function.is_none()) || *lead == 0,
             How::CalledNextAfter {
-                called_by_texts, ..
-            } => called_by_texts.is_empty(),
+                called_by_texts,
+                callers_least,
+                ..
+            } => called_by_texts.is_empty() || *callers_least == 0,
+            How::Agreed { values } => values.is_empty(),
             How::ThisMember { width, .. } => !matches!(*width, 1 | 2 | 4 | 8),
             How::Linked {
                 calls,
@@ -1854,9 +1870,20 @@ impl Finder<'_, '_, '_> {
             How::CalledNextAfter {
                 function,
                 called_by_texts,
+                callers_least,
             } => self
-                .called_next_after(function, called_by_texts)
+                .called_next_after(function, called_by_texts, *callers_least)
                 .map(u64::from),
+            How::Agreed { values } => {
+                // A way that finds nothing says nothing. The ways that find a value must agree.
+                let mut given = BTreeSet::new();
+                for path in values {
+                    if let Ok(value) = self.value(path) {
+                        given.insert(value);
+                    }
+                }
+                one(&given, "values the descriptions of it give")
+            }
             How::TableAfterText { texts, also } => {
                 self.table_after_text(texts, also).map(u64::from)
             }
@@ -2945,14 +2972,20 @@ impl Finder<'_, '_, '_> {
     }
 
     /// See `How::CalledNextAfter`.
-    fn called_next_after(&mut self, function: &str, texts: &[String]) -> Result<u32, String> {
+    fn called_next_after(
+        &mut self,
+        function: &str,
+        texts: &[String],
+        callers_least: u32,
+    ) -> Result<u32, String> {
         let function = self.need(function)?;
         let holders = self.users_of(texts, None)?;
         let mut pool = BTreeSet::new();
         for holder in &holders {
             pool.extend(self.branches_in(*holder)?);
         }
-        let mut next = BTreeSet::new();
+        // Each function called next, with the callers that call it so.
+        let mut next: BTreeMap<u32, BTreeSet<u32>> = BTreeMap::new();
         for site in self.call_sites(function) {
             let Some(caller) = self.function_at(site) else {
                 continue;
@@ -2961,14 +2994,26 @@ impl Finder<'_, '_, '_> {
                 continue;
             }
             if let Some(callee) = self.next_call_after(caller, site)? {
-                next.insert(callee);
+                next.entry(callee).or_default().insert(caller);
             }
         }
-        let both: BTreeSet<u32> = next.intersection(&pool).copied().collect();
-        one(
-            &both,
-            "functions called next after it that the code using the texts calls",
-        )
+        let both: BTreeSet<u32> = next
+            .iter()
+            .filter(|(callee, callers)| {
+                pool.contains(*callee) && callers.len() >= callers_least as usize
+            })
+            .map(|(callee, _)| *callee)
+            .collect();
+        let what = match callers_least {
+            0 | 1 => {
+                "functions called next after it that the code using the texts calls".to_owned()
+            }
+            least => format!(
+                "functions called next after it by {least} callers or more that the code using \
+                 the texts calls"
+            ),
+        };
+        one(&both, &what)
     }
 
     /// See `How::TableAfterText`.
@@ -5490,6 +5535,7 @@ mod tests {
         let after = |texts: &[&str]| How::CalledNextAfter {
             function: "app_window.detach".into(),
             called_by_texts: texts.iter().map(|text| (*text).to_owned()).collect(),
+            callers_least: 1,
         };
         let descriptions = [
             describe(
@@ -5519,6 +5565,170 @@ mod tests {
             .tested_before_text(&["Other".to_owned()])
             .unwrap_err()
             .starts_with("no functions"));
+    }
+
+    #[test]
+    fn nfr6_a_function_one_caller_alone_calls_next_is_left_out_where_two_callers_are_asked() {
+        // MigrateTabs at 0x101000 calls detach, insert and a helper. 0x101200 and 0x101300 call
+        // detach then insert, as two callers do in public source. 0x101400, code a browser added,
+        // calls detach then the helper.
+        let (detach, insert, helper, z) = (0x101100, 0x101110, 0x101120, 0x101140);
+        let migrate = 0x101000u32;
+        let mut migrate_code = code(
+            migrate,
+            &[
+                Piece::Call(detach),
+                Piece::Raw(&[0x48, 0x85, 0xC0, 0x0F, 0x84, 0x0B, 0x00, 0x00, 0x00]),
+                Piece::Call(insert),
+                Piece::Call(helper),
+                RET,
+            ],
+        );
+        assert_eq!(migrate_code.len(), 0x19);
+        migrate_code.extend(code(
+            migrate + 0x19,
+            &[Piece::Lea(0x201000), Piece::Call(z), RET],
+        ));
+        let mut functions = vec![(migrate, migrate_code)];
+        for (caller, next) in [(0x101200, insert), (0x101300, insert), (0x101400, helper)] {
+            functions.push((
+                caller,
+                code(caller, &[Piece::Call(detach), Piece::Call(next), RET]),
+            ));
+        }
+        for function in [detach, insert, helper, z] {
+            functions.push((function, vec![0xC3]));
+        }
+        let bytes = listed(functions, vec![(0x201000, text("Failed to detach tab"))]);
+        let pe = PeFile::parse(&bytes).unwrap();
+        let after = |callers_least| How::CalledNextAfter {
+            function: "app_window.detach".into(),
+            called_by_texts: vec!["Failed to detach tab".into()],
+            callers_least,
+        };
+        let descriptions = [
+            describe(
+                "app_window.detach",
+                How::TestedBeforeText {
+                    texts: vec!["Failed to detach tab".into()],
+                },
+            ),
+            describe("any", after(1)),
+            describe("app_window.insert", after(2)),
+            describe("three", after(3)),
+        ];
+        let found = find(&pe, &descriptions);
+        assert_eq!(found.values["app_window.detach"], u64::from(detach));
+        // Either function is called next by some caller, so one caller is not enough to choose.
+        assert!(found.not_found["any"].starts_with("2 functions"));
+        assert_eq!(found.values["app_window.insert"], u64::from(insert));
+        // No function is called next by three callers.
+        assert!(found.not_found["three"].starts_with("no functions"));
+        // The checked-in description asks for the two callers public source shows.
+        assert!(matches!(
+            checked_in_how("app_window.insert"),
+            How::CalledNextAfter {
+                callers_least: 2,
+                ..
+            }
+        ));
+        // Unsaid, one caller is asked for, and none is refused.
+        let entry = |more: Value| {
+            let mut entry = json!({"path": "p", "source": ["x.cc"], "tag": "1.2.3.4",
+                "kind": "called_next_after", "function": "d", "called_by_texts": ["Failed"]});
+            entry
+                .as_object_mut()
+                .unwrap()
+                .extend(more.as_object().unwrap().clone());
+            parse(&json!({"schema": 1, "values": [entry]}).to_string())
+        };
+        assert!(matches!(
+            entry(json!({})).unwrap()[0].how,
+            How::CalledNextAfter {
+                callers_least: 1,
+                ..
+            }
+        ));
+        assert!(entry(json!({"callers_least": 0}))
+            .unwrap_err()
+            .contains("nothing"));
+    }
+
+    #[test]
+    fn nfr6_a_value_two_descriptions_read_is_the_one_they_agree_on() {
+        // 0x101000 uses "Reads" and reads the dword at +0x10 of `this`: `mov eax, [rcx+10h]`.
+        // 0x101100 uses "Other" and reads the one at +0x18. 0x101200 uses "None" and reads none.
+        let bytes = listed(
+            vec![
+                (
+                    0x101000,
+                    code(
+                        0x101000,
+                        &[Piece::Raw(&[0x8B, 0x41, 0x10]), Piece::Lea(0x201000), RET],
+                    ),
+                ),
+                (
+                    0x101100,
+                    code(
+                        0x101100,
+                        &[Piece::Raw(&[0x8B, 0x41, 0x18]), Piece::Lea(0x201100), RET],
+                    ),
+                ),
+                (0x101200, code(0x101200, &[Piece::Lea(0x201200), RET])),
+            ],
+            vec![
+                (0x201000, text("Reads")),
+                (0x201100, text("Other")),
+                (0x201200, text("None")),
+            ],
+        );
+        let pe = PeFile::parse(&bytes).unwrap();
+        let member = |function: &str| How::ThisMember {
+            function: function.into(),
+            width: 4,
+        };
+        let agreed = |values: &[&str]| How::Agreed {
+            values: values.iter().map(|value| (*value).to_owned()).collect(),
+        };
+        let descriptions = [
+            describe("_reads", trace(&["Reads"], &[])),
+            describe("_other", trace(&["Other"], &[])),
+            describe("_none", trace(&["None"], &[])),
+            describe("_inside", member("_reads")),
+            describe("_apart", member("_other")),
+            describe("_nothing", member("_none")),
+            // One way finds the member and the other finds nothing: the value is the one found.
+            describe("one", agreed(&["_nothing", "_inside"])),
+            // The two ways differ, so neither is taken.
+            describe("differ", agreed(&["_inside", "_apart"])),
+            // No way finds a value, and a way without a description counts as none.
+            describe("none", agreed(&["_nothing", "_undescribed"])),
+        ];
+        let found = find(&pe, &descriptions);
+        assert_eq!(found.values["_inside"], 0x10);
+        assert_eq!(found.values["_apart"], 0x18);
+        assert_eq!(found.values["one"], 0x10);
+        assert!(found.not_found["differ"].starts_with("2 values"));
+        assert!(found.not_found["none"].starts_with("no values"));
+        assert_eq!(descriptions[6].how.needs(), ["_nothing", "_inside"]);
+        // The checked-in browser type of SupportsWindowFeature is read both ways.
+        assert_eq!(
+            checked_in_how("app_window.feature_outer.browser_type"),
+            agreed(&["_feature_outer_own_type", "app_window.browser_type"])
+        );
+        let empty = json!({"schema": 1, "values": [{"path": "p", "source": ["x.cc"],
+            "tag": "1.2.3.4", "kind": "agreed", "values": []}]});
+        assert!(parse(&empty.to_string()).unwrap_err().contains("nothing"));
+    }
+
+    /// How the checked-in descriptions find a value.
+    fn checked_in_how(path: &str) -> How {
+        descriptions()
+            .unwrap()
+            .into_iter()
+            .find(|each| each.path == path)
+            .unwrap_or_else(|| panic!("{path} is described"))
+            .how
     }
 
     #[test]

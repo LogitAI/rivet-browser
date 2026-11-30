@@ -168,9 +168,10 @@ pub const ROW_FEATURES: &[RowFeature] = &[
     },
     RowFeature {
         // `SupportsWindowFeature` itself, for a build that keeps `SupportsWindowFeatureImpl` inside
-        // it, with where the controller keeps the browser type. It answers the new-tab command and
-        // turns the browser type to a normal window's while the command opens its tab. A row whose
-        // Impl answers does not need it, so `NOT_NEEDED` leaves it off there without naming it.
+        // it or whose Impl a detour cannot take, with where the controller keeps the browser type.
+        // It answers the new-tab command and turns the browser type to a normal window's while the
+        // command opens its tab. A row whose Impl answers does not need it, so `NOT_NEEDED` leaves
+        // it off there without naming it.
         name: "window feature outer",
         paths: &[
             "app_window.feature_outer.function",
@@ -500,10 +501,26 @@ pub const NOT_NEEDED: &[(&str, When, &str)] = &[
 
 /// The features of `NOT_NEEDED` that a row of these values does not need.
 pub fn not_needed(build: &Value) -> Vec<&'static str> {
+    not_needed_while(build, &|_| false)
+}
+
+/// Features that answer in place of another one: `(feature, the one it stands in for)`. The values
+/// found may say the other one answers, but a row can still turn the other one off, as when a
+/// detour cannot copy its start. The feature that stands in is then needed after all.
+pub const STANDS_IN: &[(&str, &str)] = &[("window feature outer", "window feature")];
+
+/// The features of `NOT_NEEDED` that a row of these values does not need, where `cannot` tells
+/// which features the row cannot keep on. A feature that stands in for one of those is needed.
+pub fn not_needed_while(build: &Value, cannot: &dyn Fn(&str) -> bool) -> Vec<&'static str> {
     NOT_NEEDED
         .iter()
         .filter(|(_, when, _)| holds(build, *when))
         .map(|(name, _, _)| *name)
+        .filter(|name| {
+            !STANDS_IN
+                .iter()
+                .any(|(stand_in, other)| stand_in == name && cannot(*other))
+        })
         .collect()
 }
 
@@ -1006,6 +1023,20 @@ mod tests {
         }});
         assert!(not_needed(&kept_inside).is_empty());
         assert!(not_needed(&json!({})).is_empty());
+        // An Impl that gave the browser type but cannot be kept on does not answer, so the outer
+        // answer is needed. Another feature that is off changes nothing.
+        assert!(not_needed_while(&impl_answers, &|name| name == "window feature").is_empty());
+        assert_eq!(
+            not_needed_while(&impl_answers, &|name| name == "tab moves"),
+            vec!["window feature outer"]
+        );
+        // Every feature that stands in, and the one it stands in for, is a feature of a row.
+        for (stand_in, other) in STANDS_IN {
+            for name in [stand_in, other] {
+                assert!(ROW_FEATURES.iter().any(|each| each.name == *name), "{name}");
+            }
+            assert!(NOT_NEEDED.iter().any(|(name, _, _)| name == stand_in));
+        }
         // A build whose own autocomplete was found does not need the older address bar part.
         let own_autocomplete = json!({"suggest": {
             "classifier_for_profile": "0xa1fe010",
