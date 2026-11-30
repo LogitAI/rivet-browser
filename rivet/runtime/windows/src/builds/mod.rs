@@ -835,33 +835,105 @@ pub fn in_order(signed: Vec<&'static Build>, compiled: &[&'static Build]) -> Vec
         .collect()
 }
 
+#[derive(Clone)]
 struct Loaded {
     builds: Vec<&'static Build>,
     frames: Vec<rivet_platform_windows::chrome_build::ChromeBuild>,
     note: String,
 }
 
-fn loaded() -> &'static Loaded {
-    static LOADED: OnceLock<Loaded> = OnceLock::new();
-    LOADED.get_or_init(|| {
-        use rivet_platform_windows::{chrome_build, signed_table};
-        let (signed, note) = match signed_table::default_store().filter(|_| !cfg!(test)) {
-            Some(store) => crate::row_data::signed_rows(&store, signed_table::RELEASE_KEY),
-            None => Default::default(),
-        };
-        let checked_in = signed_table::parse(CHECKED_IN.as_bytes())
-            .map(|table| crate::row_data::table_rows(&table))
-            .unwrap_or_default();
-        let compiled: Vec<_> = checked_in.builds.into_iter().chain(TABLE).collect();
-        let mut frames = signed.frames;
-        frames.extend(checked_in.frames);
-        frames.extend(chrome_build::builds(chrome_build::TABLE));
-        Loaded {
-            builds: in_order(signed.builds, &compiled),
-            frames,
-            note,
-        }
+/// The verified rows: the signed table's, the checked-in table's and the ones built in.
+fn verified_rows() -> Loaded {
+    use rivet_platform_windows::{chrome_build, signed_table};
+    let (signed, note) = match signed_table::default_store().filter(|_| !cfg!(test)) {
+        Some(store) => crate::row_data::signed_rows(&store, signed_table::RELEASE_KEY),
+        None => Default::default(),
+    };
+    let checked_in = signed_table::parse(CHECKED_IN.as_bytes())
+        .map(|table| crate::row_data::table_rows(&table))
+        .unwrap_or_default();
+    let compiled: Vec<_> = checked_in.builds.into_iter().chain(TABLE).collect();
+    let mut frames = signed.frames;
+    frames.extend(checked_in.frames);
+    frames.extend(chrome_build::builds(chrome_build::TABLE));
+    Loaded {
+        builds: in_order(signed.builds, &compiled),
+        frames,
+        note,
+    }
+}
+
+/// The module that holds the UI of the browser this process belongs to, by the program's name.
+fn browser_module() -> Option<&'static str> {
+    static MODULE: OnceLock<Option<&'static str>> = OnceLock::new();
+    *MODULE.get_or_init(|| {
+        let program = std::env::current_exe().ok()?;
+        rivet_platform_windows::hold::module_of(program.file_name()?.to_str()?)
     })
+}
+
+/// The rows of this process. A row made on this computer is told by the loaded browser module,
+/// so it joins the verified rows once that module is loaded, and the list stays as it is from
+/// then on. Before that only the verified rows are known.
+fn loaded() -> &'static Loaded {
+    static VERIFIED: OnceLock<Loaded> = OnceLock::new();
+    static WITH_LOCAL: OnceLock<Loaded> = OnceLock::new();
+    if let Some(rows) = WITH_LOCAL.get() {
+        return rows;
+    }
+    let verified = VERIFIED.get_or_init(verified_rows);
+    if cfg!(test) {
+        return verified;
+    }
+    let Some(module) = browser_module() else {
+        return verified;
+    };
+    let Some((version, fingerprint)) = crate::chromium::image::loaded_module(module) else {
+        return verified;
+    };
+    WITH_LOCAL.get_or_init(|| {
+        let mut rows = verified.clone();
+        let (local, note) = local_row(&rows.builds, module, version, fingerprint);
+        // A row made on this computer comes last, so a verified row of the same build wins.
+        rows.builds.extend(local.builds);
+        rows.frames.extend(local.frames);
+        rows.note = format!("{}; {note}", rows.note);
+        rows
+    })
+}
+
+/// The row Rivet made on this computer for the browser module loaded in this process, when no
+/// verified row in `verified` names that build. It is read from Rivet's own folder of made rows
+/// and from nowhere else.
+fn local_row(
+    verified: &[&'static Build],
+    module: &str,
+    version: [u16; 4],
+    fingerprint: rivet_platform_windows::local_rows::Fingerprint,
+) -> (crate::row_data::TableRows, String) {
+    use rivet_platform_windows::local_rows;
+    let none = |why: &str| (crate::row_data::TableRows::default(), why.to_owned());
+    let known = verified
+        .iter()
+        .any(|build| build.version == version && build.module.eq_ignore_ascii_case(module));
+    if known {
+        return none("the build has a verified row");
+    }
+    let Some(executable) = std::env::current_exe()
+        .ok()
+        .and_then(|path| Some(path.file_name()?.to_str()?.to_ascii_lowercase()))
+    else {
+        return none("no local row: this program has no name");
+    };
+    let Some(store) = local_rows::default_store() else {
+        return none("no local row: Rivet's data folder is unknown");
+    };
+    let loaded = crate::row_data::LoadedModule {
+        executable: &executable,
+        version,
+        fingerprint,
+    };
+    crate::row_data::local_rows(&store, &loaded, local_rows::MAKER)
 }
 
 /// Every supported row, in the order they are tried.
@@ -874,7 +946,7 @@ pub fn frame_rows() -> &'static [rivet_platform_windows::chrome_build::ChromeBui
     &loaded().frames
 }
 
-/// What happened to the signed table in this process.
+/// What happened to the signed table in this process, and to a row made on this computer.
 pub fn table_note() -> &'static str {
     &loaded().note
 }
