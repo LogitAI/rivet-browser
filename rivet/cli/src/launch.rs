@@ -5,6 +5,7 @@ use crate::config::{profile_dir, profiles_folder, Saved};
 use crate::detect::Browser;
 use rivet_platform_windows::background::hidden;
 use rivet_platform_windows::hold;
+use rivet_platform_windows::local_rows::{self, Outcome};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -75,6 +76,72 @@ pub fn keep_used_builds(root: &Path, detected: &[Browser]) {
     }
 }
 
+/// Makes the rows of the builds this person opens with Rivet before they are needed: a build
+/// with no verified row, and one a browser update placed beside it for the next start. Nothing
+/// waits for it. `opening` is the browser this launch opens, whose row the launch itself makes.
+pub fn prepare_used_builds(root: &Path, detected: &[Browser], opening: &Path) {
+    let Ok(rivet) = rivet_executable() else {
+        return;
+    };
+    for browser in browsers_in_use(root, detected) {
+        if browser.path == opening {
+            continue;
+        }
+        let _ = hidden(&mut Command::new(&rivet))
+            .args(["builds", "make", "--browser"])
+            .arg(&browser.path)
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .spawn();
+    }
+}
+
+/// What a person who waits is told before Rivet prepares the build `browser` loads, when that
+/// takes time. `None` when the build has a row already, or cannot get one.
+pub fn wait_note(browser: &Path) -> Option<String> {
+    let version = local_rows::would_make(browser)?;
+    Some(format!(
+        "Preparing this browser build ({}) for Rivet on this computer. This takes up to a minute.",
+        hold::format_version(version)
+    ))
+}
+
+/// Decides where a window of `browser` opens from. A build with no verified row gets its row
+/// made first, from the installed browser alone, and `note` is told when that takes time. When no
+/// row can be made the hold policy decides as before: a held build, or a refusal with the reason.
+pub fn plan(
+    browser: &Path,
+    held: &Path,
+    now: u64,
+    note: &mut dyn FnMut(&str),
+) -> Result<hold::Launch, String> {
+    let outcome = local_rows::ensure(browser, note);
+    let planned = hold::plan(browser, held, now).map_err(|refusal| refusal.to_string());
+    gate(planned, &outcome)
+}
+
+/// The last word before a window opens. A build that has no row and could not get one never
+/// opens as installed, whatever the plan says, because the runtime would not attach to it and
+/// the window would be a plain browser. A refusal also says why no row could be made.
+pub fn gate(
+    planned: Result<hold::Launch, String>,
+    outcome: &Outcome,
+) -> Result<hold::Launch, String> {
+    let Outcome::Unmade { version, reason } = outcome else {
+        return planned;
+    };
+    let why = format!("Rivet could not prepare this build on this computer: {reason}");
+    match planned {
+        Ok(hold::Launch::Installed { .. }) => Err(format!(
+            "Rivet has no row for the installed build {}. Rivet will not open it without its window surface. {why}",
+            hold::format_version(*version)
+        )),
+        Ok(held) => Ok(held),
+        Err(refusal) => Err(format!("{refusal} {why}")),
+    }
+}
+
 /// Opens the session of a saved setup. A refusal of the hold policy comes back as the reason, and
 /// nothing opens in that case, because a window without Rivet's surface is never an answer.
 pub fn start(saved: &Saved, root: &Path) -> Result<(), String> {
@@ -82,7 +149,8 @@ pub fn start(saved: &Saved, root: &Path) -> Result<(), String> {
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |elapsed| elapsed.as_secs());
     let held = held_folder(root);
-    hold::plan(&saved.browser, &held, now).map_err(|refusal| refusal.to_string())?;
+    // The launcher has no terminal, so what takes time is said by its caller, with `wait_note`.
+    plan(&saved.browser, &held, now, &mut |_| {})?;
     hidden(&mut Command::new(rivet_executable()?))
         .args(session_arguments(
             &saved.browser,
@@ -111,6 +179,65 @@ mod tests {
             held_folder(root),
             rivet_core::paths::Layout::under(root).held_browsers()
         );
+    }
+
+    #[test]
+    fn nfr6_a_build_that_could_not_get_a_row_never_opens_as_installed() {
+        let version = [158, 0, 8200, 12];
+        let unmade = Outcome::Unmade {
+            version,
+            reason: "the window needs values this build did not give".into(),
+        };
+        // Whatever let the plan say installed, no row means no window from the installed build.
+        for keep in [false, true] {
+            let refused = gate(Ok(hold::Launch::Installed { keep }), &unmade).unwrap_err();
+            assert!(refused.contains("158.0.8200.12"), "{refused}");
+            assert!(refused.contains("without its window surface"), "{refused}");
+            assert!(refused.contains("did not give"), "{refused}");
+        }
+        // The held build still opens, as before.
+        let held = hold::Launch::Held {
+            program: PathBuf::from(r"C:\Held\chrome.exe"),
+            version: [156, 0, 8078, 74],
+        };
+        assert_eq!(gate(Ok(held.clone()), &unmade), Ok(held.clone()));
+        // A refusal keeps its reason and says why the build could not be prepared.
+        let refusal = gate(Err("Rivet does not support it yet.".into()), &unmade).unwrap_err();
+        assert!(refusal.starts_with("Rivet does not support it yet."));
+        assert!(refusal.contains("could not prepare") && refusal.contains("did not give"));
+    }
+
+    #[test]
+    fn nfr6_a_build_with_a_row_opens_as_the_plan_says() {
+        let version = [158, 0, 8200, 12];
+        let installed = hold::Launch::Installed { keep: true };
+        for outcome in [
+            Outcome::NotNeeded,
+            Outcome::Verified(version),
+            Outcome::Reused(version),
+            Outcome::Made {
+                version,
+                seconds: 40,
+            },
+        ] {
+            assert_eq!(gate(Ok(installed.clone()), &outcome), Ok(installed.clone()));
+            assert_eq!(
+                gate(Err("refused".into()), &outcome),
+                Err("refused".to_owned())
+            );
+        }
+    }
+
+    #[test]
+    fn nfr6_a_program_rivet_does_not_integrate_with_is_planned_without_a_row() {
+        let root = rivet_core::paths::TestDir::new("rivet-launch-plan");
+        let mut notes = 0;
+        let planned = plan(&root.join("other.exe"), &root.join("held"), 1, &mut |_| {
+            notes += 1
+        });
+        assert_eq!(planned, Ok(hold::Launch::Installed { keep: false }));
+        assert_eq!(notes, 0);
+        assert_eq!(wait_note(&root.join("other.exe")), None);
     }
 
     #[test]

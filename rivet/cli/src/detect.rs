@@ -162,6 +162,8 @@ pub enum Status {
     Ready,
     /// The installed build is new to Rivet. A copy of an earlier verified build opens instead.
     Kept { installed: Version, kept: Version },
+    /// The installed build is new to Rivet, and Rivet prepares it on this computer when it opens.
+    Prepares { installed: Version },
     /// Rivet cannot apply to it yet, and why.
     NotYet(String),
 }
@@ -180,13 +182,18 @@ impl Status {
                 hold::format_version(*installed),
                 hold::format_version(*kept)
             ),
+            Self::Prepares { installed } => format!(
+                "{name} {} is new to Rivet. Rivet prepares it on this computer the first time it opens, which takes up to a minute.",
+                hold::format_version(*installed)
+            ),
             Self::NotYet(reason) => reason.clone(),
         }
     }
 }
 
-/// The status of a program from its file name, its installed version, the versions with a verified
-/// row and the versions Rivet has kept.
+/// The status of a program from its file name, its installed version, the versions with a usable
+/// row and the versions Rivet has kept. A build with no row and no kept build is prepared on this
+/// computer when it opens. If that fails, the launch says why and opens nothing.
 pub fn status(
     file_name: &str,
     installed: Option<Version>,
@@ -211,10 +218,7 @@ pub fn status(
         .max()
     {
         Some(kept) => Status::Kept { installed, kept },
-        None => Status::NotYet(format!(
-            "Rivet has not verified {} yet and has no earlier build of it to open.",
-            hold::format_version(installed)
-        )),
+        None => Status::Prepares { installed },
     }
 }
 
@@ -390,7 +394,8 @@ pub fn order(browsers: &mut [Browser]) {
     let rank = |browser: &Browser| match browser.status {
         Status::Ready => 0,
         Status::Kept { .. } => 1,
-        Status::NotYet(_) => 2,
+        Status::Prepares { .. } => 2,
+        Status::NotYet(_) => 3,
     };
     browsers.sort_by_key(|browser| (rank(browser), browser.name.to_lowercase()));
 }
@@ -648,9 +653,17 @@ mod tests {
                 ..
             }
         ));
+        // A build with no row and no kept build can still be chosen: Rivet prepares it when it opens.
         let behind = status("chrome.exe", Some([157, 0, 1, 1]), &supported, &[]);
-        assert!(matches!(behind, Status::NotYet(_)) && !behind.can_open());
+        assert_eq!(
+            behind,
+            Status::Prepares {
+                installed: [157, 0, 1, 1]
+            }
+        );
+        assert!(behind.can_open());
         assert!(behind.sentence("Chrome").contains("157.0.1.1"));
+        assert!(behind.sentence("Chrome").contains("on this computer"));
         assert!(matches!(
             status("aside.exe", Some([1, 0, 1022, 1]), &supported, &[]),
             Status::NotYet(_)

@@ -142,6 +142,30 @@ pub unsafe fn verify(base: usize, version: [u16; 4]) -> Option<Image> {
     (file_version(bytes)? == version).then_some(Image { base, size })
 }
 
+/// The version and the fingerprint of the module `name` loaded in this process, read from its
+/// mapped image. A row made on this computer is taken only for exactly this module.
+pub fn loaded_module(
+    name: &str,
+) -> Option<([u16; 4], rivet_platform_windows::local_rows::Fingerprint)> {
+    let module: Vec<u16> = name.encode_utf16().chain(Some(0)).collect();
+    // SAFETY: the name ends in a zero. The first page of a loaded module is always mapped, and
+    // the rest is read only within the size its own headers give, as `verify` reads it.
+    unsafe {
+        let base = GetModuleHandleW(module.as_ptr()) as usize;
+        if base == 0 {
+            return None;
+        }
+        let size = size_of_image(std::slice::from_raw_parts(base as *const u8, 0x400))?;
+        if !(0x1_0000..=0x4000_0000).contains(&size) {
+            return None;
+        }
+        let bytes = std::slice::from_raw_parts(base as *const u8, size);
+        let fingerprint =
+            rivet_platform_windows::local_rows::Fingerprint::of_headers(&bytes[..0x1000])?;
+        Some((file_version(bytes)?, fingerprint))
+    }
+}
+
 static IMAGE: OnceLock<Option<(Image, &'static Build)>> = OnceLock::new();
 
 fn matched() -> Option<(Image, &'static Build)> {
