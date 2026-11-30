@@ -1606,7 +1606,7 @@ fn open_saved(saved: &Saved, root: &std::path::Path) -> Result<(), String> {
     let detected = system::detect_all();
     launch::keep_used_builds(root, &detected);
     launch::prepare_used_builds(root, &detected, &saved.browser);
-    launch::start(saved, root)
+    launch::start_unseen(saved, root)
 }
 
 /// Tells a person why nothing opened. The launcher has no terminal.

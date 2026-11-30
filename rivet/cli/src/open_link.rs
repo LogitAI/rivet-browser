@@ -124,7 +124,8 @@ pub fn open(url: &str, saved: &Saved, root: &Path) -> Result<(), String> {
     {
         return Ok(());
     }
-    crate::launch::start(saved, root)?;
+    // A link opens from a launcher with no window, so the launch itself says what takes time.
+    crate::launch::start_unseen(saved, root)?;
     // The new window registers itself, then its runtime attaches. Until then a send fails.
     for _ in 0..60 {
         std::thread::sleep(std::time::Duration::from_millis(500));
