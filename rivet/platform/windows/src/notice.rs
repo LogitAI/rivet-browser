@@ -285,7 +285,10 @@ mod tests {
         );
         assert_eq!(
             text("msedge.exe", None),
-            format!("Preparing Rivet for {}...", hold::display_name("msedge.exe"))
+            format!(
+                "Preparing Rivet for {}...",
+                hold::display_name("msedge.exe")
+            )
         );
         // The house style has no em dash, and the dots are plain ones.
         let said = text("chrome.exe", Some([158, 0, 8200, 12]));
