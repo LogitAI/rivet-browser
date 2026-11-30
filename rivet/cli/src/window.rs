@@ -541,6 +541,7 @@ fn status_badge(status: &Status) -> (&'static str, u32) {
     match status {
         Status::Ready => ("Ready", ACCENT),
         Status::Kept { .. } => ("Kept build", TINT),
+        Status::Prepares { .. } => ("New build", TINT),
         Status::NotYet(_) => ("Not yet", GREY_DOT),
     }
 }
@@ -1151,6 +1152,12 @@ impl App {
                 return;
             }
         };
+        // Preparing a build that is new to Rivet takes up to a minute. The window says so first,
+        // in its message line, and is drawn at once because the work keeps this thread.
+        if let Some(note) = launch::wait_note(&saved.browser) {
+            self.model.error = Some(note);
+            self.paint();
+        }
         let outcome = config::data_root().and_then(|root| {
             config::save(&root, &saved)?;
             launch::start(&saved, &root)
@@ -1596,7 +1603,9 @@ pub fn run_launcher_with_link(url: &str) -> Result<(), String> {
 }
 
 fn open_saved(saved: &Saved, root: &std::path::Path) -> Result<(), String> {
-    launch::keep_used_builds(root, &system::detect_all());
+    let detected = system::detect_all();
+    launch::keep_used_builds(root, &detected);
+    launch::prepare_used_builds(root, &detected, &saved.browser);
     launch::start(saved, root)
 }
 
