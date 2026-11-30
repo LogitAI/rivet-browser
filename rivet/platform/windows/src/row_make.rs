@@ -1107,6 +1107,10 @@ mod tests {
         assert!(build["layout"]["provider_verified"] == false);
         assert_eq!(build["layout"]["on_paint"], ABSENT);
         assert_eq!(build["layout"]["on_paint_prologue"], "");
+        // The corner wedges' class table serves only their paint, so a build that gave none, as
+        // one without the class, still has its row.
+        assert!(!found.values.contains_key("layout.corner_vtable"));
+        assert_eq!(build["layout"]["corner_vtable"], ABSENT);
         assert!(build["tabs"]["groups"] == false);
         assert_eq!(build["tabs"]["get_group"], ABSENT);
         assert!(build["omnibox"].is_null());

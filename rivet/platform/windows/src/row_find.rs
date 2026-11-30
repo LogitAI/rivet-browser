@@ -105,6 +105,11 @@ pub enum How {
     TableSlot { table: String, slot: u32 },
     /// The slot of a function in a class table, both found by other values.
     SlotOf { table: String, function: String },
+    /// The slot in which every class table that holds a function another value found holds it. A
+    /// virtual function a base class declares sits in the same slot of the table of every class
+    /// that inherits it, so the tables agree, and no one class has to be told from its subclasses.
+    /// See `Finder::slot_held`.
+    SlotHeld { function: String },
     /// The function at a slot another value found, in a class table another value found. Two
     /// classes whose first base is the same class keep that base's virtuals in the same slots.
     SlotIn { table: String, slot: String },
@@ -357,7 +362,8 @@ impl How {
             How::ClassCalling { calls, .. } => vec![calls],
             How::ThisMember { function, .. }
             | How::CalledNextAfter { function, .. }
-            | How::VirtualSlot { function } => vec![function],
+            | How::VirtualSlot { function }
+            | How::SlotHeld { function } => vec![function],
             How::Trace { steps, .. } => steps.iter().flat_map(Step::needs).collect(),
             How::TableOf { function, .. } => vec![function],
             How::TableSlot { table, .. } => vec![table],
@@ -1817,6 +1823,10 @@ impl Finder<'_, '_, '_> {
                     false => Err(format!("the recipe reads slot {recipe}, not {slot}")),
                 })
             }
+            How::SlotHeld { function } => {
+                let function = self.need(function)?;
+                self.slot_held(function).map(u64::from)
+            }
             How::SlotIn { table, slot } => {
                 let (table_at, slot) = (self.need(table)?, self.need(slot)?);
                 if slot >= TABLE_SLOTS {
@@ -2014,6 +2024,34 @@ impl Finder<'_, '_, '_> {
         }
         pe.pointer_rva(table + slot * 8)
             .ok_or_else(|| format!("slot {slot} of the table at {table:#x} cannot be read"))
+    }
+
+    /// The one slot in which the class tables that hold `function` hold it. A table starts at the
+    /// nearest address at or before the word that code loads, as a constructor loads the table it
+    /// writes into an object, with nothing but code in the slots between. A word with no such
+    /// start is in no table whose start is known, and is left out. Tables that give different
+    /// slots give none.
+    fn slot_held(&self, function: u32) -> Result<u32, String> {
+        let pe = self.pe;
+        let mut slots = BTreeSet::new();
+        for word in self.words_holding(function) {
+            for slot in 0..TABLE_SLOTS {
+                let Some(at) = word.checked_sub(slot * 8) else {
+                    break;
+                };
+                if !pe.pointer_rva(at).is_some_and(|entry| pe.is_code(entry)) {
+                    break;
+                }
+                let loaded = row_class::rip_uses(pe, &BTreeSet::from([at]))
+                    .iter()
+                    .any(|each| !each.word);
+                if loaded {
+                    slots.insert(slot);
+                    break;
+                }
+            }
+        }
+        one(&slots, "slots the class tables hold it in")
     }
 
     /// The class tables of a views class by its class names, every one of them.
@@ -4032,6 +4070,84 @@ mod tests {
         assert_eq!(
             found.not_found["x"],
             "needs layout.missing_slot, which has no description"
+        );
+    }
+
+    #[test]
+    fn nfr6_a_slot_is_the_one_every_table_that_holds_the_function_holds_it_in() {
+        // View::OnPaint at 0x101020 is slot 2 of the class tables at 0x203000 and 0x203100, which
+        // the constructors at 0x101100 and 0x101110 load. A stray word at 0x204008 holds it too,
+        // with no table above it.
+        let build = |more: Vec<(u32, Vec<u8>)>| {
+            let mut parts = vec![
+                (0x101020, user(0x101020, 0x201000)),
+                (0x101100, user(0x101100, 0x203000)),
+                (0x101110, user(0x101110, 0x203100)),
+                (0x201000, text("View::OnPaint")),
+                (0x203000, table(&[0x101000, 0x101010, 0x101020])),
+                (0x203100, table(&[0x101040, 0x101010, 0x101020, 0x101030])),
+                (0x204008, table(&[0x101020])),
+            ];
+            parts.extend(more);
+            let mut ranges = vec![(0x101020, 0x101028)];
+            for constructor in [0x101100, 0x101110, 0x101120] {
+                ranges.push((constructor, constructor + 8));
+            }
+            for function in [0x101000, 0x101010, 0x101030, 0x101040, 0x101050] {
+                parts.push((function, vec![0xC3]));
+                ranges.push((function, function + 1));
+            }
+            module(&parts, &ranges)
+        };
+        let file = json!({"schema": 1, "values": [
+            {"path": "_view_on_paint", "source": ["view.cc"], "tag": "1.2.3.4", "kind": "trace",
+             "texts": ["View::OnPaint"]},
+            {"path": "layout.on_paint_slot", "source": ["view.h"], "tag": "1.2.3.4",
+             "kind": "slot_held", "function": "_view_on_paint"}
+        ]})
+        .to_string();
+        let descriptions = parse(&file).unwrap();
+        assert_eq!(
+            descriptions[1].how,
+            How::SlotHeld {
+                function: "_view_on_paint".into()
+            }
+        );
+        assert_eq!(descriptions[1].how.needs(), ["_view_on_paint"]);
+        let bytes = build(vec![]);
+        let found = find(&PeFile::parse(&bytes).unwrap(), &descriptions);
+        assert_eq!(found.values["layout.on_paint_slot"], 2);
+        // A subclass's table that keeps the function where its base does changes nothing, but a
+        // table that holds it in another slot leaves no one slot.
+        let bytes = build(vec![
+            (0x101120, user(0x101120, 0x203200)),
+            (0x203200, table(&[0x101050, 0x101020])),
+        ]);
+        let found = find(&PeFile::parse(&bytes).unwrap(), &descriptions);
+        assert_eq!(
+            found.not_found["layout.on_paint_slot"],
+            "2 slots the class tables hold it in: 0x1, 0x2"
+        );
+        // A table no code loads that follows another one is counted from that one's start, so
+        // its slot does not agree and nothing is taken.
+        let bytes = build(vec![(0x203018, table(&[0x101050, 0x101010, 0x101020]))]);
+        let found = find(&PeFile::parse(&bytes).unwrap(), &descriptions);
+        assert_eq!(
+            found.not_found["layout.on_paint_slot"],
+            "2 slots the class tables hold it in: 0x2, 0x5"
+        );
+        // A function no table holds has no slot.
+        let bytes = module(
+            &[
+                (0x101020, user(0x101020, 0x201000)),
+                (0x201000, text("View::OnPaint")),
+            ],
+            &[(0x101020, 0x101028)],
+        );
+        let found = find(&PeFile::parse(&bytes).unwrap(), &descriptions);
+        assert_eq!(
+            found.not_found["layout.on_paint_slot"],
+            "no slots the class tables hold it in"
         );
     }
 

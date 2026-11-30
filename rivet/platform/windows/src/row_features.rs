@@ -299,7 +299,9 @@ pub const ROW_FEATURES: &[RowFeature] = &[
         // The paint of the title bar, the caption buttons and the corner wedges in the window's
         // colours. Each is installed only on a build whose colour provider layout is verified,
         // and without it the browser paints its own frame. A build without `GetColor` records
-        // the absent address, which is what a cleared one becomes.
+        // the absent address, which is what a cleared one becomes. The corner wedges' class
+        // table is read only to put their paint in its slot, so a build without that class, or
+        // whose table was not found, still opens its window and keeps the browser's wedges.
         name: "frame colour",
         paths: &[
             "layout.on_paint",
@@ -307,6 +309,7 @@ pub const ROW_FEATURES: &[RowFeature] = &[
             "layout.get_color_provider",
             "layout.caption_paint",
             "layout.corner_paint",
+            "layout.corner_vtable",
             "toolbar.get_color",
         ],
         off: &[Off::Flag("layout.provider_verified")],
@@ -720,6 +723,7 @@ mod tests {
             ("layout.caption_paint", "frame colour"),
             ("layout.caption_paint_slot", "frame colour"),
             ("layout.corner_paint", "frame colour"),
+            ("layout.corner_vtable", "frame colour"),
             ("toolbar.get_color", "frame colour"),
             ("layout.browser_window_in_view", "sidebar"),
             ("toolbar.toolbar_layout", "split view"),
