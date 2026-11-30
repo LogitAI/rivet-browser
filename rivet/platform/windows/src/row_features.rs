@@ -519,7 +519,7 @@ pub fn not_needed_while(build: &Value, cannot: &dyn Fn(&str) -> bool) -> Vec<&'s
         .filter(|name| {
             !STANDS_IN
                 .iter()
-                .any(|(stand_in, other)| stand_in == name && cannot(*other))
+                .any(|(stand_in, other)| stand_in == name && cannot(other))
         })
         .collect()
 }
