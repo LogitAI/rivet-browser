@@ -74,9 +74,25 @@ pub fn module_of(executable: &str) -> Option<&'static str> {
     }
 }
 
-/// The builds of `executable` that have a usable row: the ones built into Rivet, and the ones in the signed
-/// table Rivet applied since. A build the signed table adds needs no hold, and can be held once it is old.
+/// The builds of `executable` that have a usable row: the verified ones, and the ones this Rivet
+/// made a row for on this computer. A verified row wins in the runtime where a build has both.
 pub fn supported_versions(executable: &str) -> Vec<Version> {
+    let mut versions = verified_versions(executable);
+    if let Some(store) = crate::local_rows::default_store() {
+        for version in
+            crate::local_rows::usable_versions(&store, executable, crate::local_rows::MAKER)
+        {
+            if !versions.contains(&version) {
+                versions.push(version);
+            }
+        }
+    }
+    versions
+}
+
+/// The builds of `executable` that have a verified row: the ones built into Rivet, and the ones in the signed
+/// table Rivet applied since. A build the signed table adds needs no hold, and can be held once it is old.
+pub fn verified_versions(executable: &str) -> Vec<Version> {
     let mut versions = built_in_versions(executable);
     if let (Some(store), Some(key)) = (
         crate::signed_table::default_store(),
@@ -244,7 +260,8 @@ pub fn decide(
     Decision::Held { version, clock }
 }
 
-fn display_name(executable: &str) -> &str {
+/// The browser's name as a row names it, by the program that starts it.
+pub fn display_name(executable: &str) -> &str {
     match executable.to_ascii_lowercase().as_str() {
         "chrome.exe" => "Google Chrome",
         "msedge.exe" => "Microsoft Edge",
