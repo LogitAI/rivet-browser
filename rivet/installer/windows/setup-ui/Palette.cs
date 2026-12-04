@@ -57,6 +57,11 @@ namespace Rivet.Setup
                 ? Rgb(0x20, 0x1E, 0x20)
                 : Rgb(0xF2, 0xEE, 0xE5));
 
+            // The band behind the hero: a deeper paper, so the paper logo tile stands out on it.
+            window.Resources["HeroBackground"] = Frozen(dark
+                ? Rgb(0x2A, 0x27, 0x2A)
+                : Rgb(0xE4, 0xDC, 0xCC));
+
             window.Resources["ButtonBorder"] = Elevation(dark ? Argb(0x18, 0xFF, 0xFF, 0xFF) : Argb(0x0F, 0, 0, 0),
                                                          dark ? Argb(0x12, 0xFF, 0xFF, 0xFF) : Argb(0x29, 0, 0, 0));
             window.Resources["AccentBorder"] = Elevation(Argb(0x14, 0xFF, 0xFF, 0xFF),
