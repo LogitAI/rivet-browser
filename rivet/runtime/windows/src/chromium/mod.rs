@@ -1,4 +1,3 @@
-pub(crate) mod feature_controller;
 pub(crate) mod image;
 pub(crate) mod live_tables;
 pub(crate) mod memory;

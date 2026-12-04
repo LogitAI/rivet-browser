@@ -244,7 +244,6 @@ pub static BRAVE_63: Build = Build {
         ],
         browser_type: 0x10,
         feature_outer: None,
-        new_tab_type: None,
         detach: Some(0x0B492AC0), // Chromium, found statically by name in the public symbols and unverified
         detach_prologue: &[
             0x56, 0x57, 0x53, 0x48, 0x83, 0xEC, 0x40, 0x48, 0x89, 0xD6, 0x48, 0x8B, 0x05, 0x6F,
@@ -571,7 +570,6 @@ pub static BRAVE_157_55: Build = Build {
         ],
         browser_type: 0x18,
         feature_outer: None,
-        new_tab_type: None,
         detach: Some(0x0BDC88C0), // Chromium, found statically by name in the public symbols and unverified
         detach_prologue: &[
             0x56, 0x57, 0x53, 0x48, 0x83, 0xEC, 0x40, 0x48, 0x89, 0xD6, 0x48, 0x8B, 0x05, 0x6F,
