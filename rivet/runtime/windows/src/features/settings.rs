@@ -70,7 +70,7 @@ impl Row {
     pub(crate) fn kind(self) -> Kind {
         match self {
             Row::CtrlT | Row::Credentials | Row::Hidden => Kind::Choice,
-            Row::SpaceName | Row::SpaceProfile => Kind::Text,
+            Row::SpaceName => Kind::Text,
             _ => Kind::Stepper,
         }
     }
@@ -118,8 +118,19 @@ pub(crate) const ARCHIVE_HOURS: [Option<u64>; 8] = [
 /// The appbar width moves in steps of this many DIPs.
 pub(crate) const WIDTH_STEP: i32 = 20;
 pub(crate) const MAX_NAME: usize = crate::spaces::MAX_NAME;
-pub(crate) const MAX_PROFILE: usize = 64;
 const TINT_NAMES: [&str; 6] = ["Amber", "Blue", "Rose", "Green", "Violet", "Gold"];
+/// What the profile row shows for a profile the browser does not list yet.
+pub(crate) const NEW_PROFILE: &str = "New profile";
+
+/// The profiles a space can open in one browser: the ones the browser lists in its own user data
+/// folder, and the folder a new profile would get. The browser makes that folder, as a normal
+/// profile of its own, the first time a space opens it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct ProfileChoices {
+    pub browser: BrowserKind,
+    pub listed: Vec<rivet_core::browser_profiles::BrowserProfile>,
+    pub new: String,
+}
 
 /// What the card shows, read from the stores.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -135,6 +146,43 @@ pub(crate) struct Values {
     /// The browsers a space can be based on here: the installed ones. Empty in a window of a
     /// browser no space can be based on, which shows every space itself.
     pub browsers: Vec<BrowserKind>,
+    /// The profiles each of those browsers offers.
+    pub profiles: Vec<ProfileChoices>,
+}
+
+/// The profile folders the profile row of space `space` steps through: the ones its browser
+/// lists, then one new profile. A space that already chose a new profile the browser has not made
+/// yet keeps that one as its new profile.
+pub(crate) fn profile_options(values: &Values, space: usize) -> Vec<String> {
+    let Some(info) = values.spaces.get(space) else {
+        return Vec::new();
+    };
+    let choices = values
+        .profiles
+        .iter()
+        .find(|choices| choices.browser == info.browser);
+    let mut options: Vec<String> = choices
+        .map(|choices| {
+            choices
+                .listed
+                .iter()
+                .map(|profile| profile.directory.clone())
+                .collect()
+        })
+        .unwrap_or_default();
+    let listed = |directory: &str| {
+        options
+            .iter()
+            .any(|known| known.eq_ignore_ascii_case(directory))
+    };
+    let new = if listed(&info.profile) {
+        choices.map(|choices| choices.new.clone())
+    } else {
+        Some(info.profile.clone())
+    };
+    let new = new.filter(|new| !listed(new));
+    options.extend(new);
+    options
 }
 
 /// A change the card asks a store for.
@@ -246,8 +294,42 @@ pub(crate) fn step(values: &Values, space: usize, row: Row, forward: bool) -> Op
                 .filter(|browser| *browser != info.browser)
                 .map(|browser| Change::Browser(space, browser))
         }
-        Row::Space | Row::SpaceName | Row::SpaceProfile => None,
+        Row::SpaceProfile => {
+            let info = info?;
+            let options = profile_options(values, space);
+            if options.is_empty() {
+                return None;
+            }
+            let at = options
+                .iter()
+                .position(|option| option.eq_ignore_ascii_case(&info.profile))
+                .unwrap_or(0);
+            let count = options.len();
+            let to = if forward {
+                (at + 1) % count
+            } else {
+                (at + count - 1) % count
+            };
+            let chosen = &options[to];
+            (!chosen.eq_ignore_ascii_case(&info.profile))
+                .then(|| Change::Profile(space, chosen.clone()))
+        }
+        Row::Space | Row::SpaceName => None,
     }
+}
+
+/// The profile a space takes when it moves to `browser`: the first profile that browser lists,
+/// or its first profile folder when it lists none yet.
+pub(crate) fn profile_for_browser(values: &Values, browser: BrowserKind) -> String {
+    values
+        .profiles
+        .iter()
+        .find(|choices| choices.browser == browser)
+        .and_then(|choices| choices.listed.first())
+        .map_or_else(
+            || crate::spaces::DEFAULT_PROFILE.to_owned(),
+            |profile| profile.directory.clone(),
+        )
 }
 
 /// The space the card edits after a step on the space row.
@@ -317,7 +399,19 @@ pub(crate) fn shown(values: &Values, space: usize, row: Row) -> String {
             (Some(info), false) => info.browser.label().to_owned(),
             (None, false) => String::new(),
         },
-        Row::SpaceProfile => info.map_or_else(String::new, |info| info.profile.clone()),
+        Row::SpaceProfile => info.map_or_else(String::new, |info| {
+            values
+                .profiles
+                .iter()
+                .find(|choices| choices.browser == info.browser)
+                .and_then(|choices| {
+                    choices
+                        .listed
+                        .iter()
+                        .find(|profile| profile.directory.eq_ignore_ascii_case(&info.profile))
+                })
+                .map_or_else(|| NEW_PROFILE.to_owned(), |profile| profile.name.clone())
+        }),
         Row::CtrlT | Row::Credentials | Row::Hidden => {
             let index = chosen(values, row).unwrap_or(0);
             choices(row)[index].to_owned()
@@ -352,24 +446,6 @@ pub(crate) fn commit_text(
                 return Err("Another space has this name");
             }
             Ok((text != info.name).then(|| Change::Name(space, text.to_owned())))
-        }
-        Row::SpaceProfile => {
-            if !enabled(values, space, row) {
-                return Ok(None);
-            }
-            if text.is_empty() {
-                return Err("A space needs a profile");
-            }
-            if text.chars().count() > MAX_PROFILE {
-                return Err("A profile name is at most 64 characters");
-            }
-            if !text
-                .chars()
-                .all(|c| c.is_alphanumeric() || matches!(c, '-' | '_' | ' '))
-            {
-                return Err("A profile name has letters, digits, spaces, - and _ only");
-            }
-            Ok((text != info.profile).then(|| Change::Profile(space, text.to_owned())))
         }
         _ => Ok(None),
     }
@@ -634,6 +710,10 @@ unsafe fn read_values(window: HWND) -> Values {
             .filter(|browser| crate::installed_browsers::installed(*browser).is_some())
             .collect()
     };
+    let profiles = browsers
+        .iter()
+        .map(|browser| profile_choices(*browser, &spaces))
+        .collect();
     Values {
         archive_hours: crate::features::tab_list::archive_hours(window),
         ctrl_t: crate::features::tab_list::ctrl_t_setting(window),
@@ -643,6 +723,27 @@ unsafe fn read_values(window: HWND) -> Values {
         spaces,
         current,
         browsers,
+        profiles,
+    }
+}
+
+/// The profiles `browser` lists in its own user data folder and the folder a new one would get.
+/// A folder another space already asked for and the browser has not made yet is not offered again.
+fn profile_choices(browser: BrowserKind, spaces: &[SpaceInfo]) -> ProfileChoices {
+    let listed = crate::installed_browsers::profiles(browser);
+    let reserved: Vec<String> = spaces
+        .iter()
+        .filter(|space| space.browser == browser)
+        .map(|space| space.profile.clone())
+        .collect();
+    let new = crate::installed_browsers::user_data(browser).map_or_else(
+        || crate::spaces::DEFAULT_PROFILE.to_owned(),
+        |folder| rivet_core::browser_profiles::new_directory(&folder, &reserved),
+    );
+    ProfileChoices {
+        browser,
+        listed,
+        new,
     }
 }
 
@@ -732,7 +833,8 @@ pub(crate) unsafe fn open(window: HWND) -> bool {
             crate::appbar::make_fonts_known_to_gdi();
             match Field::new(window, "Manrope", 0x1f2024) {
                 Ok(field) => {
-                    field.set_max_length(MAX_PROFILE as u32);
+                    // Longer than a name may be, so a long name is refused with its reason.
+                    field.set_max_length(2 * MAX_NAME as u32);
                     card.field = Some(field);
                 }
                 Err(error) => {
@@ -846,7 +948,18 @@ unsafe fn apply(window: HWND, change: Change) {
             crate::frame::edit_space(window, *space, |info| info.tint = *tint)
         }
         Change::Browser(space, browser) => {
-            crate::frame::edit_space(window, *space, |info| info.browser = *browser)
+            // A profile folder of one browser means nothing in another, so the space takes a
+            // profile the new browser has.
+            let profile = with_card(window, |card| {
+                card.values
+                    .as_ref()
+                    .map(|values| profile_for_browser(values, *browser))
+            })
+            .unwrap_or_else(|| crate::spaces::DEFAULT_PROFILE.to_owned());
+            crate::frame::edit_space(window, *space, |info| {
+                info.browser = *browser;
+                info.profile = profile;
+            })
         }
         Change::Profile(space, profile) => {
             crate::frame::edit_space(window, *space, |info| info.profile = profile.clone())
@@ -1365,11 +1478,36 @@ mod tests {
             width: 276,
             hidden: false,
             spaces: vec![
-                space("Work", TINTS[0], BrowserKind::Chrome, "Work"),
-                space("Research", TINTS[1], BrowserKind::Edge, "Lab"),
+                space("Work", TINTS[0], BrowserKind::Chrome, "Default"),
+                space("Research", TINTS[1], BrowserKind::Edge, "Profile 1"),
             ],
             current: 0,
             browsers: vec![BrowserKind::Chrome, BrowserKind::Edge, BrowserKind::Brave],
+            profiles: vec![
+                choices(BrowserKind::Chrome, &[("Default", "Me")], "Profile 1"),
+                choices(
+                    BrowserKind::Edge,
+                    &[("Default", "Personal"), ("Profile 1", "Lab")],
+                    "Profile 2",
+                ),
+                choices(BrowserKind::Brave, &[], "Default"),
+            ],
+        }
+    }
+
+    fn choices(browser: BrowserKind, listed: &[(&str, &str)], new: &str) -> ProfileChoices {
+        ProfileChoices {
+            browser,
+            listed: listed
+                .iter()
+                .map(
+                    |(directory, name)| rivet_core::browser_profiles::BrowserProfile {
+                        directory: (*directory).to_owned(),
+                        name: (*name).to_owned(),
+                    },
+                )
+                .collect(),
+            new: new.to_owned(),
         }
     }
 
@@ -1472,10 +1610,52 @@ mod tests {
             Ok(Some(Change::Name(1, "연구".into())))
         );
         assert_eq!(
-            commit_text(&v, 1, Row::SpaceProfile, "Lab 2"),
-            Ok(Some(Change::Profile(1, "Lab 2".into())))
+            step(&v, 1, Row::SpaceProfile, true),
+            Some(Change::Profile(1, "Profile 2".into())),
+            "after the listed profiles comes a new one"
         );
         assert_eq!(commit_text(&v, 1, Row::SpaceName, "Research"), Ok(None));
+    }
+
+    #[test]
+    fn fr3_space_profile_picker_lists_the_browsers_profiles_and_a_new_profile() {
+        let mut v = values();
+        assert_eq!(
+            Row::SpaceProfile.kind(),
+            Kind::Stepper,
+            "picked, never typed"
+        );
+        assert_eq!(
+            profile_options(&v, 1),
+            ["Default", "Profile 1", "Profile 2"]
+        );
+        assert_eq!(
+            shown(&v, 1, Row::SpaceProfile),
+            "Lab",
+            "the browser's own name"
+        );
+        assert_eq!(
+            step(&v, 1, Row::SpaceProfile, false),
+            Some(Change::Profile(1, "Default".into()))
+        );
+        // A space that chose a new profile the browser has not made yet keeps it as its new one.
+        v.spaces[1].profile = "Profile 2".into();
+        assert_eq!(shown(&v, 1, Row::SpaceProfile), NEW_PROFILE);
+        assert_eq!(
+            profile_options(&v, 1),
+            ["Default", "Profile 1", "Profile 2"]
+        );
+        assert_eq!(
+            step(&v, 1, Row::SpaceProfile, true),
+            Some(Change::Profile(1, "Default".into()))
+        );
+        // A browser without profiles yet offers its first profile.
+        v.spaces[1].browser = BrowserKind::Brave;
+        v.spaces[1].profile = "Default".into();
+        assert_eq!(profile_options(&v, 1), ["Default"]);
+        assert_eq!(step(&v, 1, Row::SpaceProfile, true), None);
+        assert_eq!(profile_for_browser(&v, BrowserKind::Edge), "Default");
+        assert_eq!(profile_for_browser(&v, BrowserKind::Brave), "Default");
     }
 
     #[test]
@@ -1498,7 +1678,7 @@ mod tests {
         // the new space can be changed and the keyboard walks name, colour, browser and profile.
         let mut v = values();
         v.spaces
-            .push(space("Space 3", TINTS[2], BrowserKind::Chrome, "Work"));
+            .push(space("Space 3", TINTS[2], BrowserKind::Chrome, "Default"));
         for row in [
             Row::SpaceName,
             Row::SpaceColour,
@@ -1522,8 +1702,11 @@ mod tests {
         );
         assert!(commit_text(&v, 1, Row::SpaceName, "   ").is_err());
         assert!(commit_text(&v, 1, Row::SpaceName, &"x".repeat(MAX_NAME + 1)).is_err());
-        assert!(commit_text(&v, 1, Row::SpaceProfile, "..\\other").is_err());
-        assert!(commit_text(&v, 1, Row::SpaceProfile, "").is_err());
+        // A profile is never typed, so no text can name a folder outside the browser's own.
+        assert_eq!(commit_text(&v, 1, Row::SpaceProfile, "..\\other"), Ok(None));
+        assert!(profile_options(&v, 1)
+            .iter()
+            .all(|option| rivet_core::browser_profiles::is_profile_directory(option)));
     }
 
     #[test]

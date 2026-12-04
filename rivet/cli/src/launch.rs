@@ -1,8 +1,9 @@
 //! Opening a session from a saved setup, the way the launcher always did: through
 //! `rivet session start`, so the window and the command line share one path.
 
-use crate::config::{profile_dir, profiles_folder, Saved};
+use crate::config::{self, Saved};
 use crate::detect::Browser;
+use rivet_core::browser_profiles::{close_first, Use};
 use rivet_platform_windows::background::hidden;
 use rivet_platform_windows::hold;
 use rivet_platform_windows::local_rows::{self, Outcome};
@@ -10,11 +11,12 @@ use rivet_platform_windows::notice;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-/// The arguments of `rivet session start` for a browser and its Rivet profile folder. Every launch
-/// argument is chosen here.
+/// The arguments of `rivet session start` for a browser, its own user data folder and the profile
+/// folder in it. Every launch argument is chosen here.
 pub fn session_arguments(
     browser: &Path,
     user_data_dir: &Path,
+    profile_directory: &str,
     credentials: rivet_core::CredentialProvider,
 ) -> Vec<String> {
     // No URL: a session without one opens the Rivet start page.
@@ -25,11 +27,46 @@ pub fn session_arguments(
         browser.to_string_lossy().into_owned(),
         "--user-data-dir".to_owned(),
         user_data_dir.to_string_lossy().into_owned(),
+        "--profile-directory".to_owned(),
+        profile_directory.to_owned(),
         "--display".to_owned(),
         "visible".to_owned(),
         "--credentials".to_owned(),
         credentials.as_str().to_owned(),
     ]
+}
+
+/// The user data folder a saved setup opens, the browser's own.
+fn saved_user_data(saved: &Saved, root: &Path) -> Result<PathBuf, String> {
+    config::user_data(root, &saved.browser).ok_or_else(|| {
+        format!(
+            "Rivet does not know where {} keeps its profiles, so it cannot open them.",
+            saved.browser.display()
+        )
+    })
+}
+
+/// Refuses a launch on a user data folder that a browser Rivet did not start holds. The browser
+/// would hand the launch to that process, which is the person's own and which Rivet never enters.
+/// A folder that a browser Rivet started holds is fine: the new window opens in that process.
+pub fn refuse_outside(browser: &Path, found: Use) -> Result<(), String> {
+    match found {
+        Use::Other => {
+            let label = rivet_core::browser_label(browser).unwrap_or("The browser");
+            Err(close_first(label))
+        }
+        Use::Free | Use::Rivet(_) => Ok(()),
+    }
+}
+
+/// Whether the saved setup's browser can open now, and the reason to tell the person when it runs
+/// outside Rivet.
+pub fn check_free(saved: &Saved, root: &Path) -> Result<(), String> {
+    let folder = saved_user_data(saved, root)?;
+    refuse_outside(
+        &saved.browser,
+        rivet_platform_windows::user_data_use(&folder),
+    )
 }
 
 /// Where `rivet.exe` is: beside whichever Rivet program is running.
@@ -39,14 +76,37 @@ fn rivet_executable() -> Result<PathBuf, String> {
         .with_file_name("rivet.exe"))
 }
 
-/// The browsers that were already opened with Rivet: the detected ones with a Rivet profile folder.
+/// The user data folders Rivet's spaces files were written for, one for each browser a Rivet
+/// window ran in. Only Rivet's own files are read.
+fn folders_with_spaces(root: &Path) -> Vec<String> {
+    let Ok(entries) = std::fs::read_dir(rivet_core::paths::Layout::under(root).spaces()) else {
+        return Vec::new();
+    };
+    entries
+        .flatten()
+        .filter(|entry| entry.file_name().to_string_lossy().ends_with(".json"))
+        .filter_map(|entry| std::fs::read_to_string(entry.path()).ok())
+        .filter_map(|text| serde_json::from_str::<serde_json::Value>(&text).ok())
+        .filter_map(|value| value["user_data_dir"].as_str().map(str::to_owned))
+        .filter(|folder| !folder.is_empty())
+        .collect()
+}
+
+/// The browsers that were already opened with Rivet: the saved one, and the detected ones a Rivet
+/// window kept spaces for.
 pub fn browsers_in_use<'a>(root: &Path, detected: &'a [Browser]) -> Vec<&'a Browser> {
+    let saved = config::load(root).ok().flatten().map(|saved| saved.browser);
+    let folders = folders_with_spaces(root);
     detected
         .iter()
         .filter(|browser| {
-            std::fs::read_dir(profiles_folder(root, &browser.path)).is_ok_and(|mut entries| {
-                entries.any(|entry| entry.is_ok_and(|entry| entry.path().is_dir()))
-            })
+            saved.as_deref() == Some(browser.path.as_path())
+                || config::user_data(root, &browser.path).is_some_and(|own| {
+                    let own = own.to_string_lossy();
+                    folders
+                        .iter()
+                        .any(|folder| rivet_platform_windows::same_folder(folder, &own))
+                })
         })
         .collect()
 }
@@ -175,20 +235,47 @@ pub fn plan_unseen<N>(
 }
 
 /// Opens the session of a saved setup. A refusal of the hold policy comes back as the reason, and
-/// nothing opens in that case, because a window without Rivet's surface is never an answer. The
-/// caller has a window and says what takes time there, with `wait_note`.
+/// nothing opens in that case, because a window without Rivet's surface is never an answer. A
+/// browser that already runs outside Rivet on its user data folder is refused too, with what to
+/// do. The caller has a window and says what takes time there, with `wait_note`.
 pub fn start(saved: &Saved, root: &Path) -> Result<(), String> {
+    check_free(saved, root)?;
     let held = held_folder(root);
-    plan(&saved.browser, &held, unix_now(), &mut |_| {})?;
+    planned_for_own_profiles(plan(&saved.browser, &held, unix_now(), &mut |_| {})?)?;
     open_session(saved, root)
 }
 
 /// [`start`] for a launcher with no window and no terminal. While a row is made, a notice in the
 /// notification area says so. It shows only when making takes a while and goes when making ends.
 pub fn start_unseen(saved: &Saved, root: &Path) -> Result<(), String> {
+    check_free(saved, root)?;
     let held = held_folder(root);
-    plan_unseen(&saved.browser, &held, unix_now(), notice::making)?;
+    planned_for_own_profiles(plan_unseen(
+        &saved.browser,
+        &held,
+        unix_now(),
+        notice::making,
+    )?)?;
     open_session(saved, root)
+}
+
+/// A held copy is an older build of the browser. On the browser's own user data folder it would
+/// meet profiles a newer build already wrote, which Chromium treats as a downgrade, so a saved
+/// setup never opens with one. The reason says so instead.
+pub fn planned_for_own_profiles(planned: hold::Launch) -> Result<hold::Launch, String> {
+    match planned {
+        hold::Launch::Held { version, .. } => Err(held_refusal(version)),
+        installed => Ok(installed),
+    }
+}
+
+/// Why a held copy does not open the browser's own profiles.
+pub fn held_refusal(version: hold::Version) -> String {
+    format!(
+        "Rivet would have to open the held build {} on your browser's own profiles, which a newer \
+         build already used. Rivet does not do that, because the browser treats it as a downgrade.",
+        hold::format_version(version)
+    )
 }
 
 fn unix_now() -> u64 {
@@ -201,7 +288,8 @@ fn open_session(saved: &Saved, root: &Path) -> Result<(), String> {
     hidden(&mut Command::new(rivet_executable()?))
         .args(session_arguments(
             &saved.browser,
-            &profile_dir(root, &saved.browser, &saved.profile),
+            &saved_user_data(saved, root)?,
+            &saved.profile,
             saved.credentials,
         ))
         .spawn()
@@ -312,26 +400,58 @@ mod tests {
     #[test]
     // The paths here are Windows paths, which only Windows splits into folders.
     #[cfg(windows)]
-    fn fr3_setup_opens_the_start_page_in_the_chosen_rivet_profile() {
+    fn fr3_setup_opens_the_start_page_in_the_chosen_browser_profile() {
         let root = Path::new(r"C:\Data");
         let browser = Path::new(r"C:\B\chrome.exe");
-        let arguments = session_arguments(
-            browser,
-            &profile_dir(root, browser, "Work"),
-            Default::default(),
+        let saved = Saved {
+            browser: browser.to_path_buf(),
+            profile: "Profile 2".into(),
+            profile_name: "Work".into(),
+            credentials: Default::default(),
+        };
+        let own = saved_user_data(&saved, root).unwrap();
+        assert_eq!(
+            Some(own.clone()),
+            rivet_core::paths::browser_user_data_under(root, "chrome")
         );
+        let arguments = session_arguments(browser, &own, &saved.profile, Default::default());
         assert!(!arguments.iter().any(|argument| argument == "--url"));
-        let at = arguments
-            .iter()
-            .position(|argument| argument == "--user-data-dir")
-            .unwrap();
-        assert_eq!(arguments[at + 1], r"C:\Data\Rivet\profiles\chrome\Work");
-        let at = arguments
-            .iter()
-            .position(|argument| argument == "--browser")
-            .unwrap();
-        assert_eq!(arguments[at + 1], r"C:\B\chrome.exe");
+        let after = |name: &str| {
+            let at = arguments
+                .iter()
+                .position(|argument| argument == name)
+                .unwrap();
+            arguments[at + 1].clone()
+        };
+        assert_eq!(after("--user-data-dir"), own.to_string_lossy());
+        assert_eq!(after("--profile-directory"), "Profile 2");
+        assert_eq!(after("--browser"), r"C:\B\chrome.exe");
         assert_eq!(&arguments[..2], ["session", "start"]);
+    }
+
+    #[test]
+    fn fr1_running_browser_on_the_same_user_data_is_not_entered() {
+        let chrome = Path::new("C:/B/chrome.exe");
+        assert_eq!(refuse_outside(chrome, Use::Free), Ok(()));
+        assert_eq!(
+            refuse_outside(chrome, Use::Rivet(42)),
+            Ok(()),
+            "a browser Rivet started takes the new window"
+        );
+        let refused = refuse_outside(chrome, Use::Other).unwrap_err();
+        assert!(refused.contains("close every Chrome window"), "{refused}");
+    }
+
+    #[test]
+    fn nfr6_a_held_build_never_opens_the_browsers_own_profiles() {
+        let installed = hold::Launch::Installed { keep: true };
+        assert_eq!(planned_for_own_profiles(installed.clone()), Ok(installed));
+        let refused = planned_for_own_profiles(hold::Launch::Held {
+            program: PathBuf::from(r"C:\Held\chrome.exe"),
+            version: [156, 0, 8078, 74],
+        })
+        .unwrap_err();
+        assert!(refused.contains("156.0.8078.74") && refused.contains("downgrade"));
     }
 
     #[test]
@@ -340,6 +460,7 @@ mod tests {
         let arguments = session_arguments(
             browser,
             Path::new(r"C:\P"),
+            "Default",
             rivet_core::CredentialProvider::System,
         );
         let at = arguments
@@ -352,24 +473,31 @@ mod tests {
     #[test]
     fn nfr6_only_browsers_already_opened_with_rivet_keep_their_build() {
         let root = rivet_core::paths::TestDir::new("rivet-launch");
-        let _ = std::fs::remove_dir_all(&root);
         let used = Browser {
-            path: PathBuf::from(r"C:\B\chrome.exe"),
+            path: PathBuf::from("C:/B/chrome.exe"),
             name: "Chrome".into(),
             version: String::new(),
             proof: PathBuf::new(),
             status: Status::Ready,
         };
         let unused = Browser {
-            path: PathBuf::from(r"C:\E\msedge.exe"),
+            path: PathBuf::from("C:/E/msedge.exe"),
             name: "Edge".into(),
             ..used.clone()
         };
-        std::fs::create_dir_all(profile_dir(&root, &used.path, "Work")).unwrap();
         let both = [used.clone(), unused];
+        assert!(browsers_in_use(&root, &both).is_empty());
+        // A Rivet window of the browser kept its spaces for the browser's own user data folder.
+        let spaces = rivet_core::paths::Layout::under(&root).spaces();
+        std::fs::create_dir_all(&spaces).unwrap();
+        let own = config::user_data(&root, &used.path).unwrap();
+        std::fs::write(
+            spaces.join("0123456789abcdef.json"),
+            serde_json::json!({ "version": 2, "user_data_dir": own.to_string_lossy() }).to_string(),
+        )
+        .unwrap();
         let kept = browsers_in_use(&root, &both);
         assert_eq!(kept.len(), 1);
         assert_eq!(kept[0].path, used.path);
-        let _ = std::fs::remove_dir_all(&root);
     }
 }

@@ -4,8 +4,9 @@
 //! Everything sits below one root, `%LOCALAPPDATA%\Rivet`:
 //!
 //! - `config`: the saved setup and the debug switches a tester places by hand.
-//! - `profiles`: the browser profiles Rivet made. Their contents belong to the browser.
-//! - `state`: the session registry and the spaces of each browser profile.
+//! - `profiles`: the Rivet-only browser profiles that older builds made. Rivet no longer makes or
+//!   opens them, and it never deletes them, because they hold the person's data.
+//! - `state`: the session registry and the spaces of each browser's user data folder.
 //! - `cache`: what can be fetched or rebuilt, the signed build table, the rows made on this
 //!   computer and the held browser copies.
 //! - `logs`: traces, written only when a tester asks for them.
@@ -13,6 +14,10 @@
 //! The install folder is never written, because the person's account cannot write it and an update
 //! replaces it. The OS temp folder is shared with every other program and is not cleaned
 //! reliably, so Rivet's own files never go there.
+//!
+//! Browser profiles are the browser's own and live in its user data folder. This module is also
+//! the only place that knows where each browser keeps that folder. Rivet reads the profile list
+//! there and writes nothing into it.
 
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
@@ -91,7 +96,9 @@ impl Layout {
     pub fn debug(&self) -> PathBuf {
         self.config().join("debug")
     }
-    pub fn profiles(&self) -> PathBuf {
+    /// The Rivet-only profiles older builds made. Nothing opens or writes them any more, and they
+    /// are kept because they hold the person's data.
+    pub fn old_profiles(&self) -> PathBuf {
         self.root.join("profiles")
     }
     pub fn state(&self) -> PathBuf {
@@ -176,6 +183,61 @@ pub fn session_user_data_dir(arguments: impl IntoIterator<Item = String>) -> Opt
         })
         .find(|dir| !dir.is_empty())
         .map(PathBuf::from)
+}
+
+/// The profile folder a browser process was started with, from its `--profile-directory` switch.
+pub fn session_profile_directory(arguments: impl IntoIterator<Item = String>) -> Option<String> {
+    let mut arguments = arguments.into_iter();
+    while let Some(argument) = arguments.next() {
+        if let Some(value) = argument.strip_prefix("--profile-directory=") {
+            let value = value.trim_matches('"');
+            return (!value.is_empty()).then(|| value.to_owned());
+        }
+        if argument == "--profile-directory" {
+            return arguments.next().filter(|value| !value.is_empty());
+        }
+    }
+    None
+}
+
+/// Where each browser keeps its own user data folder, below the local application data folder.
+/// These are the folders each browser's installer and the public Chromium source name as the
+/// default, and the key is the one `crate::browser_key` gives the browser's program.
+const BROWSER_USER_DATA: [(&str, [&str; 3]); 5] = [
+    ("chrome", ["Google", "Chrome", "User Data"]),
+    ("edge", ["Microsoft", "Edge", "User Data"]),
+    ("brave", ["BraveSoftware", "Brave-Browser", "User Data"]),
+    ("whale", ["Naver", "Naver Whale", "User Data"]),
+    ("samsung", ["Samsung", "Samsung Internet", "User Data"]),
+];
+
+/// The user data folder of the browser `key` below `local`, the local application data folder.
+/// `None` for a browser whose folder Rivet does not know.
+pub fn browser_user_data_under(local: &Path, key: &str) -> Option<PathBuf> {
+    BROWSER_USER_DATA
+        .iter()
+        .find(|(known, _)| *known == key)
+        .map(|(_, parts)| {
+            parts
+                .iter()
+                .fold(local.to_path_buf(), |path, part| path.join(part))
+        })
+}
+
+/// The user data folder of the browser `key`, where its own profiles live. A test run that set
+/// `RIVET_DATA_ROOT` gets a folder below its own root instead, so a test never reaches the
+/// person's own browser profiles.
+pub fn browser_user_data(key: &str) -> Option<PathBuf> {
+    browser_user_data_under(&data_home()?, key)
+}
+
+/// Whether `folder` is a browser's own user data folder rather than a separate one a caller named,
+/// such as a test profile. Every Chromium browser keeps its default folder under the name
+/// `User Data`.
+pub fn is_browser_user_data(folder: &Path) -> bool {
+    folder
+        .components()
+        .any(|part| part.as_os_str().eq_ignore_ascii_case("User Data"))
 }
 
 /// The `rivet-debug` folder of the session's profile, when the session has a profile and the
@@ -449,7 +511,7 @@ mod tests {
             layout.setup_file(),
             Path::new(r"C:\Local\Rivet\config\setup.json")
         );
-        assert_eq!(layout.profiles(), Path::new(r"C:\Local\Rivet\profiles"));
+        assert_eq!(layout.old_profiles(), Path::new(r"C:\Local\Rivet\profiles"));
         assert_eq!(
             layout.sessions_file(),
             Path::new(r"C:\Local\Rivet\state\sessions.json")
@@ -537,7 +599,7 @@ mod tests {
         assert_eq!(
             std::fs::read_to_string(
                 layout
-                    .profiles()
+                    .old_profiles()
                     .join("chrome")
                     .join("Default")
                     .join("Cookies")
@@ -777,6 +839,68 @@ mod tests {
         assert_eq!(
             session_debug_dir([arg]),
             Some(profile.join(PROFILE_DEBUG_NAME))
+        );
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn fr1_new_profile_lives_in_the_browsers_user_data() {
+        let local = Path::new(r"C:\Local");
+        assert_eq!(
+            browser_user_data_under(local, "chrome"),
+            Some(PathBuf::from(r"C:\Local\Google\Chrome\User Data"))
+        );
+        assert_eq!(
+            browser_user_data_under(local, "edge"),
+            Some(PathBuf::from(r"C:\Local\Microsoft\Edge\User Data"))
+        );
+        assert_eq!(
+            browser_user_data_under(local, "brave"),
+            Some(PathBuf::from(
+                r"C:\Local\BraveSoftware\Brave-Browser\User Data"
+            ))
+        );
+        assert_eq!(
+            browser_user_data_under(local, "whale"),
+            Some(PathBuf::from(r"C:\Local\Naver\Naver Whale\User Data"))
+        );
+        assert_eq!(browser_user_data_under(local, "other"), None);
+        for key in ["chrome", "edge", "brave", "whale", "samsung"] {
+            let folder = browser_user_data_under(local, key).unwrap();
+            assert!(is_browser_user_data(&folder), "{key}");
+            assert!(
+                !folder.starts_with(Layout::under(local).root()),
+                "a browser's profiles are not Rivet's files"
+            );
+        }
+        assert!(!is_browser_user_data(Path::new(
+            r"D:\Runs\profiles\chrome-tabs"
+        )));
+    }
+
+    #[test]
+    fn nfr7_a_test_run_keeps_browser_profiles_in_its_own_root() {
+        let local = Some(PathBuf::from("local"));
+        let run = data_home_from(Some("run-out".into()), local).unwrap();
+        let chrome = browser_user_data_under(&run, "chrome").unwrap();
+        assert!(chrome.starts_with("run-out"));
+    }
+
+    #[test]
+    fn nfr7_the_runtime_reads_the_sessions_profile_directory() {
+        let args = |list: &[&str]| list.iter().map(|item| item.to_string()).collect::<Vec<_>>();
+        assert_eq!(session_profile_directory(args(&["chrome.exe"])), None);
+        assert_eq!(
+            session_profile_directory(args(&["c.exe", "--profile-directory=\"Profile 2\""])),
+            Some("Profile 2".to_owned())
+        );
+        assert_eq!(
+            session_profile_directory(args(&["c.exe", "--profile-directory", "Default"])),
+            Some("Default".to_owned())
+        );
+        assert_eq!(
+            session_profile_directory(args(&["c.exe", "--profile-directory="])),
+            None
         );
     }
 

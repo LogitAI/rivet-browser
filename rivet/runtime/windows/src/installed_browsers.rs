@@ -2,8 +2,10 @@
 //!
 //! Different browsers are different processes and a window cannot be moved between them, so a
 //! space of another browser lives in its own window. Switching to it brings that window forward
-//! when one already runs the space's profile, and otherwise asks the `rivet` launcher to start
-//! it with the profile folder and the Rivet runtime. The window switched from stays open.
+//! when Rivet already runs that browser, and otherwise asks the `rivet` launcher to start it on its
+//! own user data folder and the space's profile folder, with the Rivet runtime. When that browser
+//! already runs outside Rivet, nothing is brought forward and nothing starts. The window switched
+//! from stays open.
 
 use crate::spaces::{BrowserKind, HandOver};
 use std::path::PathBuf;
@@ -12,8 +14,8 @@ use windows_sys::Win32::System::Registry::{
     RegGetValueW, HKEY, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, RRF_NOEXPAND, RRF_RT_REG_SZ,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    EnumWindows, FindWindowExW, GetClassNameW, GetWindow, GetWindowTextW, GetWindowThreadProcessId,
-    IsIconic, IsWindowVisible, SetForegroundWindow, ShowWindow, GW_OWNER, HWND_MESSAGE, SW_RESTORE,
+    EnumWindows, GetClassNameW, GetWindow, GetWindowThreadProcessId, IsIconic, IsWindowVisible,
+    SetForegroundWindow, ShowWindow, GW_OWNER, SW_RESTORE,
 };
 
 fn wide(value: &str) -> Vec<u16> {
@@ -89,33 +91,51 @@ pub(crate) fn sole_label() -> Option<&'static str> {
     })
 }
 
-/// The process that runs a browser profile. Chromium names the message-only window of its process
-/// singleton after the profile folder, so the folder finds the process without reading anything of
-/// its command line or memory.
-fn profile_process(directory: &std::path::Path) -> Option<u32> {
-    let class = wide("Chrome_MessageWindow");
-    let wanted = directory.to_string_lossy();
-    let mut previous: HWND = std::ptr::null_mut();
-    loop {
-        let found =
-            unsafe { FindWindowExW(HWND_MESSAGE, previous, class.as_ptr(), std::ptr::null()) };
-        if found.is_null() {
-            return None;
-        }
-        previous = found;
-        let mut name = [0u16; 1024];
-        let length = unsafe { GetWindowTextW(found, name.as_mut_ptr(), name.len() as i32) };
-        if length > 0
-            && crate::spaces::same_directory(
-                &String::from_utf16_lossy(&name[..length as usize]),
-                &wanted,
-            )
-        {
-            let mut process = 0u32;
-            unsafe { GetWindowThreadProcessId(found, &mut process) };
-            return Some(process).filter(|process| *process != 0);
+/// The user data folder that holds `browser`'s own profiles. For this window's own browser it is
+/// the folder the session was started with. For another browser it comes from the `paths` module,
+/// which in a test run places it below the run's own folder.
+pub(crate) fn user_data(browser: BrowserKind) -> Option<PathBuf> {
+    if current() == Some(browser) {
+        if let Some(own) = rivet_core::paths::session_user_data_dir(
+            std::env::args_os().map(|argument| argument.to_string_lossy().into_owned()),
+        ) {
+            return Some(own);
         }
     }
+    rivet_core::paths::browser_user_data(browser.key())
+}
+
+/// The profiles `browser` lists in its own user data folder, read again at most every few seconds
+/// because the appbar asks for their names whenever it draws.
+pub(crate) fn profiles(browser: BrowserKind) -> Vec<rivet_core::browser_profiles::BrowserProfile> {
+    use std::cell::RefCell;
+    use std::collections::HashMap;
+    use std::time::{Duration, Instant};
+    type Seen = HashMap<&'static str, (Instant, Vec<rivet_core::browser_profiles::BrowserProfile>)>;
+    thread_local! {
+        static SEEN: RefCell<Seen> = RefCell::new(HashMap::new());
+    }
+    SEEN.with(|seen| {
+        let mut seen = seen.borrow_mut();
+        let fresh = seen
+            .get(browser.key())
+            .is_some_and(|(read, _)| read.elapsed() < Duration::from_secs(5));
+        if !fresh {
+            let listed = user_data(browser)
+                .map(|folder| rivet_core::browser_profiles::list(&folder))
+                .unwrap_or_default();
+            seen.insert(browser.key(), (Instant::now(), listed));
+        }
+        seen.get(browser.key())
+            .map(|(_, listed)| listed.clone())
+            .unwrap_or_default()
+    })
+}
+
+/// The name `browser` shows for the profile folder `directory`, or the folder name when the
+/// browser does not list it yet.
+pub(crate) fn profile_name(browser: BrowserKind, directory: &str) -> String {
+    rivet_core::browser_profiles::shown_name(&profiles(browser), directory)
 }
 
 /// The browser windows of a process, topmost first.
@@ -153,19 +173,37 @@ fn windows_of(process: u32) -> Vec<crate::spaces::Candidate> {
     search.found
 }
 
-/// Brings the window that already runs the profile `directory` to the front. Returns whether there
-/// was one. Only that window is touched, and nothing is moved into another window. Under a test
-/// run the window is found but never restored or brought forward, so it stays off-screen and the
-/// person's own window keeps the keyboard.
-pub(crate) fn raise_existing(directory: &std::path::Path) -> bool {
-    let Some(process) = profile_process(directory) else {
-        return false;
+/// What a switch to a space of another browser found on that browser's user data folder.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Found {
+    /// A Rivet window of that browser came to the front.
+    Raised,
+    /// No browser runs there, so a session can start.
+    Nothing,
+    /// The browser runs there outside Rivet. Rivet neither brings it forward nor starts anything,
+    /// because a launch would be handed to that process, which Rivet did not start.
+    Outside,
+}
+
+/// Brings a Rivet window of the browser that holds the user data folder `directory` to the front.
+/// Chromium names the message-only window of its process singleton after the folder, so the folder
+/// finds the process without reading anything of its command line or memory. A process without
+/// the Rivet runtime's mark is the person's own browser and is left alone. Only the window found is
+/// touched, and nothing is moved into another window. Under a test run the window is found but
+/// never restored or brought forward, so it stays off-screen and the person's own window keeps the
+/// keyboard.
+pub(crate) fn raise_existing(directory: &std::path::Path) -> Found {
+    use rivet_core::browser_profiles::Use;
+    let process = match rivet_platform_windows::user_data_use(directory) {
+        Use::Rivet(process) => process,
+        Use::Free => return Found::Nothing,
+        Use::Other => return Found::Outside,
     };
     let Some(window) = crate::spaces::pick_window(&windows_of(process)) else {
-        return false;
+        return Found::Nothing;
     };
     if rivet_platform_windows::focus::keep_offscreen() {
-        return true;
+        return Found::Raised;
     }
     let window = window as HWND;
     unsafe {
@@ -174,7 +212,7 @@ pub(crate) fn raise_existing(directory: &std::path::Path) -> bool {
         }
         SetForegroundWindow(window);
     }
-    true
+    Found::Raised
 }
 
 /// Starts the other browser's session through the launcher. The wait happens off the window's

@@ -587,7 +587,7 @@ impl App {
             .model
             .profiles
             .iter()
-            .map(|name| canvas.measure(CHIP, name) + 28.0)
+            .map(|profile| canvas.measure(CHIP, &profile.name) + 28.0)
             .collect();
         let fit = model::chips_that_fit(&widths);
         widths[..fit].to_vec()
@@ -606,6 +606,14 @@ impl App {
             bottom: self.to_px(text.y) + self.to_px(text.h),
         };
         self.field.place(client, FIELD_TEXT, self.dpi);
+    }
+
+    /// Puts the profile the model offers for the chosen browser into the text field, ready to be
+    /// typed over with the name of a new profile.
+    unsafe fn show_profile(&mut self) {
+        self.field.set_text(&self.model.profile);
+        self.field.select_all();
+        self.sync_text();
     }
 
     /// Takes in what the text engine now holds as the profile name.
@@ -688,7 +696,7 @@ impl App {
                 w: 400.0,
                 h: 18.0,
             },
-            "Choose the browser Rivet works in, and a profile for it.",
+            "Choose the browser Rivet works in, and one of its profiles.",
             MUTED,
             Align::Left,
             false,
@@ -796,7 +804,7 @@ impl App {
         canvas.text(
             LABEL,
             layout.profile_label,
-            "RIVET PROFILE",
+            "PROFILE",
             MUTED,
             Align::Left,
             false,
@@ -808,16 +816,17 @@ impl App {
 
         if layout.chips.is_empty() {
             let hint = if self.model.profiles.is_empty() {
-                "No Rivet profile for this browser yet. It is made when you finish."
+                "No profile in this browser yet. Type a name for a new one."
             } else {
                 ""
             };
             canvas.text(NOTE, layout.chip_hint, hint, MUTED, Align::Left, false);
         } else {
-            let typed = config::clean_profile(&self.model.profile);
+            let chosen = self.model.choice();
             for (index, chip) in layout.chips.iter().enumerate() {
-                let name = &self.model.profiles[index];
-                let current = name.eq_ignore_ascii_case(&typed);
+                let name = &self.model.profiles[index].name;
+                let current = matches!(&chosen, config::Choice::Existing { directory, .. }
+                    if *directory == self.model.profiles[index].directory);
                 let hot = self.hover == Hit::Chip(index);
                 press(render, *chip, self.pressed == Hit::Chip(index) && hot);
                 canvas.fill(
@@ -1085,7 +1094,7 @@ impl App {
                     w: text.w,
                     h: text.h,
                 },
-                config::DEFAULT_PROFILE,
+                config::NEW_PROFILE_NAME,
                 0xb3b0b8,
                 Align::Left,
                 false,
@@ -1136,6 +1145,7 @@ impl App {
             Ok(browser) => {
                 self.model.add_by_hand(browser);
                 self.model.reveal(self.visible);
+                self.show_profile();
             }
             Err(rejection) => self.model.error = Some(format!("{}: {rejection}.", path.display())),
         }
@@ -1180,12 +1190,18 @@ impl App {
             }
             Hit::Row(position) => {
                 self.model.select(self.model.scroll + position);
+                self.show_profile();
                 self.relayout();
                 self.repaint();
             }
             Hit::Manual => self.pick_file(),
             Hit::Chip(index) => {
-                if let Some(name) = self.model.profiles.get(index).cloned() {
+                if let Some(name) = self
+                    .model
+                    .profiles
+                    .get(index)
+                    .map(|profile| profile.name.clone())
+                {
                     self.field.set_text(&name);
                     self.field.select_all();
                     self.sync_text();
@@ -1355,6 +1371,7 @@ unsafe extern "system" fn window_proc(
                 VK_UP | VK_DOWN if GetKeyState(VK_CONTROL as i32) >= 0 => {
                     app.model.step(wparam as u16 == VK_DOWN);
                     app.model.reveal(app.visible);
+                    app.show_profile();
                     app.relayout();
                     app.repaint();
                 }
@@ -1603,6 +1620,11 @@ pub fn run_launcher_with_link(url: &str) -> Result<(), String> {
 }
 
 fn open_saved(saved: &Saved, root: &std::path::Path) -> Result<(), String> {
+    // The browser already runs outside Rivet on its own profiles. Rivet starts nothing then, and
+    // the setup window says what to do. Finishing it tries again.
+    if let Err(reason) = launch::check_free(saved, root) {
+        return open(Some(reason));
+    }
     let detected = system::detect_all();
     launch::keep_used_builds(root, &detected);
     launch::prepare_used_builds(root, &detected, &saved.browser);
