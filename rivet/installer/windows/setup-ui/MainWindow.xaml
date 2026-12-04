@@ -51,12 +51,16 @@
         <StackPanel Grid.Row="1" Margin="24,16,24,24">
             <!-- Hero: the logo and what is being installed. -->
             <DockPanel x:Name="Hero" Height="72">
-                <Image Source="pack://application:,,,/assets/logo.png" Width="72" Height="72"
-                       RenderOptions.BitmapScalingMode="HighQuality">
-                    <Image.Effect>
-                        <DropShadowEffect BlurRadius="6" ShadowDepth="2" Direction="270" Opacity="0.16" Color="Black" />
-                    </Image.Effect>
-                </Image>
+                <!-- The tile is the window's own paper colour, so an outline and a lifted shadow
+                     keep its edge visible against the window. -->
+                <Grid Width="72" Height="72">
+                    <Grid.Effect>
+                        <DropShadowEffect BlurRadius="12" ShadowDepth="3" Direction="270" Opacity="0.22" Color="Black" />
+                    </Grid.Effect>
+                    <Image Source="pack://application:,,,/assets/logo.png" Width="72" Height="72"
+                           RenderOptions.BitmapScalingMode="HighQuality" />
+                    <Border CornerRadius="16.5" BorderThickness="1" BorderBrush="{DynamicResource LogoOutline}" />
+                </Grid>
                 <StackPanel Margin="16,0,0,0" VerticalAlignment="Center">
                     <TextBlock x:Name="HeroTitle" Style="{StaticResource Subtitle}" />
                     <TextBlock x:Name="HeroPublisher" Style="{StaticResource Caption}" AutomationProperties.AutomationId="HeroPublisher" />
