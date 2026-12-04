@@ -89,7 +89,7 @@ impl Item {
             Item::Bookmarks => "Ctrl Shift O",
             Item::Print => "Ctrl P",
             Item::Find => "Ctrl F",
-            Item::DevTools => "Ctrl Shift I",
+            Item::DevTools => "F12",
             Item::Extensions | Item::Zoom | Item::Settings => "",
         }
     }
@@ -613,7 +613,7 @@ mod tests {
                 ('\u{E749}', "Print", "Ctrl P"),
                 ('\u{E721}', "Find on page", "Ctrl F"),
                 ('\u{E8A3}', "Zoom", ""),
-                ('\u{E943}', "Developer tools", "Ctrl Shift I"),
+                ('\u{E943}', "Developer tools", "F12"),
                 ('\u{E713}', "Browser settings", ""),
             ]
         );
