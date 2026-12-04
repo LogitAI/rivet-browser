@@ -1061,12 +1061,30 @@ pub(crate) fn space_tint(window: HWND) -> u32 {
 
 fn with_spaces<R>(window: HWND, edit: impl FnOnce(&mut Spaces) -> R) -> R {
     SPACES.with(|all| {
-        edit(all.borrow_mut().entry(window as isize).or_insert_with(|| {
-            let mut spaces = Spaces::new();
-            spaces.adopt_browser(crate::installed_browsers::current());
-            spaces
-        }))
+        edit(
+            all.borrow_mut()
+                .entry(window as isize)
+                .or_insert_with(fresh_spaces),
+        )
     })
+}
+
+/// The spaces of a window with none saved: one space in this window's browser and Rivet profile,
+/// which for a window the setup opened are the ones the setup chose. The setup file fills in what
+/// the window's own switches cannot say.
+fn fresh_spaces() -> Spaces {
+    let layout = rivet_core::paths::Layout::current();
+    let window_profile = layout.as_ref().and_then(|layout| {
+        let dir = crate::spaces::user_data_dir_of(
+            std::env::args_os().map(|arg| arg.to_string_lossy().into_owned()),
+        )?;
+        let profiles = layout.profiles().to_string_lossy().into_owned();
+        crate::spaces::rivet_profile_name(&profiles, &dir)
+    });
+    let setup = layout
+        .and_then(|layout| std::fs::read_to_string(layout.setup_file()).ok())
+        .and_then(|text| crate::spaces::setup_choice(&text));
+    Spaces::fresh(crate::installed_browsers::current(), window_profile, setup)
 }
 
 /// The appbar width in DIPs and whether it is hidden. The spaces file keeps both.
@@ -1933,8 +1951,14 @@ unsafe fn appbar_action(window: HWND, hit: AppbarHit) {
             switch_space(window, index);
         }
         AppbarHit::NewSpace => {
+            // The new space starts in this space's browser and profile, and the settings card opens
+            // on it to name it and choose its colour, browser and profile. The window stays on its
+            // space meanwhile: a space of another browser opens another window, so that waits until
+            // the person picks the new space.
             if let Some(index) = with_spaces(window, |spaces| spaces.add()) {
-                switch_space(window, index);
+                crate::trace::trace(&format!("space: added {index}"));
+                update_appbar(window);
+                crate::features::settings::open_space(window, index);
             }
         }
         AppbarHit::Folder(id) => {
