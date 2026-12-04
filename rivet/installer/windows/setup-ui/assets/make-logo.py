@@ -1,4 +1,7 @@
 # Writes the setup logo: logo.png (256 px) and logo.ico (16 to 256 px).
+# logo.png is shown only in the setup window, on the window's own paper, so its tile takes the
+# lighter card paper of the setup screens to stand apart. logo.ico is Rivet's icon everywhere
+# and keeps the browser surface's paper.
 #
 #   uv run make-logo.py logo.png logo.ico
 #
@@ -11,6 +14,7 @@ import struct, sys, zlib
 
 GRID = 96.0
 PAPER = (0xF2, 0xEE, 0xE5)
+SETUP_TILE = (0xFB, 0xFA, 0xF6)
 INK = (0x1F, 0x20, 0x24)
 ACCENT = (0x7C, 0x2D, 0x4F)
 
@@ -28,11 +32,11 @@ def circle(x, y, cx, cy, radius):
     return (x - cx) ** 2 + (y - cy) ** 2 <= radius * radius
 
 
-def colour(x, y):
+def colour(x, y, paper=PAPER):
     """The colour at grid point (x, y), or None outside the tile."""
     if not rounded(x, y, 0, 0, 96, 96, 22):
         return None
-    c = PAPER
+    c = paper
     # A compact ring and centred pin make the fastener literal without becoming a letterform.
     if circle(x, y, 48, 48, 31) and not circle(x, y, 48, 48, 19):
         c = INK
@@ -41,7 +45,7 @@ def colour(x, y):
     return c
 
 
-def render(size, samples=4):
+def render(size, samples=4, paper=PAPER):
     rows = []
     step = GRID / size / samples
     for py in range(size):
@@ -50,7 +54,7 @@ def render(size, samples=4):
             r = g = b = n = 0
             for sy in range(samples):
                 for sx in range(samples):
-                    c = colour((px * samples + sx + 0.5) * step, (py * samples + sy + 0.5) * step)
+                    c = colour((px * samples + sx + 0.5) * step, (py * samples + sy + 0.5) * step, paper)
                     if c:
                         r += c[0]; g += c[1]; b += c[2]; n += 1
             if n:
@@ -61,8 +65,8 @@ def render(size, samples=4):
     return rows
 
 
-def png(size):
-    raw = b"".join(b"\x00" + row for row in render(size))
+def png(size, paper=PAPER):
+    raw = b"".join(b"\x00" + row for row in render(size, paper=paper))
 
     def chunk(kind, data):
         return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data) & 0xFFFFFFFF)
@@ -73,7 +77,7 @@ def png(size):
             + chunk(b"IEND", b""))
 
 
-open(sys.argv[1], "wb").write(png(256))
+open(sys.argv[1], "wb").write(png(256, SETUP_TILE))
 
 # The icon: one PNG entry per size (Windows Vista and later read PNG entries).
 if len(sys.argv) > 2:
