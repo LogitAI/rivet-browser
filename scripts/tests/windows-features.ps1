@@ -17,7 +17,7 @@
 # rows run only when no other run is active (windows-test-safety.ps1).
 param(
   [string[]]$Browsers = @('chrome', 'edge', 'whale', 'brave', 'samsung'),
-  [string[]]$Features = @('split', 'sidebar', 'newtab', 'space', 'split-start', 'split-menu', 'split-menu-start', 'split-drag', 'split-drag-start', 'split-shortcut', 'split-one-tab', 'split-maximised', 'split-space', 'split-click', 'split-rows', 'split-drop-top', 'split-drop-bottom', 'split-grid-3', 'split-grid-4', 'bar-layout', 'bar-folded', 'mini-pop-out', 'mini-move', 'mini-return', 'mini-close', 'tab-sections', 'tab-close-select', 'tab-reopen', 'tab-archive', 'ctrl-t-setting', 'link-new-tab', 'command-bar', 'link-preview', 'rivet-settings', 'link-rules', 'address-suggest', 'appbar-width', 'appbar-peek', 'open-link-running', 'open-link-start', 'credentials-browser', 'credentials-system', 'view-click', 'view-click-other', 'view-keys', 'view-ime', 'tab-moves', 'first-frame', 'fullscreen-sidebar', 'taskbar-identity', 'taskbar-relaunch', 'sidebar-scale-monitor', 'split-panel-look', 'sidebar-floats', 'sidebar-open-button', 'dev-row', 'address-editing', 'security-chip', 'permission-bubble', 'password-bubble', 'typing-keeps-active', 'cli-control', 'cli-input', 'cli-hidden'),
+  [string[]]$Features = @('split', 'sidebar', 'newtab', 'space', 'space-add', 'split-start', 'split-menu', 'split-menu-start', 'split-drag', 'split-drag-start', 'split-shortcut', 'split-one-tab', 'split-maximised', 'split-space', 'split-click', 'split-rows', 'split-drop-top', 'split-drop-bottom', 'split-grid-3', 'split-grid-4', 'bar-layout', 'bar-folded', 'mini-pop-out', 'mini-move', 'mini-return', 'mini-close', 'tab-sections', 'tab-close-select', 'tab-reopen', 'tab-archive', 'ctrl-t-setting', 'link-new-tab', 'command-bar', 'link-preview', 'rivet-settings', 'link-rules', 'address-suggest', 'appbar-width', 'appbar-peek', 'open-link-running', 'open-link-start', 'credentials-browser', 'credentials-system', 'view-click', 'view-click-other', 'view-keys', 'view-ime', 'tab-moves', 'first-frame', 'fullscreen-sidebar', 'taskbar-identity', 'taskbar-relaunch', 'sidebar-scale-monitor', 'split-panel-look', 'sidebar-floats', 'sidebar-open-button', 'dev-row', 'address-editing', 'security-chip', 'permission-bubble', 'password-bubble', 'typing-keeps-active', 'cli-control', 'cli-input', 'cli-hidden'),
   [string]$OutDir,
   [switch]$NoBuild,
   # A browser build outside its usual folder, such as one a row job downloaded. Needs one -Browsers.
@@ -658,6 +658,92 @@ function Invoke-Space($Name, $version, $shots) {
   } finally {
     Stop-Scene $ctx
     if ($seeded) { Remove-Item $seeded -ErrorAction SilentlyContinue }
+  }
+}
+
+# The setup window the appbar's add button opens: the first run's window, from the launcher beside
+# the runtime. It is found by its class among the scene's processes' children, the launcher.
+function Find-SetupWindow {
+  $script:setupWin = [IntPtr]::Zero
+  [FeatureWin]::EnumWindows({ param($h, $l)
+      $s = New-Object System.Text.StringBuilder 64
+      [FeatureWin]::GetClassName($h, $s, 64) | Out-Null
+      if ($s.ToString() -eq 'RivetSetup' -and [FeatureWin]::IsWindowVisible($h)) { $script:setupWin = $h }
+      $true }, [IntPtr]::Zero) | Out-Null
+  $script:setupWin
+}
+
+function Get-SetupCapture([IntPtr]$Win, [string]$Path) {
+  $r = New-Object FeatureWin+R; [FeatureWin]::GetWindowRect($Win, [ref]$r) | Out-Null
+  $bmp = New-Object System.Drawing.Bitmap ($r.Ri - $r.L), ($r.B - $r.T)
+  $g = [System.Drawing.Graphics]::FromImage($bmp); $dc = $g.GetHdc()
+  [FeatureWin]::PrintWindow($Win, $dc, 2) | Out-Null
+  $g.ReleaseHdc($dc); $bmp.Save($Path); $g.Dispose(); $bmp.Dispose()
+  $Path
+}
+
+# The appbar's add button opens the first run's setup window and makes no space by itself. Closing
+# that window makes none; finishing it makes the chosen space and switches to it.
+function Invoke-SpaceAdd($Name, $version, $shots) {
+  $env:RIVET_SETUP_POSITION = "$($script:ParkX),$($script:ParkY)"
+  # The launcher lists profiles below the data root, so the setup never reads the person's own.
+  $oldRoot = $env:RIVET_DATA_ROOT
+  $env:RIVET_DATA_ROOT = Join-Path $OutDir "data-$Name-space-add"
+  New-Item -ItemType Directory -Force $env:RIVET_DATA_ROOT | Out-Null
+  $ctx, $state = Start-Scene $Name 'space-add' $urlA
+  try {
+    Open-Scene $ctx $state $urlA $null
+    if ($ctx.Error -and $ctx.Error -notin @('attach-failed', 'attach-incomplete')) { return @('NOT_DRIVEN', $null, $ctx.Error) }
+    if (-not (Test-Attached $ctx)) { $c = Get-Capture $ctx (Join-Path $shots 'space-add-1.png'); return @('FAIL', $c.Path, (Get-AttachFailure $ctx)) }
+    Start-Sleep 4
+    $f = $ctx.Dpi / 96.0
+    $cr = New-Object FeatureWin+R; [FeatureWin]::GetClientRect($ctx.Hwnd, [ref]$cr) | Out-Null
+    $addX = [int](240 * $f); $addY = [int]($cr.B - 24 * $f)
+    $skip = @(Read-Log).Count
+    Send-AppbarClick $ctx $addX $addY
+    $opened = Wait-Log $skip 'space: new space setup \S+ opened' 15
+    if (-not $opened) { $c = Get-Capture $ctx (Join-Path $shots 'space-add-1.png'); return @('FAIL', $c.Path, 'the add button did not open the setup window') }
+    $win = [IntPtr]::Zero
+    foreach ($i in 1..40) { $win = Find-SetupWindow; if ($win -ne [IntPtr]::Zero) { break }; Start-Sleep -Milliseconds 250 }
+    if ($win -eq [IntPtr]::Zero) { return @('FAIL', $null, 'the runtime traced the setup but no setup window showed') }
+    Start-Sleep 2
+    $setupShot = Get-SetupCapture $win (Join-Path $shots 'space-add-2-setup.png')
+    if (@(Read-Log | Select-Object -Skip $skip | Where-Object { $_ -match 'space: added' }).Count -gt 0) { return @('FAIL', $setupShot, 'a space was made before the setup finished') }
+    # Closing the window makes no space.
+    [FeatureWin]::PostMessage($win, 0x10, [IntPtr]::Zero, [IntPtr]::Zero) | Out-Null
+    $closed = Wait-Log $skip 'space: new space setup \S+ closed' 15
+    Start-Sleep 1
+    if (-not $closed) { return @('FAIL', $setupShot, 'the runtime did not see the setup window close') }
+    if (@(Read-Log | Select-Object -Skip $skip | Where-Object { $_ -match 'space: added' }).Count -gt 0) { return @('FAIL', $setupShot, 'closing the setup made a space') }
+    # Open it again and finish with the first browser and its first profile choice.
+    $skip = @(Read-Log).Count
+    Send-AppbarClick $ctx $addX $addY
+    if (-not (Wait-Log $skip 'space: new space setup \S+ opened' 15)) { return @('FAIL', $setupShot, 'the second press did not open the setup window') }
+    $win = [IntPtr]::Zero
+    foreach ($i in 1..40) { $win = Find-SetupWindow; if ($win -ne [IntPtr]::Zero) { break }; Start-Sleep -Milliseconds 250 }
+    if ($win -eq [IntPtr]::Zero) { return @('FAIL', $setupShot, 'no setup window on the second press') }
+    Start-Sleep 2
+    foreach ($i in 1..6) {
+      if (-not [FeatureWin]::IsWindow($win)) { break }
+      [FeatureWin]::PostMessage($win, 0x100, [IntPtr]0x0D, [IntPtr]0) | Out-Null
+      Start-Sleep 2
+    }
+    $finalShot = $null
+    if ([FeatureWin]::IsWindow($win)) { $finalShot = Get-SetupCapture $win (Join-Path $shots 'space-add-3-stuck.png') }
+    $added = Wait-Log $skip 'space: added \d+ from the new space setup' 20
+    Start-Sleep 4
+    $shot = Get-Capture $ctx (Join-Path $shots 'space-add-4-added.png')
+    if (-not $added) {
+      $why = @(Read-Log | Select-Object -Skip $skip | Where-Object { $_ -match '^space:' }) -join ' | '
+      return @('FAIL', ($finalShot ?? $shot.Path), "finishing the setup made no space: $why")
+    }
+    $moved = Wait-Log $skip 'space: to ' 10
+    if (-not $moved) { return @('FAIL', $shot.Path, "the space was made ($added) but the window did not switch to it") }
+    return @('PASS', $shot.Path, "setup shown, close made nothing, finish made one: $added; $moved")
+  } finally {
+    Stop-Scene $ctx
+    Remove-Item Env:RIVET_SETUP_POSITION -ErrorAction SilentlyContinue
+    $env:RIVET_DATA_ROOT = $oldRoot
   }
 }
 
@@ -3272,6 +3358,7 @@ foreach ($name in $Browsers) {
         'sidebar' { Invoke-Sidebar $name $version $shots }
         'newtab' { Invoke-NewTab $name $version $shots }
         'space' { Invoke-Space $name $version $shots }
+        'space-add' { Invoke-SpaceAdd $name $version $shots }
         'split-start' { Invoke-SplitPath $name $shots 'split-start' 'message' 'start' }
         'split-menu' { Invoke-SplitPath $name $shots 'split-menu' 'menu' 'colour' }
         'split-menu-start' { Invoke-SplitPath $name $shots 'split-menu-start' 'menu' 'start' }
