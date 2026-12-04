@@ -605,7 +605,7 @@
           ${item.dev ? devbarHtml(item) : ''}
           ${isSplit() ? `<button class="icon popout" title="Move to Mini Window"><i class="g" style="font-size:13px">&#xEE47;</i></button>` : ''}
           ${isSplit() ? `<button class="icon unsplit" title="Close this page of the split"><i class="g" style="font-size:12px">&#xE711;</i></button>` : ''}
-          ${last ? `<button class="icon browser-menu" title="Browser menu (Alt F): history, downloads, bookmarks and the browser's settings"><i class="g">&#xE712;</i></button>` : ''}
+          ${last ? `<button class="icon browser-menu" title="Browser menu (Alt F): history, downloads, bookmarks, developer tools and the browser's settings"><i class="g">&#xE712;</i></button>` : ''}
           ${last ? `<div class="caption"><button title="Minimize">&#xE921;</button><button title="Maximize">&#xE922;</button><button class="close" title="Close">&#xE8BB;</button></div>` : '<span style="width:6px"></span>'}
         </div>
         <div class="body${last && sidebarOn && !sidebarFolded ? ' with-rail' : ''}"><div class="view"><div class="page${item.body === 'hero' ? ' start' : ''}">${pageHtml(item)}</div>${item.body === 'hero' ? `<div class="workspace-info">Opened in <b>${spaces[currentSpace].profile}</b></div>` : ''}${drawerHtml(item)}${id === corner(layout, 'right', 'bottom') && sidebarOn && sidebarFolded ? `<div class="rail-hot"><button class="rail-open" title="Open the Sidebar"><i class="g">&#xE76B;</i></button></div>` : ''}</div>${last && sidebarOn && !sidebarFolded ? extPanelHtml() + railHtml() : ''}</div>`;
@@ -680,6 +680,8 @@
       ['&#xE721;', 'Find on page', 'Ctrl F'],
       ['&#xE8A3;', 'Zoom', '100%'],
       null,
+      ['&#xE943;', 'Developer tools', 'Ctrl Shift I', 'devtools'],
+      null,
       ['&#xE713;', 'Browser settings', ''],
     ];
     function toggleBrowserMenu(anchor) {
@@ -687,12 +689,15 @@
       if (open) { open.remove(); return; }
       const pop = document.createElement('div');
       pop.className = 'browser-menu-pop';
-      pop.innerHTML = browserMenuItems.map((item) => item ? `<button><i class="g">${item[0]}</i><span>${item[1]}</span><span class="meta">${item[2]}</span></button>` : '<hr>').join('');
+      pop.innerHTML = browserMenuItems.map((item) => item ? `<button${item[3] ? ` data-action="${item[3]}"` : ''}><i class="g">${item[0]}</i><span>${item[1]}</span><span class="meta">${item[2]}</span></button>` : '<hr>').join('');
       document.body.appendChild(pop);
       const box = anchor.getBoundingClientRect();
       pop.style.top = `${box.bottom + 6}px`;
       pop.style.left = `${Math.max(8, box.right - pop.offsetWidth)}px`;
-      pop.querySelectorAll('button').forEach((button) => button.addEventListener('click', () => pop.remove()));
+      pop.querySelectorAll('button').forEach((button) => button.addEventListener('click', () => {
+        pop.remove();
+        if (button.dataset.action) toggles[button.dataset.action]();
+      }));
       setTimeout(() => document.addEventListener('pointerdown', function close(event) {
         if (pop.contains(event.target)) return;
         pop.remove();
