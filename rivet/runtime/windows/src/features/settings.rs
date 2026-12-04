@@ -1574,7 +1574,7 @@ mod tests {
             choose(&v, Row::Credentials, 1),
             Some(Change::Provider(CredentialProvider::System))
         );
-        assert_eq!(choices(Row::Credentials), ["Browser", "Windows"]);
+        assert_eq!(super::choices(Row::Credentials), ["Browser", "Windows"]);
         assert!(Row::Credentials.note().is_some_and(
             |note| note.contains("next start") && note.contains("move passwords yourself")
         ));

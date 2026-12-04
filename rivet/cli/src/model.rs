@@ -532,7 +532,7 @@ mod tests {
         );
         assert!(saved.browser.ends_with("chrome.exe"));
         assert!(
-            model.preview().contains("new Chrome profile"),
+            model.preview().contains("new chrome profile"),
             "{}",
             model.preview()
         );

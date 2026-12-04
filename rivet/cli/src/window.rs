@@ -1707,6 +1707,7 @@ mod tests {
         let saved = Saved {
             browser: PathBuf::from("chrome.exe"),
             profile: "Default".to_string(),
+            profile_name: "Default".to_string(),
             credentials: rivet_core::CredentialProvider::ALL[0],
         };
         let (release, wait) = mpsc::channel::<()>();
