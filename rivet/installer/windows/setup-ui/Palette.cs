@@ -51,12 +51,12 @@ namespace Rivet.Setup
                 window.Resources[pair.Key] = Frozen(pair.Value);
             }
 
-            // Setup sits on a paper one step deeper than Rivet's own, so the logo tile, which is
+            // Setup sits on a paper a little deeper than Rivet's own, so the logo tile, which is
             // Rivet's paper, stands out on it. Mica may still shape the window frame, but it must
             // not dilute the product's signature colour.
             window.Resources["WindowBackground"] = Frozen(dark
                 ? Rgb(0x20, 0x1E, 0x20)
-                : Rgb(0xE4, 0xDC, 0xCC));
+                : Rgb(0xEB, 0xE5, 0xD9));
 
             window.Resources["ButtonBorder"] = Elevation(dark ? Argb(0x18, 0xFF, 0xFF, 0xFF) : Argb(0x0F, 0, 0, 0),
                                                          dark ? Argb(0x12, 0xFF, 0xFF, 0xFF) : Argb(0x29, 0, 0, 0));
