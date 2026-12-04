@@ -27,6 +27,12 @@
             <RowDefinition Height="*" />
         </Grid.RowDefinitions>
 
+        <!-- The band behind the caption and the hero. The logo tile is the window's own paper,
+             so the band is a deeper paper that lets the tile stand out. It ends 16 px below the
+             72 px hero, and nothing else moves. -->
+        <Border Grid.Row="0" Grid.RowSpan="2" VerticalAlignment="Top" Height="136"
+                Background="{DynamicResource HeroBackground}" />
+
         <!-- Caption bar: icon, title, minimize and close. -->
         <DockPanel x:Name="CaptionBar" Grid.Row="0">
             <Button x:Name="CaptionClose" DockPanel.Dock="Right" Style="{StaticResource CaptionCloseButton}"
