@@ -1061,12 +1061,30 @@ pub(crate) fn space_tint(window: HWND) -> u32 {
 
 fn with_spaces<R>(window: HWND, edit: impl FnOnce(&mut Spaces) -> R) -> R {
     SPACES.with(|all| {
-        edit(all.borrow_mut().entry(window as isize).or_insert_with(|| {
-            let mut spaces = Spaces::new();
-            spaces.adopt_browser(crate::installed_browsers::current());
-            spaces
-        }))
+        edit(
+            all.borrow_mut()
+                .entry(window as isize)
+                .or_insert_with(fresh_spaces),
+        )
     })
+}
+
+/// The spaces of a window with none saved: one space in this window's browser and Rivet profile,
+/// which for a window the setup opened are the ones the setup chose. The setup file fills in what
+/// the window's own switches cannot say.
+fn fresh_spaces() -> Spaces {
+    let layout = rivet_core::paths::Layout::current();
+    let window_profile = layout.as_ref().and_then(|layout| {
+        let dir = crate::spaces::user_data_dir_of(
+            std::env::args_os().map(|arg| arg.to_string_lossy().into_owned()),
+        )?;
+        let profiles = layout.profiles().to_string_lossy().into_owned();
+        crate::spaces::rivet_profile_name(&profiles, &dir)
+    });
+    let setup = layout
+        .and_then(|layout| std::fs::read_to_string(layout.setup_file()).ok())
+        .and_then(|text| crate::spaces::setup_choice(&text));
+    Spaces::fresh(crate::installed_browsers::current(), window_profile, setup)
 }
 
 /// The appbar width in DIPs and whether it is hidden. The spaces file keeps both.

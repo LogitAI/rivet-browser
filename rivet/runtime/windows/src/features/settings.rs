@@ -117,7 +117,7 @@ pub(crate) const ARCHIVE_HOURS: [Option<u64>; 8] = [
 ];
 /// The appbar width moves in steps of this many DIPs.
 pub(crate) const WIDTH_STEP: i32 = 20;
-pub(crate) const MAX_NAME: usize = 32;
+pub(crate) const MAX_NAME: usize = crate::spaces::MAX_NAME;
 pub(crate) const MAX_PROFILE: usize = 64;
 const TINT_NAMES: [&str; 6] = ["Amber", "Blue", "Rose", "Green", "Violet", "Gold"];
 

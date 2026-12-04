@@ -174,7 +174,7 @@ pub fn profile_dir(
         })
         .collect();
     let name = name.trim();
-    let name = if name.is_empty() { "Default" } else { name };
+    let name = if name.is_empty() { DEFAULT_PROFILE } else { name };
     rivet_core::paths::Layout::under(root)
         .profiles()
         .join(browser.key())
@@ -260,6 +260,50 @@ pub const MAX_SPACES: usize = 6;
 
 pub const TINTS: [u32; MAX_SPACES] = [0xd08a52, 0x5b8bab, 0xc0577f, 0x6a9f58, 0x8a6fc4, 0xc9a227];
 
+/// The profile a space opens in when nothing chose another, as the setup names it.
+pub const DEFAULT_PROFILE: &str = "Default";
+
+/// The longest space name, in characters.
+pub const MAX_NAME: usize = 32;
+
+/// What the setup saved: the browser it opens and the Rivet profile it opens it in.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SetupChoice {
+    /// `None` for a browser no space can be based on.
+    pub browser: Option<BrowserKind>,
+    pub profile: Option<String>,
+}
+
+/// Reads the setup file's text. `None` when it is not a setup at all.
+pub fn setup_choice(text: &str) -> Option<SetupChoice> {
+    let root = json::parse(text)?;
+    let browser = root
+        .get("browser")
+        .and_then(|browser| browser.as_str())
+        .and_then(BrowserKind::from_program);
+    let profile = root
+        .get("profile")
+        .and_then(|profile| profile.as_str())
+        .map(str::trim)
+        .filter(|profile| !profile.is_empty() && profile.len() <= MAX_TEXT)
+        .map(str::to_owned);
+    Some(SetupChoice { browser, profile })
+}
+
+/// The Rivet profile a window runs: the name of its `--user-data-dir` when that folder is one of
+/// Rivet's own profiles, `<profiles>\<browser>\<name>`. A browser started on any other folder has
+/// no Rivet profile name.
+pub fn rivet_profile_name(profiles: &str, user_data_dir: &str) -> Option<String> {
+    let dir = user_data_dir
+        .trim()
+        .trim_end_matches(['\\', '/'])
+        .replace('/', "\\");
+    let (parent, name) = dir.rsplit_once('\\')?;
+    let (browsers, browser) = parent.rsplit_once('\\')?;
+    (!name.trim().is_empty() && !browser.is_empty() && same_directory(browsers, profiles))
+        .then(|| name.to_owned())
+}
+
 #[derive(Clone, Debug)]
 pub struct Spaces {
     list: Vec<SpaceInfo>,
@@ -269,7 +313,37 @@ pub struct Spaces {
 }
 
 impl Spaces {
-    pub fn new() -> Self {
+    /// The spaces of a window that has none saved: one space, in the first colour, named after
+    /// its profile. There are no sample spaces. The window shows this space, so the window's own
+    /// browser and Rivet profile come first; the setup's choice fills in what the window cannot
+    /// say, which is the same choice for a window the setup opened.
+    pub fn fresh(
+        window: Option<BrowserKind>,
+        window_profile: Option<String>,
+        setup: Option<SetupChoice>,
+    ) -> Self {
+        let (setup_browser, setup_profile) =
+            setup.map_or((None, None), |setup| (setup.browser, setup.profile));
+        let browser = window.or(setup_browser).unwrap_or(BrowserKind::Chrome);
+        let profile = window_profile
+            .or(setup_profile)
+            .unwrap_or_else(|| DEFAULT_PROFILE.to_owned());
+        let name: String = profile.trim().chars().take(MAX_NAME).collect();
+        Self {
+            list: vec![SpaceInfo {
+                name: name.trim().to_owned(),
+                tint: TINTS[0],
+                browser,
+                profile,
+            }],
+            current: 0,
+            saved: vec![Vec::new()],
+        }
+    }
+
+    /// The three sample spaces earlier builds started every window with. Only a version 1 file
+    /// that still holds them moves to these; a new window starts with `fresh` instead.
+    fn sample() -> Self {
         let space = |name: &str, tint: u32, browser: BrowserKind, profile: &str| SpaceInfo {
             name: name.into(),
             tint,
@@ -396,7 +470,7 @@ const MAX_STORED_TABS: usize = 500;
 /// The longest address or title the file keeps.
 const MAX_TEXT: usize = 4096;
 /// The file format version. A file of an unknown version is ignored rather than guessed at.
-/// Version 1 is still read, and its sample spaces are moved to the current defaults.
+/// Version 1 is still read, and its sample spaces get the browsers the samples were given later.
 const FORMAT: u64 = 2;
 
 /// What the file holds besides the spaces.
@@ -574,8 +648,9 @@ impl Spaces {
 
     /// Version 1 files either had no browser at all or were rewritten with every space on Chrome,
     /// so a file holding exactly the old sample spaces Work, Personal and Research on Chrome
-    /// never chose those browsers. It moves to the current defaults and keeps each space's tabs
-    /// by name. Any other set of spaces is the user's own and stays as it was.
+    /// never chose those browsers. It moves to the samples as they were later given, Research in
+    /// Edge and Personal in Whale, and keeps each space's tabs by name. Any other set of spaces is
+    /// the user's own and stays as it was.
     fn migrate_sample(&mut self) {
         let mut names: Vec<&str> = self.list.iter().map(|info| info.name.as_str()).collect();
         names.sort_unstable();
@@ -588,7 +663,7 @@ impl Spaces {
             return;
         }
         let current_name = self.list[self.current].name.clone();
-        let mut migrated = Spaces::new();
+        let mut migrated = Spaces::sample();
         for index in 0..migrated.list.len() {
             let old = self
                 .list
@@ -964,7 +1039,7 @@ mod tests {
 
     #[test]
     fn fr3_a_window_names_its_own_browser_for_the_space_it_shows() {
-        let mut spaces = Spaces::new();
+        let mut spaces = Spaces::sample();
         spaces.adopt_browser(Some(BrowserKind::Whale));
         assert_eq!(spaces.list()[0].badge(), "Whale \u{b7} Work");
         assert_eq!(
@@ -972,7 +1047,7 @@ mod tests {
             "Edge \u{b7} Lab",
             "other spaces keep their browser"
         );
-        let mut unknown = Spaces::new();
+        let mut unknown = Spaces::sample();
         unknown.adopt_browser(None);
         assert_eq!(
             unknown.list()[0].badge_in(Some("Samsung")),
@@ -982,7 +1057,7 @@ mod tests {
 
     #[test]
     fn fr3_every_space_has_colours_of_its_own() {
-        let spaces = Spaces::new();
+        let spaces = Spaces::sample();
         let research = &spaces.list()[1];
         assert_eq!((research.frame(), research.accent()), (0xe6e9ec, 0x2f5f80));
     }
@@ -1000,17 +1075,78 @@ mod tests {
         assert!(!start_pages_stale(&[], start));
     }
 
+    fn setup(browser: Option<BrowserKind>, profile: Option<&str>) -> Option<SetupChoice> {
+        Some(SetupChoice {
+            browser,
+            profile: profile.map(str::to_owned),
+        })
+    }
+
     #[test]
-    fn fr3_new_window_starts_in_work_with_three_spaces() {
-        let spaces = Spaces::new();
+    fn fr3_first_start_has_one_space_in_the_setups_browser_and_profile() {
+        let text = "{\"version\":1,\"browser\":\"C:\\\\Program Files\\\\Microsoft\\\\Edge\\\\Application\\\\msedge.exe\",\"profile\":\"Lab\",\"credentials\":\"browser\"}";
+        let choice = setup_choice(text);
+        assert_eq!(choice, setup(Some(BrowserKind::Edge), Some("Lab")));
+        let spaces = Spaces::fresh(None, None, choice);
         assert_eq!(spaces.current(), 0);
-        let names: Vec<_> = spaces.list().iter().map(|s| s.name.as_str()).collect();
-        assert_eq!(names, ["Work", "Research", "Personal"]);
+        assert_eq!(
+            spaces.list(),
+            [SpaceInfo {
+                name: "Lab".into(),
+                tint: TINTS[0],
+                browser: BrowserKind::Edge,
+                profile: "Lab".into(),
+            }],
+            "one space and no samples"
+        );
+        assert_eq!(spaces.saved, [Vec::<SavedTab>::new()]);
+    }
+
+    #[test]
+    fn fr3_first_space_follows_the_window_it_is_shown_in() {
+        // A window the setup opened runs the setup's browser in the setup's profile folder.
+        let spaces = Spaces::fresh(
+            Some(BrowserKind::Whale),
+            Some("Work".into()),
+            setup(Some(BrowserKind::Chrome), Some("Default")),
+        );
+        assert_eq!(spaces.list().len(), 1);
+        assert_eq!(spaces.list()[0].badge(), "Whale \u{b7} Work");
+        assert_eq!(spaces.list()[0].name, "Work");
+        // Without a setup and a Rivet profile folder the space is Chrome's default profile.
+        let bare = Spaces::fresh(None, None, None);
+        assert_eq!(bare.list()[0].badge(), "Chrome \u{b7} Default");
+        // A long profile name gives a name the settings card takes.
+        let long = Spaces::fresh(None, Some("x".repeat(40)), None);
+        assert_eq!(long.list()[0].name.chars().count(), MAX_NAME);
+        assert_eq!(long.list()[0].profile.len(), 40);
+        // A setup file that is not one, or names an unknown browser, leaves the rest.
+        assert_eq!(setup_choice("not json"), None);
+        assert_eq!(
+            setup_choice("{\"browser\":\"D:\\\\V\\\\vivaldi.exe\",\"profile\":\"  \"}"),
+            setup(None, None)
+        );
+    }
+
+    #[test]
+    fn fr3_the_window_profile_is_the_rivet_profile_folder_it_runs() {
+        let profiles = "C:\\Local\\Rivet\\profiles";
+        assert_eq!(
+            rivet_profile_name(profiles, "C:\\Local\\Rivet\\profiles\\chrome\\Work\\"),
+            Some("Work".into())
+        );
+        assert_eq!(
+            rivet_profile_name(profiles, "c:/local/rivet/profiles/edge/작업"),
+            Some("작업".into())
+        );
+        assert_eq!(rivet_profile_name(profiles, "D:\\Tests\\profiles\\run-1"), None);
+        assert_eq!(rivet_profile_name(profiles, "C:\\Local\\Rivet\\profiles\\chrome"), None);
+        assert_eq!(rivet_profile_name(profiles, ""), None);
     }
 
     #[test]
     fn fr3_switching_stores_the_open_tabs_and_shows_a_start_page_for_an_empty_space() {
-        let mut spaces = Spaces::new();
+        let mut spaces = Spaces::sample();
         let open = vec![tab("https://a.test/", true), tab("https://b.test/", false)];
         let shown = spaces.switch_to(1, open, "file:///start.html?space=Personal");
         assert_eq!(spaces.current(), 1);
@@ -1027,7 +1163,7 @@ mod tests {
 
     #[test]
     fn fr3_coming_back_restores_urls_titles_order_and_the_active_tab() {
-        let mut spaces = Spaces::new();
+        let mut spaces = Spaces::sample();
         let work = vec![
             tab("https://a.test/", false),
             tab("https://b.test/", true),
@@ -1043,7 +1179,7 @@ mod tests {
 
     #[test]
     fn fr3_switching_to_the_current_or_a_missing_space_does_nothing() {
-        let mut spaces = Spaces::new();
+        let mut spaces = Spaces::sample();
         assert_eq!(spaces.switch_to(0, vec![tab("x", true)], "start"), None);
         assert_eq!(spaces.switch_to(9, vec![tab("x", true)], "start"), None);
         assert_eq!(spaces.current(), 0);
@@ -1051,7 +1187,7 @@ mod tests {
 
     #[test]
     fn fr3_a_restored_space_always_has_an_active_tab() {
-        let mut spaces = Spaces::new();
+        let mut spaces = Spaces::sample();
         spaces.switch_to(1, vec![tab("a", false), tab("b", false)], "start");
         let shown = spaces
             .switch_to(0, vec![tab("start", true)], "start")
@@ -1062,7 +1198,7 @@ mod tests {
 
     #[test]
     fn fr3_new_spaces_stop_at_the_footer_limit_and_start_empty() {
-        let mut spaces = Spaces::new();
+        let mut spaces = Spaces::sample();
         assert_eq!(spaces.add(), Some(3));
         assert_eq!(spaces.list()[3].name, "Space 4");
         assert_eq!(spaces.add(), Some(4));
@@ -1076,7 +1212,7 @@ mod tests {
     }
 
     fn sample() -> Spaces {
-        let mut spaces = Spaces::new();
+        let mut spaces = Spaces::sample();
         spaces.list[1].name = "Caf\u{e9} \"two\"\\".into();
         spaces.switch_to(
             1,
@@ -1133,7 +1269,7 @@ mod tests {
 
     #[test]
     fn fr3_corrupt_or_foreign_files_fall_back_to_defaults() {
-        let good = Spaces::new().to_json(&[], 268, false, "d");
+        let good = Spaces::sample().to_json(&[], 268, false, "d");
         assert!(Spaces::from_json(&good).is_some());
         let cut = &good[..good.len() / 2];
         let empty =
@@ -1173,7 +1309,7 @@ mod tests {
         let mut c = tab("https://c.test/", false);
         c.group = group("ff", true);
         let open = vec![a, b, c, tab("https://d.test/", false)];
-        let text = Spaces::new().to_json(&open, 268, false, "d");
+        let text = Spaces::sample().to_json(&open, 268, false, "d");
         let mut loaded = Spaces::from_json(&text).unwrap().spaces;
         assert_eq!(loaded.take_current_tabs(), open);
         // A tab line without a group, as the first file version wrote it, still loads.
@@ -1184,8 +1320,8 @@ mod tests {
     }
 
     #[test]
-    fn fr3_default_spaces_match_the_mockup_in_names_tints_browsers_and_badges() {
-        let spaces = Spaces::new();
+    fn fr3_older_sample_spaces_keep_their_names_tints_browsers_and_badges() {
+        let spaces = Spaces::sample();
         let rows: Vec<_> = spaces
             .list()
             .iter()
@@ -1211,7 +1347,7 @@ mod tests {
 
     #[test]
     fn fr3_browsers_round_trip_through_the_file_and_older_files_default_to_chrome() {
-        let spaces = Spaces::new();
+        let spaces = Spaces::sample();
         let text = spaces.to_json(&[], 268, false, "d");
         assert!(text.contains("\"browser\": \"edge\""));
         assert_eq!(
@@ -1258,7 +1394,7 @@ mod tests {
     }
 
     #[test]
-    fn fr3_version_1_sample_file_without_browsers_migrates_to_the_defaults_and_keeps_tabs() {
+    fn fr3_version_1_sample_file_without_browsers_migrates_to_the_samples_and_keeps_tabs() {
         let text = v1_file(
             &[
                 v1_space(
@@ -1286,7 +1422,7 @@ mod tests {
             1,
         );
         let mut loaded = Spaces::from_json(&text).unwrap().spaces;
-        assert_eq!(rows(&loaded), rows(&Spaces::new()));
+        assert_eq!(rows(&loaded), rows(&Spaces::sample()));
         // The current space was Personal, which now sits third.
         assert_eq!(loaded.current(), 2);
         assert_eq!(loaded.take_current_tabs()[0].url, "https://p.test/");
@@ -1320,7 +1456,7 @@ mod tests {
             0,
         );
         let loaded = Spaces::from_json(&text).unwrap().spaces;
-        assert_eq!(rows(&loaded), rows(&Spaces::new()));
+        assert_eq!(rows(&loaded), rows(&Spaces::sample()));
         assert_eq!(loaded.current(), 0);
         assert_eq!(loaded.list()[1].browser, BrowserKind::Edge);
         assert_eq!(loaded.list()[2].browser, BrowserKind::Whale);
@@ -1362,7 +1498,7 @@ mod tests {
     #[test]
     fn fr3_version_2_round_trips_and_is_not_migrated() {
         // A version 2 file with the sample names on Chrome is the user's choice.
-        let mut spaces = Spaces::new();
+        let mut spaces = Spaces::sample();
         for info in &mut spaces.list {
             info.browser = BrowserKind::Chrome;
         }
@@ -1390,7 +1526,7 @@ mod tests {
     #[cfg(windows)]
     #[test]
     fn fr3_a_space_of_another_browser_hands_over_with_its_own_profile_folder() {
-        let spaces = Spaces::new();
+        let spaces = Spaces::sample();
         let root = std::path::Path::new("D:\\Data");
         let current = Some(BrowserKind::Chrome);
         assert_eq!(hand_over(&spaces.list()[0], current, root), None);
@@ -1639,7 +1775,7 @@ mod tests {
     fn fr3_a_written_spaces_file_reads_back_through_recovery() {
         let dir = rivet_core::paths::TestDir::new("rivet-spaces-roundtrip");
         let path = dir.join("p.json");
-        let spaces = Spaces::new();
+        let spaces = Spaces::sample();
         let open = vec![tab("https://a.test/", true), tab("https://b.test/", false)];
         write_atomic(&path, &spaces.to_json(&open, 300, true, "d")).unwrap();
         std::fs::write(&path, "").unwrap();

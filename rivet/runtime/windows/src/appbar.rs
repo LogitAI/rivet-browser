@@ -409,7 +409,7 @@ impl Scene<'_> {
             .get(self.current)
             .or(self.spaces.first())
             .cloned()
-            .unwrap_or_else(|| Spaces::new().list()[0].clone())
+            .unwrap_or_else(|| Spaces::fresh(None, None, None).list()[0].clone())
     }
 
     fn tint(&self) -> u32 {
@@ -515,7 +515,7 @@ impl Appbar {
             ground,
             ground_painted: None,
             tabs: Vec::new(),
-            spaces: Spaces::new().list().to_vec(),
+            spaces: Spaces::fresh(None, None, None).list().to_vec(),
             current: 0,
             hover: None,
             effects: Vec::new(),
