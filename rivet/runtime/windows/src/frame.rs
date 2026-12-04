@@ -458,6 +458,12 @@ thread_local! {
     static MENUS: RefCell<HashMap<isize, (isize, Menu)>> = RefCell::new(HashMap::new());
     /// The spaces of each window and the tabs they keep.
     static SPACES: RefCell<HashMap<isize, Spaces>> = RefCell::new(HashMap::new());
+    /// Spaces a window gave to the window of another of its profiles that this process is about
+    /// to open.
+    static HANDOFFS: RefCell<crate::spaces::Handoffs> =
+        RefCell::new(crate::spaces::Handoffs::default());
+    /// The tabs a window that took handed spaces shows once, over its start page.
+    static HANDED_TABS: RefCell<HashMap<isize, Vec<SavedTab>>> = RefCell::new(HashMap::new());
     /// The controls of each window that are being pressed or springing back.
     static PRESSES: RefCell<HashMap<isize, Presses<AppbarHit>>> = RefCell::new(HashMap::new());
     static APPBAR_STATE: RefCell<HashMap<isize, AppbarState>> = RefCell::new(HashMap::new());
@@ -1064,20 +1070,30 @@ fn with_spaces<R>(window: HWND, edit: impl FnOnce(&mut Spaces) -> R) -> R {
         edit(
             all.borrow_mut()
                 .entry(window as isize)
-                .or_insert_with(fresh_spaces),
+                .or_insert_with(|| fresh_spaces(window)),
         )
     })
 }
 
-/// The spaces of a window with none saved: one space in this window's browser and profile folder,
-/// which for a window the setup opened are the ones the setup chose. The setup file fills in what
-/// the window's own switches cannot say. The space is named after the name the browser shows for
-/// the profile.
-fn fresh_spaces() -> Spaces {
+/// The spaces of a window with none saved. A window this process opened for another of its
+/// profiles takes the spaces the window it was opened from gave it, with its own space current.
+/// Any other window gets one space in its browser and profile folder, which for a window the setup
+/// opened are the ones the setup chose. The setup file fills in what the window cannot say. The
+/// space is named after the name the browser shows for the profile.
+fn fresh_spaces(window: HWND) -> Spaces {
+    let handed = HANDOFFS.with(|handoffs| {
+        handoffs.borrow_mut().claim(
+            crate::installed_browsers::noted_profile(window).as_deref(),
+            std::time::Instant::now(),
+        )
+    });
+    if let Some((spaces, tabs)) = handed {
+        crate::trace::trace("space: a window of another profile took the spaces handed to it");
+        HANDED_TABS.with(|all| all.borrow_mut().insert(window as isize, tabs));
+        return spaces;
+    }
     let layout = rivet_core::paths::Layout::current();
-    let window_profile = rivet_core::paths::session_profile_directory(
-        std::env::args_os().map(|arg| arg.to_string_lossy().into_owned()),
-    );
+    let window_profile = crate::installed_browsers::window_profile(window);
     let setup = layout
         .and_then(|layout| std::fs::read_to_string(layout.setup_file()).ok())
         .and_then(|text| crate::spaces::setup_choice(&text));
@@ -1184,7 +1200,8 @@ unsafe fn start_page(window: HWND) {
 
 /// Shows the tabs of another space. The current space keeps its tabs, the window opens the ones
 /// the target kept, or a start page when it kept none, and only then closes the old ones, so the
-/// window never has zero tabs.
+/// window never has zero tabs. A space of another browser or of another profile than this
+/// window's opens in that profile's own window instead.
 unsafe fn switch_space(window: HWND, index: usize) {
     let Some(open) = crate::features::tabs::open_tabs(window) else {
         return;
@@ -1201,11 +1218,18 @@ unsafe fn switch_space(window: HWND, index: usize) {
     let Some(start) = start_url(&name) else {
         return;
     };
-    let target = with_spaces(window, |spaces| spaces.list()[index].clone());
+    let (target, shown) = with_spaces(window, |spaces| {
+        (
+            spaces.list()[index].clone(),
+            spaces.list()[spaces.current()].profile.clone(),
+        )
+    });
+    let place = crate::installed_browsers::window_place(window, &shown);
     let root = rivet_core::paths::data_home();
-    if let Some(hand_over) = root.as_deref().and_then(|root| {
-        crate::spaces::hand_over(&target, crate::installed_browsers::current(), root)
-    }) {
+    if let Some(hand_over) = root
+        .as_deref()
+        .and_then(|root| crate::spaces::hand_over(&target, place.as_ref(), root))
+    {
         let saved: Vec<SavedTab> = open.into_iter().map(|tab| tab.saved).collect();
         hand_over_to(window, index, saved, hand_over, start);
         return;
@@ -1281,11 +1305,16 @@ pub(crate) unsafe fn show_space_named(window: HWND, name: &str) -> bool {
     with_spaces(window, |spaces| spaces.current()) == index
 }
 
-/// Shows a space that lives in another browser. A window cannot move between browser processes,
-/// so the space has its own window. This window stays open on its own space and keeps its tabs.
-/// If a window already runs the space's profile it is brought forward, and it keeps the space it
-/// shows. Otherwise the other browser's profile gets the spaces with `index` current and the
-/// launcher starts it with the Rivet runtime.
+/// Shows a space that lives in another window: one of another browser, or of another profile of
+/// this browser. A window cannot move between browser processes, and in Chromium a profile belongs
+/// to a window, so the space has its own window. This window stays open on its own space and keeps
+/// its tabs. If a Rivet window already shows the space's profile it is brought forward, and it
+/// keeps the space it shows. Otherwise the launcher starts the browser on the space's profile with
+/// the Rivet runtime, and the new window gets the spaces with `index` current. When no browser
+/// runs on that user data folder, they go in its spaces file. When this process runs it, the
+/// browser hands the new window to this process, and the spaces wait here in memory for it.
+/// When another Rivet browser process runs it, its own windows keep its spaces file, so nothing
+/// is written there.
 unsafe fn hand_over_to(
     window: HWND,
     index: usize,
@@ -1293,9 +1322,13 @@ unsafe fn hand_over_to(
     hand_over: crate::spaces::HandOver,
     start: String,
 ) {
+    use crate::installed_browsers::Found;
     save_spaces(window, saved.clone());
-    let found = crate::installed_browsers::raise_existing(&hand_over.user_data_dir);
-    if found == crate::installed_browsers::Found::Outside {
+    let found = crate::installed_browsers::raise_existing(
+        &hand_over.user_data_dir,
+        &hand_over.profile_directory,
+    );
+    if found == Found::Outside {
         // A launch would be handed to that browser, which Rivet did not start and never enters.
         let message = format!(
             "rivet: {}",
@@ -1305,11 +1338,11 @@ unsafe fn hand_over_to(
         crate::trace::trace(&message);
         return;
     }
-    let running = found == crate::installed_browsers::Found::Raised;
-    if crate::spaces::show_for(running) == crate::spaces::Show::BringForward {
+    if crate::spaces::show_for(found == Found::Raised) == crate::spaces::Show::BringForward {
         crate::trace::trace(&format!(
-            "space: bringing forward the {} window",
-            hand_over.browser.label()
+            "space: bringing forward the {} window of {}",
+            hand_over.browser.label(),
+            hand_over.profile_directory
         ));
         return;
     }
@@ -1318,26 +1351,72 @@ unsafe fn hand_over_to(
     };
     let layout = layout_of(window);
     let dir = hand_over.user_data_dir.to_string_lossy().into_owned();
-    let (mut next, root) = (
-        with_spaces(window, |spaces| spaces.clone()),
-        rivet_core::paths::data_home(),
-    );
-    let Some(root) = root else {
-        return;
-    };
+    let mut next = with_spaces(window, |spaces| spaces.clone());
     let Some(restore) = next.switch_to(index, saved, &start) else {
         return;
     };
-    let text = next.to_json(&restore, layout.side, layout.collapsed, &dir);
-    let path = crate::spaces::store_path(&root, Some(&dir));
-    if let Err(error) = crate::spaces::write_atomic(&path, &text) {
-        log(&format!(
-            "rivet: could not save the spaces for the other browser: {error}"
-        ));
+    let mut program = None;
+    match found {
+        Found::Running(process) if process == std::process::id() => {
+            program = std::env::current_exe().ok();
+            HANDOFFS.with(|handoffs| {
+                handoffs.borrow_mut().hand(
+                    &hand_over.profile_directory,
+                    next,
+                    restore,
+                    std::time::Instant::now(),
+                )
+            });
+        }
+        Found::Running(_) => {}
+        _ => {
+            let Some(root) = rivet_core::paths::data_home() else {
+                return;
+            };
+            let text = next.to_json(&restore, layout.side, layout.collapsed, &dir);
+            let path = crate::spaces::store_path(&root, Some(&dir));
+            if let Err(error) = crate::spaces::write_atomic(&path, &text) {
+                log(&format!(
+                    "rivet: could not save the spaces for the other browser: {error}"
+                ));
+                return;
+            }
+        }
+    }
+    crate::trace::trace(&format!(
+        "space: starting {} on {}",
+        hand_over.browser.label(),
+        hand_over.profile_directory
+    ));
+    crate::installed_browsers::start(hand_over, start, directory, program);
+}
+
+/// Shows the tabs that the space handed to this window kept, once, over a window that shows
+/// nothing of its own yet, as the window that keeps the spaces file does with the file's tabs.
+unsafe fn show_handed_tabs(window: HWND) {
+    if !HANDED_TABS.with(|all| all.borrow().contains_key(&(window as isize))) {
         return;
     }
-    crate::trace::trace(&format!("space: starting {}", hand_over.browser.label()));
-    crate::installed_browsers::start(hand_over, start, directory);
+    let Some(open) = crate::features::tabs::open_tabs(window).filter(|open| !open.is_empty())
+    else {
+        return;
+    };
+    let Some(tabs) = HANDED_TABS.with(|all| all.borrow_mut().remove(&(window as isize))) else {
+        return;
+    };
+    // A space that kept no tabs gets the start page the window opened with.
+    if tabs
+        .iter()
+        .all(|tab| crate::spaces::is_start_page(&tab.url))
+    {
+        return;
+    }
+    if open
+        .iter()
+        .all(|tab| crate::spaces::is_blank_tab(&tab.saved.url))
+    {
+        show_tabs(window, open.iter().map(|tab| tab.id).collect(), &tabs);
+    }
 }
 
 /// Opens `restore` as the window's tabs and closes the tabs `old`, which are the ones shown now,
@@ -1495,6 +1574,7 @@ unsafe fn load_persisted(window: HWND) {
 /// Shows the tabs the file held for the current space, once and only over a window that shows
 /// nothing of its own, then writes the state whenever it changed.
 unsafe fn persist_tick(window: HWND) {
+    show_handed_tabs(window);
     if PERSIST.with(|persist| persist.borrow().owner) != window as isize {
         return;
     }
@@ -3060,6 +3140,9 @@ unsafe fn create_appbar(window: HWND) {
     if let Some(path) = trace_file("rivet-vertical-tabs.log") {
         crate::trace::set_trace(path);
     }
+    // The profile the window shows is read from the browser's own taskbar identity, on the
+    // window's own thread and before Rivet gives the window its own identity.
+    crate::installed_browsers::note_window_profile(window);
     // Without the build's frame view functions Rivet cannot tell a view's window, so an unknown
     // browser build keeps working without Rivet instead.
     let mut attach = Attach { window };
@@ -4335,6 +4418,8 @@ unsafe fn handle(window: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> 
             if attached(window) {
                 taskbar::clear(window as isize);
             }
+            crate::installed_browsers::forget_window_profile(window);
+            HANDED_TABS.with(|all| all.borrow_mut().remove(&(window as isize)));
             close_menu(window);
             KillTimer(window, PEEK_TIMER);
             KillTimer(window, SECOND_VIEW_TIMER);
@@ -4457,6 +4542,8 @@ unsafe fn handle(window: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> 
                 count(Counter::TaskbarCheck);
                 if taskbar::current_id(window as isize).as_deref() != Some(taskbar::APP_ID) {
                     crate::trace::trace("taskbar identity was replaced; applying Rivet's again");
+                    // The browser's identity names the window's profile once it has loaded.
+                    crate::installed_browsers::note_window_profile(window);
                     let _ = taskbar::apply(window as isize, runtime_directory().as_deref());
                     set_rivet_icons(window);
                 }
