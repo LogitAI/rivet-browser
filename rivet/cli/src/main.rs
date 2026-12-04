@@ -29,8 +29,10 @@ use rivet_platform_windows::{
 const USAGE: &str = "\
 Usage:
   rivet setup [--browser <path> [--profile <name>] [--credentials browser|system]] [--list] [--json]
+      [--new-space <request>]
       --profile names one of the browser's own profiles to use as it is, or a new profile that
-      the browser makes in its own profile folder.
+      the browser makes in its own profile folder. --new-space chooses the browser and profile of
+      a new space for the Rivet window that asked under <request>, and leaves the first setup.
   rivet session start --browser <path> [--url <url>] [--user-data-dir <path>] \\
       [--profile-directory <folder>] [--display visible|hidden|auto] [--runtime <path>] \\
       [--state <path>] [--hold <path>] [--credentials browser|system] [--json]
@@ -148,6 +150,10 @@ fn run(arguments: impl IntoIterator<Item = String>) -> Result<(), String> {
 enum SetupRequest {
     /// Open the setup window.
     Window,
+    /// Open the setup window for a new space a Rivet window asked for under `request`.
+    NewSpaceWindow {
+        request: String,
+    },
     List {
         json: bool,
     },
@@ -157,6 +163,9 @@ enum SetupRequest {
         /// it the setup takes the profile the browser opened last.
         profile: Option<String>,
         credentials: rivet_core::CredentialProvider,
+        /// The request of the Rivet window a new space is chosen for. Without it the choice is
+        /// the first setup's.
+        new_space: Option<String>,
         json: bool,
     },
 }
@@ -167,6 +176,7 @@ fn parse_setup(arguments: &[String]) -> Result<SetupRequest, String> {
     let mut credentials = None;
     let mut list = false;
     let mut json = false;
+    let mut new_space = None;
     let mut index = 0;
     while index < arguments.len() {
         match arguments[index].as_str() {
@@ -187,21 +197,32 @@ fn parse_setup(arguments: &[String]) -> Result<SetupRequest, String> {
             }
             "--list" => list = true,
             "--json" => json = true,
+            "--new-space" => {
+                let request = next_value(arguments, &mut index, "--new-space")?;
+                rivet_cli::new_space::choice_file(std::path::Path::new(""), &request)?;
+                new_space = Some(request);
+            }
             option => return Err(format!("unknown option {option:?}")),
         }
         index += 1;
     }
     match (list, browser, profile) {
-        (true, None, None) => Ok(SetupRequest::List { json }),
-        (true, _, _) => Err("--list cannot be combined with --browser or --profile".into()),
+        (true, None, None) if new_space.is_none() => Ok(SetupRequest::List { json }),
+        (true, _, _) => {
+            Err("--list cannot be combined with --browser, --profile or --new-space".into())
+        }
         (false, Some(browser), profile) => Ok(SetupRequest::Choose {
             browser,
             profile,
             credentials: credentials.unwrap_or_default(),
+            new_space,
             json,
         }),
         (false, None, Some(_)) => Err("--profile needs --browser".into()),
-        (false, None, None) => Ok(SetupRequest::Window),
+        (false, None, None) => Ok(match new_space {
+            Some(request) => SetupRequest::NewSpaceWindow { request },
+            None => SetupRequest::Window,
+        }),
     }
 }
 
@@ -215,6 +236,15 @@ fn run_setup(arguments: &[String]) -> Result<(), String> {
             return rivet_cli::window::open(None);
             #[cfg(not(windows))]
             Err("the setup window is only available on Windows".into())
+        }
+        SetupRequest::NewSpaceWindow { request } => {
+            #[cfg(windows)]
+            return rivet_cli::window::open_new_space(&request);
+            #[cfg(not(windows))]
+            {
+                let _ = request;
+                Err("the setup window is only available on Windows".into())
+            }
         }
         SetupRequest::List { json } => {
             let browsers = system::detect_all();
@@ -272,6 +302,7 @@ fn run_setup(arguments: &[String]) -> Result<(), String> {
             browser,
             profile,
             credentials,
+            new_space,
             json,
         } => {
             let found = system::inspect(&browser)
@@ -279,7 +310,15 @@ fn run_setup(arguments: &[String]) -> Result<(), String> {
             let root = config::data_root()?;
             let mut saved = model::choose(found, profile.as_deref(), &root)?;
             saved.credentials = credentials;
-            config::save(&root, &saved)?;
+            match &new_space {
+                // A new space is made by the Rivet window that asked; the first setup stays.
+                Some(request) => {
+                    rivet_cli::new_space::finish(&root, request, &saved, |saved| {
+                        rivet_cli::launch::check_free(saved, &root)
+                    })?;
+                }
+                None => config::save(&root, &saved)?,
+            }
             if json {
                 println!("{}", config::to_json(&saved));
             } else {
@@ -1137,6 +1176,7 @@ mod tests {
                 browser: PathBuf::from(r"C:\B\chrome.exe"),
                 profile: Some("Work".into()),
                 credentials: Default::default(),
+                new_space: None,
                 json: true
             })
         );
@@ -1146,6 +1186,7 @@ mod tests {
                 browser: PathBuf::from(r"C:\B\chrome.exe"),
                 profile: None,
                 credentials: Default::default(),
+                new_space: None,
                 json: false
             }),
             "without a profile the setup takes the one the browser opened last"
@@ -1156,6 +1197,7 @@ mod tests {
                 browser: PathBuf::from("b.exe"),
                 profile: None,
                 credentials: rivet_core::CredentialProvider::System,
+                new_space: None,
                 json: false
             })
         );
@@ -1167,6 +1209,42 @@ mod tests {
         assert!(parse_setup(&words(&["--profile", "Work"])).is_err());
         assert!(parse_setup(&words(&["--list", "--browser", "x"])).is_err());
         assert!(parse_setup(&words(&["--nope"])).is_err());
+    }
+
+    #[test]
+    fn fr3_setup_for_a_new_space_opens_the_same_window_or_makes_the_same_choice() {
+        let words = |words: &[&str]| {
+            words
+                .iter()
+                .map(|word| (*word).to_owned())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            parse_setup(&words(&["--new-space", "12-3"])),
+            Ok(SetupRequest::NewSpaceWindow {
+                request: "12-3".into()
+            })
+        );
+        assert_eq!(
+            parse_setup(&words(&[
+                "--new-space",
+                "12-3",
+                "--browser",
+                r"C:\B\chrome.exe",
+                "--profile",
+                "Lab"
+            ])),
+            Ok(SetupRequest::Choose {
+                browser: PathBuf::from(r"C:\B\chrome.exe"),
+                profile: Some("Lab".into()),
+                credentials: Default::default(),
+                new_space: Some("12-3".into()),
+                json: false
+            })
+        );
+        assert!(parse_setup(&words(&["--new-space"])).is_err());
+        assert!(parse_setup(&words(&["--new-space", r"..\setup"])).is_err());
+        assert!(parse_setup(&words(&["--list", "--new-space", "1"])).is_err());
     }
 
     #[test]

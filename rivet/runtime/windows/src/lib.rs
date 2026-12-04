@@ -385,6 +385,8 @@ mod ground;
 #[cfg(windows)]
 mod installed_browsers;
 #[cfg(windows)]
+mod new_space;
+#[cfg(windows)]
 mod offscreen;
 #[cfg(windows)]
 mod os;

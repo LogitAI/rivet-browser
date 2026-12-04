@@ -259,11 +259,14 @@ pub const DEFAULT_PROFILE: &str = rivet_core::browser_profiles::FIRST_PROFILE;
 pub const MAX_NAME: usize = 32;
 
 /// What the setup saved: the browser it opens and the folder of the browser's profile it opens.
+/// The setup window opened for a new space leaves its choice in the same format.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SetupChoice {
     /// `None` for a browser no space can be based on.
     pub browser: Option<BrowserKind>,
     pub profile: Option<String>,
+    /// The name the person chose for the profile or the browser showed for it.
+    pub profile_name: Option<String>,
 }
 
 /// Reads the setup file's text. `None` when it is not a setup at all.
@@ -273,13 +276,43 @@ pub fn setup_choice(text: &str) -> Option<SetupChoice> {
         .get("browser")
         .and_then(|browser| browser.as_str())
         .and_then(BrowserKind::from_program);
-    let profile = root
-        .get("profile")
-        .and_then(|profile| profile.as_str())
-        .map(str::trim)
-        .filter(|profile| !profile.is_empty() && profile.len() <= MAX_TEXT)
-        .map(str::to_owned);
-    Some(SetupChoice { browser, profile })
+    let text_of = |key: &str| {
+        root.get(key)
+            .and_then(|value| value.as_str())
+            .map(str::trim)
+            .filter(|value| !value.is_empty() && value.len() <= MAX_TEXT)
+            .map(str::to_owned)
+    };
+    Some(SetupChoice {
+        browser,
+        profile: text_of("profile"),
+        profile_name: text_of("profile_name"),
+    })
+}
+
+/// What a finished setup for a new space comes to in `spaces`: the index of the space it added,
+/// or `None` when the setup window was closed and left nothing (`left` is `None`), or left
+/// something that is not a choice. Only a finished choice ever adds a space.
+pub fn finished_new_space(
+    spaces: &mut Spaces,
+    left: Option<&str>,
+    window: Option<BrowserKind>,
+) -> Option<usize> {
+    let choice = setup_choice(left?)?;
+    spaces.add_chosen(&choice, window)
+}
+
+/// The launcher program and its arguments that open the setup window for a new space. It is the
+/// installed `rivet-launcher.exe` beside the runtime, the program a first run shows that window
+/// from. `request` names the file the launcher leaves the choice in.
+pub fn new_space_launch(
+    runtime_directory: &std::path::Path,
+    request: &str,
+) -> (std::path::PathBuf, Vec<String>) {
+    (
+        runtime_directory.join("rivet-launcher.exe"),
+        vec!["--new-space".to_owned(), request.to_owned()],
+    )
 }
 
 #[derive(Clone, Debug)]
@@ -372,28 +405,55 @@ impl Spaces {
         self.list.len() < MAX_SPACES
     }
 
-    /// Adds an empty space after the others, and returns its index. It starts in the current
-    /// space's browser and profile, with a name and a colour no other space has.
-    pub fn add(&mut self) -> Option<usize> {
+    /// Adds an empty space after the others in the browser and profile that the setup window
+    /// opened for a new space chose, and returns its index. Nothing is taken from the space shown
+    /// now. The space is named after its profile and gets a colour no other space has. `window` is
+    /// the browser of this window; a window no space can be based on shows every space itself, so
+    /// a browser no space can be based on is taken only there. A choice without a browser or a
+    /// plain profile folder makes no space, and neither does a full footer. The space does not
+    /// become current here: showing it is a switch like any other.
+    pub fn add_chosen(
+        &mut self,
+        choice: &SetupChoice,
+        window: Option<BrowserKind>,
+    ) -> Option<usize> {
         if !self.can_add() {
             return None;
         }
+        let browser = match (choice.browser, window) {
+            (Some(browser), _) => browser,
+            // As for the first space of such a window, the kind only fills the record.
+            (None, None) => BrowserKind::Chrome,
+            (None, Some(_)) => return None,
+        };
+        let profile = choice
+            .profile
+            .as_deref()
+            .map(str::trim)
+            .filter(|profile| rivet_core::browser_profiles::is_profile_directory(profile))?
+            .to_owned();
         let index = self.list.len();
         let taken = |name: &str| {
             self.list
                 .iter()
                 .any(|space| space.name.eq_ignore_ascii_case(name))
         };
-        let name = (index + 1..)
-            .map(|n| format!("Space {n}"))
-            .find(|name| !taken(name))
+        let shown = choice.profile_name.as_deref().unwrap_or(&profile);
+        let base: String = shown.trim().chars().take(MAX_NAME).collect();
+        let base = base.trim().to_owned();
+        let name = std::iter::once(base.clone())
+            .chain((2..).map(|n| {
+                let suffix = format!(" {n}");
+                let room = MAX_NAME.saturating_sub(suffix.chars().count());
+                let stem: String = base.chars().take(room).collect();
+                format!("{}{suffix}", stem.trim_end())
+            }))
+            .find(|name| !name.trim().is_empty() && !taken(name.as_str()))
             .unwrap_or_default();
         let tint = TINTS
             .into_iter()
             .find(|tint| self.list.iter().all(|space| space.tint != *tint))
             .unwrap_or(TINTS[index]);
-        let from = &self.list[self.current];
-        let (browser, profile) = (from.browser, from.profile.clone());
         self.list.push(SpaceInfo {
             name,
             tint,
@@ -1073,7 +1133,17 @@ mod tests {
         Some(SetupChoice {
             browser,
             profile: profile.map(str::to_owned),
+            profile_name: None,
         })
+    }
+
+    /// What the setup window opened for a new space leaves, in the setup file's format.
+    fn chosen(program: &str, profile: &str, name: &str) -> SetupChoice {
+        let text = format!(
+            "{{\"version\":2,\"browser\":\"{}\",\"profile\":\"{profile}\",\"profile_name\":\"{name}\",\"credentials\":\"browser\"}}",
+            program.replace('\\', "\\\\")
+        );
+        setup_choice(&text).unwrap()
     }
 
     #[test]
@@ -1131,29 +1201,110 @@ mod tests {
     }
 
     #[test]
-    fn fr3_a_new_space_starts_with_the_current_spaces_browser_and_profile() {
-        let mut spaces = Spaces::fresh(Some(BrowserKind::Edge), Some("Lab".into()), None);
-        let index = spaces.add().unwrap();
-        assert_eq!(index, 1);
-        let added = &spaces.list()[1];
+    fn fr3_new_space_button_opens_the_first_setup_window() {
+        let (program, arguments) =
+            new_space_launch(std::path::Path::new(r"C:\Program Files\Rivet"), "4242-1");
         assert_eq!(
-            (added.browser, added.profile.as_str()),
-            (BrowserKind::Edge, "Lab")
+            program,
+            std::path::Path::new(r"C:\Program Files\Rivet").join("rivet-launcher.exe"),
+            "the installed launcher that shows the first setup"
         );
-        assert_eq!((added.name.as_str(), added.tint), ("Space 2", TINTS[1]));
-        assert_eq!(spaces.current(), 0, "adding does not switch");
-        // From another current space, the new one takes that space's browser and profile.
+        assert_eq!(arguments, ["--new-space", "4242-1"]);
+    }
+
+    #[test]
+    fn fr3_finished_new_space_setup_adds_the_chosen_browser_and_profile() {
+        let mut spaces = Spaces::fresh(Some(BrowserKind::Chrome), Some("Default".into()), None);
+        let edge = r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe";
+        let choice = chosen(edge, "Profile 2", "Lab");
+        assert_eq!(
+            choice,
+            SetupChoice {
+                browser: Some(BrowserKind::Edge),
+                profile: Some("Profile 2".into()),
+                profile_name: Some("Lab".into()),
+            }
+        );
+        let index = spaces
+            .add_chosen(&choice, Some(BrowserKind::Chrome))
+            .unwrap();
+        assert_eq!(index, 1);
+        assert_eq!(
+            spaces.list()[1],
+            SpaceInfo {
+                name: "Lab".into(),
+                tint: TINTS[1],
+                browser: BrowserKind::Edge,
+                profile: "Profile 2".into(),
+            }
+        );
+        // The new space then becomes the current one by an ordinary switch.
+        let shown = spaces
+            .switch_to(index, vec![tab("a", true)], "start")
+            .unwrap();
+        assert_eq!((spaces.current(), shown[0].url.as_str()), (1, "start"));
+        // A second space on a profile of the same name gets a name no other space has.
+        let again = spaces
+            .add_chosen(&chosen(edge, "Profile 3", "lab"), Some(BrowserKind::Chrome))
+            .unwrap();
+        assert_eq!(spaces.list()[again].name, "lab 2");
+        assert_eq!(spaces.list()[again].tint, TINTS[2]);
+    }
+
+    #[test]
+    fn fr3_new_space_is_not_made_until_setup_finishes() {
+        // Nothing but a finished choice adds a space: there is no way to add one without it.
+        let spaces = Spaces::fresh(Some(BrowserKind::Edge), Some("Lab".into()), None);
+        assert_eq!(spaces.list().len(), 1);
+        // A choice that names no profile folder, or a browser this window cannot hand over to,
+        // makes nothing, and nothing is guessed for it.
+        let mut refused = spaces.clone();
+        let mut bad = chosen(r"C:\B\chrome.exe", "Default", "Me");
+        bad.profile = Some(r"..\..\Windows".into());
+        assert_eq!(refused.add_chosen(&bad, Some(BrowserKind::Edge)), None);
+        bad.profile = None;
+        assert_eq!(refused.add_chosen(&bad, Some(BrowserKind::Edge)), None);
+        let unknown = chosen(r"D:\V\vivaldi.exe", "Default", "Me");
+        assert_eq!(refused.add_chosen(&unknown, Some(BrowserKind::Edge)), None);
+        assert_eq!(refused.list(), spaces.list());
+        // A window no space can be based on shows every space itself, so it takes the choice.
+        assert_eq!(refused.add_chosen(&unknown, None), Some(1));
+    }
+
+    #[test]
+    fn fr3_cancelled_new_space_setup_makes_no_space() {
+        // A setup window that was closed leaves no file, and a file that is not a setup is no
+        // choice: either way the spaces stay as they were.
+        let mut spaces = Spaces::fresh(Some(BrowserKind::Chrome), None, None);
+        let before = spaces.list().to_vec();
+        let window = Some(BrowserKind::Chrome);
+        assert_eq!(finished_new_space(&mut spaces, None, window), None);
+        assert_eq!(finished_new_space(&mut spaces, Some(""), window), None);
+        assert_eq!(
+            finished_new_space(&mut spaces, Some("not json"), window),
+            None
+        );
+        assert_eq!(spaces.list(), before.as_slice());
+        assert_eq!(spaces.current(), 0);
+        // A finished one, in the setup file's format, is the only thing that adds a space.
+        let left = r#"{"version":2,"browser":"C:\\B\\chrome.exe","profile":"Profile 1","profile_name":"Work"}"#;
+        assert_eq!(finished_new_space(&mut spaces, Some(left), window), Some(1));
+        assert_eq!(spaces.list()[1].profile, "Profile 1");
+    }
+
+    #[test]
+    fn fr3_a_new_space_takes_nothing_from_the_space_shown_now() {
         let mut sample = Spaces::sample();
         sample.switch_to(2, vec![tab("a", true)], "start");
-        let index = sample.add().unwrap();
-        assert_eq!(sample.list()[index].badge(), "Whale \u{b7} Personal");
-        // A name or colour another space already has is not given again.
-        let mut renamed = Spaces::fresh(None, None, None);
-        renamed.list[0].name = "space 2".into();
-        renamed.list[0].tint = TINTS[1];
-        renamed.add();
-        assert_eq!(renamed.list()[1].name, "Space 3");
-        assert_eq!(renamed.list()[1].tint, TINTS[0]);
+        let index = sample
+            .add_chosen(
+                &chosen(r"C:\B\chrome.exe", "Profile 1", "Work"),
+                Some(BrowserKind::Whale),
+            )
+            .unwrap();
+        assert_eq!(sample.list()[index].badge(), "Chrome \u{b7} Profile 1");
+        assert_eq!(sample.list()[index].name, "Work 2", "Work is taken");
+        assert_eq!(sample.current(), 2, "adding does not switch");
     }
 
     #[test]
@@ -1211,12 +1362,14 @@ mod tests {
     #[test]
     fn fr3_new_spaces_stop_at_the_footer_limit_and_start_empty() {
         let mut spaces = Spaces::sample();
-        assert_eq!(spaces.add(), Some(3));
-        assert_eq!(spaces.list()[3].name, "Space 4");
-        assert_eq!(spaces.add(), Some(4));
-        assert_eq!(spaces.add(), Some(5));
+        let choice = chosen(r"C:\B\chrome.exe", "Default", "Me");
+        let window = Some(BrowserKind::Chrome);
+        assert_eq!(spaces.add_chosen(&choice, window), Some(3));
+        assert_eq!(spaces.list()[3].name, "Me");
+        assert_eq!(spaces.add_chosen(&choice, window), Some(4));
+        assert_eq!(spaces.add_chosen(&choice, window), Some(5));
         assert!(!spaces.can_add());
-        assert_eq!(spaces.add(), None);
+        assert_eq!(spaces.add_chosen(&choice, window), None);
         let tints: std::collections::HashSet<_> = spaces.list().iter().map(|s| s.tint).collect();
         assert_eq!(tints.len(), MAX_SPACES);
         let shown = spaces.switch_to(3, vec![tab("a", true)], "start").unwrap();

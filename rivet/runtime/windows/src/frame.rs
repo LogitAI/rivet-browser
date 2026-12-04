@@ -1972,14 +1972,10 @@ unsafe fn appbar_action(window: HWND, hit: AppbarHit) {
             switch_space(window, index);
         }
         AppbarHit::NewSpace => {
-            // The new space starts in this space's browser and profile, and the settings card opens
-            // on it to name it and choose its colour, browser and profile. The window stays on its
-            // space meanwhile: a space of another browser opens another window, so that waits until
-            // the person picks the new space.
-            if let Some(index) = with_spaces(window, |spaces| spaces.add()) {
-                crate::trace::trace(&format!("space: added {index}"));
-                update_appbar(window);
-                crate::features::settings::open_space(window, index);
+            // The setup window of the first run chooses the new space's browser and profile. No
+            // space exists until it finishes, and closing it makes none.
+            if with_spaces(window, |spaces| spaces.can_add()) {
+                crate::new_space::open_setup(window);
             }
         }
         AppbarHit::Folder(id) => {
@@ -1990,6 +1986,23 @@ unsafe fn appbar_action(window: HWND, hit: AppbarHit) {
         AppbarHit::Toggle => toggle_appbar(window),
         AppbarHit::Resizer => {}
     }
+}
+
+/// Makes the space a finished new space setup chose and shows it. A space of another browser
+/// opens that browser's Rivet window, or brings it forward, as any switch to it does.
+unsafe fn add_chosen_space(window: HWND) {
+    let left = crate::new_space::take(window);
+    let browser = crate::installed_browsers::current();
+    let Some(index) = with_spaces(window, |spaces| {
+        crate::spaces::finished_new_space(spaces, left.as_deref(), browser)
+    }) else {
+        crate::trace::trace("space: the new space setup chose no space that can be made");
+        return;
+    };
+    crate::trace::trace(&format!("space: added {index} from the new space setup"));
+    update_appbar(window);
+    switch_space(window, index);
+    update_appbar(window);
 }
 
 /// Opens the menu of the tab row under a right click, in screen coordinates.
@@ -3802,6 +3815,10 @@ unsafe fn handle(window: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> 
     }
     if message == crate::features::control::message() && attached(window) {
         crate::features::control::take(window, lparam);
+        return 0;
+    }
+    if message == crate::new_space::message() && attached(window) {
+        add_chosen_space(window);
         return 0;
     }
     if message == windows_sys::Win32::UI::WindowsAndMessaging::WM_COPYDATA && attached(window) {

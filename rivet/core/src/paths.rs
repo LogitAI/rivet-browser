@@ -135,6 +135,17 @@ impl Layout {
     pub fn scratch(&self) -> PathBuf {
         self.cache().join("scratch")
     }
+    /// Where the setup window opened for a new space leaves the browser and profile it chose, for
+    /// the browser window that asked. `request` names the request: letters, digits and dashes only,
+    /// so it can never name a file outside the scratch folder. `None` for any other name.
+    pub fn new_space_choice(&self, request: &str) -> Option<PathBuf> {
+        let plain = !request.is_empty()
+            && request.len() <= 40
+            && request
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || c == '-');
+        plain.then(|| self.scratch().join(format!("new-space-{request}.json")))
+    }
     pub fn logs(&self) -> PathBuf {
         self.root.join("logs")
     }
@@ -902,6 +913,24 @@ mod tests {
             session_profile_directory(args(&["c.exe", "--profile-directory="])),
             None
         );
+    }
+
+    #[test]
+    fn fr3_a_new_space_choice_is_a_scratch_file_named_by_its_request() {
+        let layout = Layout::under(Path::new("local"));
+        assert_eq!(
+            layout.new_space_choice("4242-1"),
+            Some(layout.scratch().join("new-space-4242-1.json"))
+        );
+        assert_ne!(
+            layout.new_space_choice("1"),
+            Some(layout.setup_file()),
+            "the first setup's file is never the new space's"
+        );
+        let long = "1".repeat(41);
+        for bad in ["", "..\\setup", "a/b", "a.json", long.as_str()] {
+            assert_eq!(layout.new_space_choice(bad), None, "{bad:?}");
+        }
     }
 
     #[test]

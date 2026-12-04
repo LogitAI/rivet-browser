@@ -1,4 +1,4 @@
-//! The first setup window.
+//! The setup window, for the first setup and for each new space.
 //!
 //! It is the one Rivet window that exists before a browser window does, so it is a window of its
 //! own: borderless, drawn with Direct2D and DirectWrite in the shell study's fonts and colours.
@@ -7,9 +7,9 @@
 
 use crate::config::{self, Saved, Start};
 use crate::detect::{Browser, Disk, Status};
-use crate::model::{self, Hit, Layout, Model, Rect};
+use crate::model::{self, Hit, Layout, Model, Purpose, Rect};
 use crate::textservices::{Field, TIMER_BASE, TIMER_LAST};
-use crate::{launch, system};
+use crate::{launch, new_space, system};
 use std::collections::HashMap;
 use std::path::PathBuf;
 use windows::core::{Interface, HSTRING, PCWSTR};
@@ -703,7 +703,7 @@ impl App {
                 w: 360.0,
                 h: 30.0,
             },
-            "Set up Rivet",
+            self.model.purpose.title(),
             INK,
             Align::Left,
             false,
@@ -716,7 +716,7 @@ impl App {
                 w: 400.0,
                 h: 18.0,
             },
-            "Choose the browser Rivet works in, and one of its profiles.",
+            self.model.purpose.subtitle(),
             MUTED,
             Align::Left,
             false,
@@ -1185,6 +1185,25 @@ impl App {
         if self.busy {
             return;
         }
+        // A new space is made by the browser window that asked for it, from the choice left here.
+        // That window opens the space's browser itself, so nothing is started from here.
+        if let Purpose::NewSpace(request) = &self.model.purpose {
+            let outcome = config::data_root().and_then(|root| {
+                new_space::finish(&root, request, &saved, |saved| {
+                    launch::check_free(saved, &root)
+                })
+            });
+            match outcome {
+                Ok(_) => {
+                    DestroyWindow(self.window);
+                }
+                Err(error) => {
+                    self.model.error = Some(error);
+                    self.repaint();
+                }
+            }
+            return;
+        }
         // Preparing a build that is new to Rivet takes up to a minute. The window says so in its
         // message line and keeps answering while another thread does the work.
         if let Some(note) = launch::wait_note(&saved.browser) {
@@ -1527,6 +1546,17 @@ pub fn open(reason: Option<String>) -> Result<(), String> {
     show(model)
 }
 
+/// Shows the setup window for a new space that a browser window asked for under `request`, and
+/// returns when it closes. It starts as the first setup starts.
+pub fn open_new_space(request: &str) -> Result<(), String> {
+    let root = config::data_root()?;
+    new_space::choice_file(&root, request)?;
+    let saved = config::load(&root).ok().flatten();
+    let browsers = system::detect_all();
+    let model = Model::for_new_space(browsers, root, request.to_owned(), saved.as_ref());
+    show(model)
+}
+
 fn show(model: Model) -> Result<(), String> {
     unsafe {
         SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
@@ -1549,7 +1579,7 @@ fn show(model: Model) -> Result<(), String> {
         class.lpszClassName = CLASS;
         RegisterClassW(&class);
 
-        let title = wide("Rivet Setup");
+        let title = wide(model.purpose.caption());
         let window = CreateWindowExW(
             0,
             CLASS,
