@@ -16,10 +16,6 @@ const LONGEST_NAME: usize = 40;
 /// The setup file format. Version 1 named Rivet-only profiles, which Rivet no longer opens.
 const FORMAT: u64 = 2;
 
-/// Why an older setup is not opened: it named a profile Rivet made for itself.
-pub const OLD_SETUP: &str =
-    "Rivet now opens your browser's own profiles. Choose the profile Rivet opens.";
-
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Saved {
     pub browser: PathBuf,
@@ -54,10 +50,12 @@ pub fn to_json(saved: &Saved) -> String {
     .to_string()
 }
 
-pub fn from_json(text: &str) -> Result<Saved, String> {
+/// The setup in `text`, or `None` for an older format, which named a profile Rivet made for
+/// itself. Such a setup is simply asked for again, without a message.
+pub fn from_json(text: &str) -> Result<Option<Saved>, String> {
     let value: serde_json::Value = serde_json::from_str(text).map_err(|error| error.to_string())?;
     if value["version"].as_u64().unwrap_or(1) < FORMAT {
-        return Err(OLD_SETUP.to_owned());
+        return Ok(None);
     }
     let browser = value["browser"]
         .as_str()
@@ -73,28 +71,23 @@ pub fn from_json(text: &str) -> Result<Saved, String> {
         .filter(|name| !name.is_empty())
         .unwrap_or_else(|| profile.to_owned());
     let credentials = rivet_core::credentials::from_setup(&value);
-    Ok(Saved {
+    Ok(Some(Saved {
         browser: PathBuf::from(browser),
         profile: profile.to_owned(),
         profile_name,
         credentials,
-    })
+    }))
 }
 
-/// The saved setup, `None` when nothing was saved, and an error when the file cannot be read or
-/// is a setup of Rivet-only profiles.
+/// The saved setup, `None` when nothing was saved or the setup is of an older format, and an
+/// error when the file cannot be read.
 pub fn load(root: &Path) -> Result<Option<Saved>, String> {
     let path = setup_file(root);
     match std::fs::read_to_string(&path) {
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
         Err(error) => Err(format!("could not read {}: {error}", path.display())),
-        Ok(text) => from_json(&text).map(Some).map_err(|error| {
-            if error == OLD_SETUP {
-                error
-            } else {
-                format!("{} is not a valid setup: {error}", path.display())
-            }
-        }),
+        Ok(text) => from_json(&text)
+            .map_err(|error| format!("{} is not a valid setup: {error}", path.display())),
     }
 }
 
@@ -279,10 +272,11 @@ pub(crate) mod tests {
     fn nfr8_the_chosen_provider_is_saved_with_the_setup() {
         let mut chosen = saved("Profile 2", "Work");
         chosen.credentials = rivet_core::CredentialProvider::System;
-        assert_eq!(from_json(&to_json(&chosen)), Ok(chosen));
+        assert_eq!(from_json(&to_json(&chosen)), Ok(Some(chosen)));
         let plain = from_json(
             r#"{"version":2,"browser":"C:\\B\\chrome.exe","profile":"Default","profile_name":"Me"}"#,
         )
+        .unwrap()
         .unwrap();
         assert_eq!(plain.credentials, rivet_core::CredentialProvider::Browser);
     }
@@ -298,7 +292,7 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn fr1_a_setup_of_rivet_only_profiles_asks_for_a_browser_profile_again() {
+    fn fr1_a_setup_of_rivet_only_profiles_asks_again_without_a_message() {
         let root = scratch("old");
         std::fs::create_dir_all(setup_file(&root).parent().unwrap()).unwrap();
         std::fs::write(
@@ -306,15 +300,10 @@ pub(crate) mod tests {
             r#"{"version":1,"browser":"C:\\B\\chrome.exe","profile":"Work"}"#,
         )
         .unwrap();
-        assert_eq!(load(&root), Err(OLD_SETUP.to_owned()));
+        assert_eq!(load(&root), Ok(None));
         let mut files = Memory::default();
         files.data(r"C:\B\chrome.exe");
-        assert_eq!(
-            start(&root, &files),
-            Start::Setup {
-                reason: Some(OLD_SETUP.to_owned())
-            }
-        );
+        assert_eq!(start(&root, &files), Start::Setup { reason: None });
     }
 
     #[test]
