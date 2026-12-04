@@ -17,7 +17,7 @@
 # rows run only when no other run is active (windows-test-safety.ps1).
 param(
   [string[]]$Browsers = @('chrome', 'edge', 'whale', 'brave', 'samsung'),
-  [string[]]$Features = @('split', 'sidebar', 'newtab', 'space', 'space-add', 'split-start', 'split-menu', 'split-menu-start', 'split-drag', 'split-drag-start', 'split-shortcut', 'split-one-tab', 'split-maximised', 'split-space', 'split-click', 'split-rows', 'split-drop-top', 'split-drop-bottom', 'split-grid-3', 'split-grid-4', 'bar-layout', 'bar-folded', 'mini-pop-out', 'mini-move', 'mini-return', 'mini-close', 'tab-sections', 'tab-close-select', 'tab-reopen', 'tab-archive', 'ctrl-t-setting', 'link-new-tab', 'command-bar', 'link-preview', 'rivet-settings', 'link-rules', 'address-suggest', 'appbar-width', 'appbar-peek', 'open-link-running', 'open-link-start', 'credentials-browser', 'credentials-system', 'view-click', 'view-click-other', 'view-keys', 'view-ime', 'tab-moves', 'first-frame', 'fullscreen-sidebar', 'taskbar-identity', 'taskbar-relaunch', 'sidebar-scale-monitor', 'split-panel-look', 'sidebar-floats', 'sidebar-open-button', 'dev-row', 'address-editing', 'security-chip', 'permission-bubble', 'password-bubble', 'typing-keeps-active', 'cli-control', 'cli-input', 'cli-hidden'),
+  [string[]]$Features = @('split', 'sidebar', 'newtab', 'space', 'space-add', 'browser-menu', 'split-start', 'split-menu', 'split-menu-start', 'split-drag', 'split-drag-start', 'split-shortcut', 'split-one-tab', 'split-maximised', 'split-space', 'split-click', 'split-rows', 'split-drop-top', 'split-drop-bottom', 'split-grid-3', 'split-grid-4', 'bar-layout', 'bar-folded', 'mini-pop-out', 'mini-move', 'mini-return', 'mini-close', 'tab-sections', 'tab-close-select', 'tab-reopen', 'tab-archive', 'ctrl-t-setting', 'link-new-tab', 'command-bar', 'link-preview', 'rivet-settings', 'link-rules', 'address-suggest', 'appbar-width', 'appbar-peek', 'open-link-running', 'open-link-start', 'credentials-browser', 'credentials-system', 'view-click', 'view-click-other', 'view-keys', 'view-ime', 'tab-moves', 'first-frame', 'fullscreen-sidebar', 'taskbar-identity', 'taskbar-relaunch', 'sidebar-scale-monitor', 'split-panel-look', 'sidebar-floats', 'sidebar-open-button', 'dev-row', 'address-editing', 'security-chip', 'permission-bubble', 'password-bubble', 'typing-keeps-active', 'cli-control', 'cli-input', 'cli-hidden'),
   [string]$OutDir,
   [switch]$NoBuild,
   # A browser build outside its usual folder, such as one a row job downloaded. Needs one -Browsers.
@@ -745,6 +745,50 @@ function Invoke-SpaceAdd($Name, $version, $shots) {
     Remove-Item Env:RIVET_SETUP_POSITION -ErrorAction SilentlyContinue
     $env:RIVET_DATA_ROOT = $oldRoot
   }
+}
+
+# FR-12: the top row's browser menu button opens the menu on the window, and its History entry
+# opens the browser's own history page through the browser's command.
+function Invoke-BrowserMenu($Name, $version, $shots) {
+  $ctx, $state = Start-Scene $Name 'browser-menu' $urlA
+  try {
+    Open-Scene $ctx $state $urlA $null
+    if ($ctx.Error -and $ctx.Error -notin @('attach-failed', 'attach-incomplete')) { return @('NOT_DRIVEN', $null, $ctx.Error) }
+    if (-not (Test-Attached $ctx)) { $c = Get-Capture $ctx (Join-Path $shots 'browser-menu-1.png'); return @('FAIL', $c.Path, (Get-AttachFailure $ctx)) }
+    Start-Sleep 5
+    $bar = Get-PaintedBar
+    if (-not $bar) { return @('NOT_DRIVEN', $null, 'the runtime traced no painted bar') }
+    $b = $bar.Parts['BrowserMenu']
+    if (-not $b) { return @('FAIL', $null, "the bar has no browser menu button: $($bar.Line)") }
+    $f = $ctx.Dpi / 96.0
+    $cx = [int](($b[0] + $b[1]) / 2); $cy = $bar.Y + [int]($bar.H / 2)
+    $skip = @(Read-Log).Count
+    Send-ClientMouse $ctx 0x200 $cx $cy
+    Send-ClientMouse $ctx 0x201 $cx $cy 1
+    Start-Sleep -Milliseconds 120
+    Send-ClientMouse $ctx 0x202 $cx $cy
+    if (-not (Wait-Log $skip '^browser menu: open' 5)) { $c = Get-Capture $ctx (Join-Path $shots 'browser-menu-1.png'); return @('FAIL', $c.Path, 'a click on the button did not open the menu') }
+    Start-Sleep 1
+    $open = Get-Capture $ctx (Join-Path $shots 'browser-menu-2-open.png')
+    if (-not (Send-Flag $ctx 'rivet-tab.txt' 'list')) { return @('NOT_DRIVEN', $open.Path, 'the runtime did not take the tab list command') }
+    $before = Get-TabUrls
+    # The card opens 6 DIPs under the 28 DIP button centred in the 44 DIP row, right-aligned with it;
+    # History is its first row, 6 DIPs of padding and half a 32 DIP row down.
+    $hx = [int]($b[1] - 116 * $f); $hy = [int]($bar.Y + (8 + 28 + 6 + 6 + 16) * $f)
+    $skip = @(Read-Log).Count
+    Send-ClientMouse $ctx 0x200 $hx $hy
+    Send-ClientMouse $ctx 0x201 $hx $hy 1
+    Start-Sleep -Milliseconds 120
+    Send-ClientMouse $ctx 0x202 $hx $hy
+    $ran = Wait-Log $skip '^browser menu: History' 5
+    Start-Sleep 4
+    $shot = Get-Capture $ctx (Join-Path $shots 'browser-menu-3-history.png')
+    if (-not $ran) { return @('FAIL', $shot.Path, 'a click on History did not run its command') }
+    if (-not (Send-Flag $ctx 'rivet-tab.txt' 'list')) { return @('NOT_DRIVEN', $shot.Path, 'the runtime did not take the tab list command') }
+    $urls = Get-TabUrls
+    if (-not ($urls | Where-Object { $_ -match '://history' })) { return @('FAIL', $shot.Path, "History ran ($ran) but no history tab opened: $($urls -join ' ')") }
+    return @('PASS', $shot.Path, "menu opened; $ran; tabs $($before.Count) -> $($urls.Count): $($urls -join ' ')")
+  } finally { Stop-Scene $ctx }
 }
 
 # --- Split, the way a person does it ---------------------------------------------------------
@@ -3359,6 +3403,7 @@ foreach ($name in $Browsers) {
         'newtab' { Invoke-NewTab $name $version $shots }
         'space' { Invoke-Space $name $version $shots }
         'space-add' { Invoke-SpaceAdd $name $version $shots }
+        'browser-menu' { Invoke-BrowserMenu $name $version $shots }
         'split-start' { Invoke-SplitPath $name $shots 'split-start' 'message' 'start' }
         'split-menu' { Invoke-SplitPath $name $shots 'split-menu' 'menu' 'colour' }
         'split-menu-start' { Invoke-SplitPath $name $shots 'split-menu-start' 'menu' 'start' }

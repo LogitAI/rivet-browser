@@ -1,7 +1,7 @@
 //! The Win32 adapter of the operating system layer.
 
 use windows_sys::Win32::Foundation::HWND;
-use windows_sys::Win32::UI::WindowsAndMessaging::{SendMessageW, WM_COMMAND};
+use windows_sys::Win32::UI::WindowsAndMessaging::{PostMessageW, SendMessageW, WM_COMMAND};
 
 use super::{WindowCommands, WindowId};
 
@@ -24,6 +24,13 @@ impl WindowCommands for Win32 {
         // fails the call and nothing is delivered.
         unsafe {
             SendMessageW(window.hwnd(), WM_COMMAND, id, 0);
+        }
+    }
+
+    fn post_command(&self, window: WindowId, id: usize) {
+        // Posting to a window that has gone fails and delivers nothing.
+        unsafe {
+            PostMessageW(window.hwnd(), WM_COMMAND, id, 0);
         }
     }
 }

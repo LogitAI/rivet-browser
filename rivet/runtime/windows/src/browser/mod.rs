@@ -112,6 +112,27 @@ pub(crate) trait BrowserCommands {
     fn command_id(&self, command: NavCommand) -> Option<usize>;
 }
 
+/// A command of the browser's own menu that Rivet's browser menu runs.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum MenuCommand {
+    History,
+    Downloads,
+    Bookmarks,
+    Extensions,
+    Print,
+    Find,
+    ZoomOut,
+    ZoomIn,
+    DevTools,
+    Settings,
+}
+
+/// The command ids of the browser's own menu.
+pub(crate) trait MenuCommands {
+    /// The id this build gives `command`, or `None` when no id is confirmed for the build.
+    fn menu_command_id(&self, command: MenuCommand) -> Option<usize>;
+}
+
 /// The features whose availability the browser access layer reports.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Feature {

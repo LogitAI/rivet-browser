@@ -59,6 +59,8 @@ mod palette {
 }
 use palette::*;
 
+/// The browser menu's button and its open menu, drawn with the appbar's canvas.
+mod browser_menu;
 /// The top bar's caret on a visual of its own.
 pub(crate) mod caret;
 /// The link rules panel, drawn with the appbar's canvas.
@@ -326,6 +328,12 @@ pub struct Appbar {
     /// The link rules panel over the page, and what it was last painted for.
     rules: IDCompositionVisual2,
     rules_painted: Option<(crate::features::link_rules::View, u32)>,
+    /// The browser menu button left of the caption buttons, and what it was last painted for.
+    menu_button: IDCompositionVisual2,
+    menu_button_painted: Option<(crate::features::browser_menu::ButtonView, u32)>,
+    /// The open browser menu over the page, and what it was last painted for.
+    menu_card: IDCompositionVisual2,
+    menu_card_painted: Option<(crate::features::browser_menu::MenuView, u32)>,
 }
 
 /// What one page's top row shows. `x`, `y`, `width` and `height` are window pixels.
@@ -484,6 +492,9 @@ impl Appbar {
         root.AddVisual(&peek, true, &toggle)?;
         let dev = device.CreateVisual()?;
         root.AddVisual(&dev, true, &peek)?;
+        // The browser menu button lies on the top row with the developer bar.
+        let menu_button = device.CreateVisual()?;
+        root.AddVisual(&menu_button, true, &dev)?;
         let held = device.CreateVisual()?;
         root.AddVisual(&held, true, &dev)?;
         // The top bar lies under the toggle and the floating appbar, like the browser row it replaces.
@@ -501,6 +512,9 @@ impl Appbar {
         let settings_caret = caret::AddressCaret::new(&device, &settings)?;
         let rules = device.CreateVisual()?;
         root.AddVisual(&rules, true, None::<&IDCompositionVisual>)?;
+        // The open browser menu lies over everything else of the window.
+        let menu_card = device.CreateVisual()?;
+        root.AddVisual(&menu_card, true, None::<&IDCompositionVisual>)?;
         target.SetRoot(&root)?;
         let dwrite: IDWriteFactory5 = DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED)?;
         let fonts = load_fonts(&dwrite)?;
@@ -547,6 +561,10 @@ impl Appbar {
             preview_painted: None,
             rules,
             rules_painted: None,
+            menu_button,
+            menu_button_painted: None,
+            menu_card,
+            menu_card_painted: None,
         })
     }
 
@@ -2443,7 +2461,11 @@ impl Canvas<'_> {
             rect(vw - row.reach_right / scale, oy, row.reach_right / scale, h),
             PAPER,
         )?;
-        let buttons = row_buttons(w, row.first, row.caption / scale);
+        let buttons = row_buttons(
+            w,
+            row.first,
+            crate::features::split::trailing_room(row.caption / scale),
+        );
         // The focused page's address is the browser's own address bar, which shows through a hole in
         // the row. Everything else on every row is drawn here.
         let hole = buttons
@@ -2790,6 +2812,9 @@ pub(crate) fn painted_line(rect: [f32; 4], pane: bool, reserve: f32, scale: f32)
         .map(|(part, at, pw)| format!("{part:?} {} {}", px(at), px(at + pw)))
         .collect();
     if !pane {
+        use crate::features::browser_menu::{button_left, BUTTON};
+        let at = button_left(caption_buttons(w)[0].1);
+        parts.push(format!("BrowserMenu {} {}", px(at), px(at + BUTTON)));
         for (button, at, bw) in caption_buttons(w) {
             parts.push(format!("{button:?} {} {}", px(at), px(at + bw)));
         }

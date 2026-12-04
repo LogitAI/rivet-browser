@@ -315,6 +315,17 @@ const ROW_PAD: f32 = 6.0;
 /// The native caption buttons, which sit over the last page's row.
 pub const CAPTION_ROOM: f32 = 138.0;
 
+/// The room at the right end of a page's row that the window's own controls keep, for a row the
+/// caption buttons cover by `caption`: the caption buttons and, on the row under them, the browser
+/// menu button before them. Other rows keep nothing.
+pub fn trailing_room(caption: f32) -> f32 {
+    if caption > 0.0 {
+        caption + crate::features::browser_menu::ROOM
+    } else {
+        0.0
+    }
+}
+
 /// What a button of a page's top row does.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RowButton {
@@ -454,6 +465,22 @@ mod tests {
         caption_over, drop_pair, drop_zone, partner_of, row_buttons, row_top, RowButton, Side,
         CAPTION_ROOM, TOGGLE_ROOM,
     };
+
+    #[test]
+    fn fr12_the_row_under_the_caption_buttons_keeps_room_for_the_browser_menu() {
+        use crate::features::browser_menu::{button_left, ROOM};
+        assert_eq!(super::trailing_room(0.0), 0.0);
+        assert_eq!(super::trailing_room(CAPTION_ROOM), CAPTION_ROOM + ROOM);
+        for width in 300..=900 {
+            let width = width as f32;
+            let buttons = row_buttons(width, false, super::trailing_room(CAPTION_ROOM));
+            let end = buttons.last().map_or(0.0, |button| button.1 + button.2);
+            assert!(
+                end <= button_left(width - CAPTION_ROOM),
+                "the row's buttons run under the browser menu at {width}: {buttons:?}"
+            );
+        }
+    }
 
     #[test]
     fn fr9_split_with_a_new_start_tab_joins_the_tab_after_the_active_one() {

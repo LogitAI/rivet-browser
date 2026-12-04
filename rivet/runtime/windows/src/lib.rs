@@ -365,6 +365,8 @@ mod appbar;
 #[cfg(windows)]
 mod browser;
 #[cfg(windows)]
+mod browser_menu_window;
+#[cfg(windows)]
 mod browsers;
 #[cfg(windows)]
 mod builds;

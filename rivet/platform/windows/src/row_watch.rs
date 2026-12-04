@@ -200,6 +200,8 @@ pub const FEATURES: &[&str] = &[
     "sidebar",
     "newtab",
     "space",
+    "space-add",
+    "browser-menu",
     "split-start",
     "split-menu",
     "split-menu-start",

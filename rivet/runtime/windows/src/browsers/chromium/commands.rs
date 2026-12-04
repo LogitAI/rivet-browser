@@ -51,6 +51,15 @@ pub(crate) fn new_tab(browser: &str, version: [u16; 4]) -> Option<usize> {
     chromium_milestone(browser, version).and_then(rivet_platform_windows::command_ids::new_tab)
 }
 
+/// The browser menu's command ids of a build, from Chromium's public header for its milestone, or
+/// `None` when that milestone's header was not read.
+pub(crate) fn browser_menu(
+    browser: &str,
+    version: [u16; 4],
+) -> Option<rivet_platform_windows::command_ids::MenuIds> {
+    chromium_milestone(browser, version).and_then(rivet_platform_windows::command_ids::browser_menu)
+}
+
 /// Whether a browser keeps Chromium's command ids without public source to confirm it. Brave
 /// publishes its changes and adds its own ids only from 56000, so it keeps Chromium's. Edge, Whale
 /// and Samsung Internet take the value of their Chromium milestone, which needs a regression check
@@ -179,6 +188,22 @@ mod tests {
         // A milestone whose header was not read offers no command.
         assert_eq!(dev_tools("Google Chrome", [149, 0, 1, 1]), (0, 0));
         assert_eq!(dev_tools("Samsung Internet", [30, 0, 4, 29]), (0, 0));
+    }
+
+    #[test]
+    fn fr12_browser_menu_runs_the_command_id_of_the_build() {
+        let history = |browser: &str, version: [u16; 4]| {
+            browser_menu(browser, version).map(|ids| ids.history)
+        };
+        assert_eq!(history("Google Chrome", [158, 0, 1, 1]), Some(40010));
+        assert_eq!(history("Microsoft Edge", [156, 0, 4314, 58]), Some(40010));
+        // Whale 5.39 and Samsung Internet 30 take the value of their Chromium milestone.
+        assert_eq!(history("Naver Whale", [5, 39, 412, 57]), Some(40010));
+        assert_eq!(history("Samsung Internet", [30, 0, 4, 29]), Some(40010));
+        // A build whose milestone header was not read has no id, so its menu entries are off.
+        assert_eq!(history("Google Chrome", [149, 0, 1, 1]), None);
+        assert_eq!(history("Naver Whale", [5, 40, 1, 1]), None);
+        assert_eq!(history("Opera", [130, 0, 1, 1]), None);
     }
 
     #[test]
