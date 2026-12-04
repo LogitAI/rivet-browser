@@ -294,8 +294,8 @@ function Write-SpaceSeed([string]$Profile, [string]$Key) {
   $json = @{
     version = 2; user_data_dir = $Profile; current = 0; appbar = @{ width = 276; hidden = $false }
     spaces = @(
-      @{ name = 'FeatureA'; tint = 0xd08a52; browser = $Key; profile = 'FeatureA'; tabs = @() },
-      @{ name = 'FeatureB'; tint = 0x5b8bab; browser = $Key; profile = 'FeatureB'; tabs = @() }
+      @{ name = 'FeatureA'; tint = 0xd08a52; browser = $Key; profile = 'Default'; tabs = @() },
+      @{ name = 'FeatureB'; tint = 0x5b8bab; browser = $Key; profile = 'Default'; tabs = @() }
     )
   } | ConvertTo-Json -Depth 6
   [IO.File]::WriteAllText($file, $json)

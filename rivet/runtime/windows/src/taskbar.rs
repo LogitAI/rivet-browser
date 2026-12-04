@@ -56,7 +56,8 @@ pub unsafe fn apply(window: isize, runtime_directory: Option<&std::path::Path>) 
     store.Commit()
 }
 
-/// The AppUserModelID the window carries now, for the trace.
+/// The AppUserModelID the window carries now: Rivet's own, or the one the browser gave it, which
+/// names the window's profile.
 pub unsafe fn current_id(window: isize) -> Option<String> {
     let store: IPropertyStore = SHGetPropertyStoreForWindow(HWND(window as _)).ok()?;
     let value = store.GetValue(&PKEY_AppUserModel_ID).ok()?;

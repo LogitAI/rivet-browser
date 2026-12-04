@@ -17,7 +17,7 @@
 # rows run only when no other run is active (windows-test-safety.ps1).
 param(
   [string[]]$Browsers = @('chrome', 'edge', 'whale', 'brave', 'samsung'),
-  [string[]]$Features = @('split', 'sidebar', 'newtab', 'space', 'space-add', 'browser-menu', 'split-start', 'split-menu', 'split-menu-start', 'split-drag', 'split-drag-start', 'split-shortcut', 'split-one-tab', 'split-maximised', 'split-space', 'split-click', 'split-rows', 'split-drop-top', 'split-drop-bottom', 'split-grid-3', 'split-grid-4', 'bar-layout', 'bar-folded', 'mini-pop-out', 'mini-move', 'mini-return', 'mini-close', 'tab-sections', 'tab-close-select', 'tab-reopen', 'tab-archive', 'ctrl-t-setting', 'link-new-tab', 'command-bar', 'link-preview', 'rivet-settings', 'link-rules', 'address-suggest', 'appbar-width', 'appbar-peek', 'open-link-running', 'open-link-start', 'credentials-browser', 'credentials-system', 'view-click', 'view-click-other', 'view-keys', 'view-ime', 'tab-moves', 'first-frame', 'fullscreen-sidebar', 'taskbar-identity', 'taskbar-relaunch', 'sidebar-scale-monitor', 'split-panel-look', 'sidebar-floats', 'sidebar-open-button', 'dev-row', 'address-editing', 'security-chip', 'permission-bubble', 'password-bubble', 'typing-keeps-active', 'cli-control', 'cli-input', 'cli-hidden'),
+  [string[]]$Features = @('split', 'sidebar', 'newtab', 'space', 'space-add', 'space-add-profile', 'browser-menu', 'split-start', 'split-menu', 'split-menu-start', 'split-drag', 'split-drag-start', 'split-shortcut', 'split-one-tab', 'split-maximised', 'split-space', 'split-click', 'split-rows', 'split-drop-top', 'split-drop-bottom', 'split-grid-3', 'split-grid-4', 'bar-layout', 'bar-folded', 'mini-pop-out', 'mini-move', 'mini-return', 'mini-close', 'tab-sections', 'tab-close-select', 'tab-reopen', 'tab-archive', 'ctrl-t-setting', 'link-new-tab', 'command-bar', 'link-preview', 'rivet-settings', 'link-rules', 'address-suggest', 'appbar-width', 'appbar-peek', 'open-link-running', 'open-link-start', 'credentials-browser', 'credentials-system', 'view-click', 'view-click-other', 'view-keys', 'view-ime', 'tab-moves', 'first-frame', 'fullscreen-sidebar', 'taskbar-identity', 'taskbar-relaunch', 'sidebar-scale-monitor', 'split-panel-look', 'sidebar-floats', 'sidebar-open-button', 'dev-row', 'address-editing', 'security-chip', 'permission-bubble', 'password-bubble', 'typing-keeps-active', 'cli-control', 'cli-input', 'cli-hidden'),
   [string]$OutDir,
   [switch]$NoBuild,
   # A browser build outside its usual folder, such as one a row job downloaded. Needs one -Browsers.
@@ -789,6 +789,94 @@ function Invoke-BrowserMenu($Name, $version, $shots) {
     if (-not ($urls | Where-Object { $_ -match '://history' })) { return @('FAIL', $shot.Path, "History ran ($ran) but no history tab opened: $($urls -join ' ')") }
     return @('PASS', $shot.Path, "menu opened; $ran; tabs $($before.Count) -> $($urls.Count): $($urls -join ' ')")
   } finally { Stop-Scene $ctx }
+}
+
+# FR-3: a new space of this window's browser with a new profile opens that profile's own Rivet
+# window, and Chromium makes the profile in the browser's own user data. The scene runs in the
+# browser's user data folder below a test data root, as an installed Rivet uses the browser's own.
+function Invoke-SpaceAddProfile($Name, $version, $shots) {
+  $env:RIVET_SETUP_POSITION = "$($script:ParkX),$($script:ParkY)"
+  $oldRoot = $env:RIVET_DATA_ROOT
+  $root = Join-Path $OutDir "data-$Name-space-add-profile"
+  Remove-Item -Recurse -Force $root -ErrorAction SilentlyContinue
+  $env:RIVET_DATA_ROOT = $root
+  $folders = @{ chrome = 'Google\Chrome\User Data'; edge = 'Microsoft\Edge\User Data'; brave = 'BraveSoftware\Brave-Browser\User Data'; whale = 'Naver\Naver Whale\User Data'; samsung = 'Samsung\Samsung Internet\User Data' }
+  $ctx, $state = Start-Scene $Name 'space-add-profile' $urlA
+  $ctx.Profile = Join-Path $root $folders[$Name]
+  New-Item -ItemType Directory -Force $ctx.Profile | Out-Null
+  $script:flagDir = Join-Path $ctx.Profile 'rivet-debug'
+  New-Item -ItemType Directory -Force $script:flagDir | Out-Null
+  $script:logFile = Join-Path $script:flagDir 'rivet-vertical-tabs.log'
+  [IO.File]::WriteAllText($script:logFile, '')
+  try {
+    Open-Scene $ctx $state $urlA $null @('--profile-directory', 'Default')
+    if ($ctx.Error -and $ctx.Error -notin @('attach-failed', 'attach-incomplete')) { return @('NOT_DRIVEN', $null, $ctx.Error) }
+    if (-not (Test-Attached $ctx)) { $c = Get-Capture $ctx (Join-Path $shots 'space-add-profile-1.png'); return @('FAIL', $c.Path, (Get-AttachFailure $ctx)) }
+    Start-Sleep 5
+    # Where this browser is in the setup's list.
+    $list = & (Join-Path $debug 'rivet.exe') setup --list --json | ConvertFrom-Json
+    $index = -1
+    for ($i = 0; $i -lt $list.Count; $i++) { if ($list[$i].path -ieq $ctx.ExePath) { $index = $i; break } }
+    if ($index -lt 0) { return @('NOT_DRIVEN', $null, "the setup does not list $($ctx.ExePath)") }
+    $f = $ctx.Dpi / 96.0
+    $cr = New-Object FeatureWin+R; [FeatureWin]::GetClientRect($ctx.Hwnd, [ref]$cr) | Out-Null
+    $skip = @(Read-Log).Count
+    Send-AppbarClick $ctx ([int](240 * $f)) ([int]($cr.B - 24 * $f))
+    if (-not (Wait-Log $skip 'space: new space setup \S+ opened' 15)) { return @('FAIL', $null, 'the add button did not open the setup window') }
+    $win = [IntPtr]::Zero
+    foreach ($i in 1..40) { $win = Find-SetupWindow; if ($win -ne [IntPtr]::Zero) { break }; Start-Sleep -Milliseconds 250 }
+    if ($win -eq [IntPtr]::Zero) { return @('FAIL', $null, 'no setup window showed') }
+    Start-Sleep 4
+    # Up to the top of the list, then down to this browser.
+    foreach ($k in 1..($list.Count + 1)) { [FeatureWin]::PostMessage($win, 0x100, [IntPtr]0x26, [IntPtr]0) | Out-Null; Start-Sleep -Milliseconds 300 }
+    if ($index -gt 0) { foreach ($k in 1..$index) { [FeatureWin]::PostMessage($win, 0x100, [IntPtr]0x28, [IntPtr]0) | Out-Null; Start-Sleep -Milliseconds 400 } }
+    Start-Sleep 1
+    # The profile field takes the typed name of a new profile.
+    foreach ($ch in [char[]]'Work') { [FeatureWin]::PostMessage($win, 0x102, [IntPtr][int]$ch, [IntPtr]0) | Out-Null; Start-Sleep -Milliseconds 80 }
+    Start-Sleep 1
+    $setupShot = Get-SetupCapture $win (Join-Path $shots 'space-add-profile-2-setup.png')
+    $before = @(Get-MyProcesses $ctx.ExeName $ctx.Profile | Where-Object { $_.CommandLine -notlike '*--type=*' } | ForEach-Object { [int]$_.ProcessId })
+    [FeatureWin]::PostMessage($win, 0x100, [IntPtr]0x0D, [IntPtr]0) | Out-Null
+    $added = Wait-Log $skip 'space: added \d+ from the new space setup' 25
+    if (-not $added) {
+      $why = @(Read-Log | Select-Object -Skip $skip | Where-Object { $_ -match '^space:' }) -join ' | '
+      return @('FAIL', $setupShot, "finishing the setup made no space: $why")
+    }
+    # The profile's own window: another top-level browser window of the same browser processes,
+    # parked as it appears so it never covers the person's screen.
+    $other = [IntPtr]::Zero
+    foreach ($i in 1..60) {
+      $pids = @(Get-MyProcesses $ctx.ExeName $ctx.Profile | Where-Object { $_.CommandLine -notlike '*--type=*' } | ForEach-Object { [int]$_.ProcessId })
+      $script:found = [IntPtr]::Zero
+      [FeatureWin]::EnumWindows({ param($h, $l)
+          $id = 0; [FeatureWin]::GetWindowThreadProcessId($h, [ref]$id) | Out-Null
+          if ($pids -contains [int]$id -and $h -ne $ctx.Hwnd -and [FeatureWin]::IsWindowVisible($h) -and [FeatureWin]::GetWindow($h, 4) -eq [IntPtr]::Zero) {
+            $s = New-Object System.Text.StringBuilder 64; [FeatureWin]::GetClassName($h, $s, 64) | Out-Null
+            if ($s.ToString() -eq 'Chrome_WidgetWin_1') { $script:found = $h }
+          }
+          $true }, [IntPtr]::Zero) | Out-Null
+      if ($script:found -ne [IntPtr]::Zero) { $other = $script:found; [FeatureWin]::SetWindowPos($other, [IntPtr]::Zero, $script:ParkX, $script:ParkY, $script:ParkW, $script:ParkH, 0x14) | Out-Null; break }
+      Start-Sleep -Milliseconds 250
+    }
+    Start-Sleep 6
+    if ($other -ne [IntPtr]::Zero) { [FeatureWin]::SetWindowPos($other, [IntPtr]::Zero, $script:ParkX, $script:ParkY, $script:ParkW, $script:ParkH, 0x14) | Out-Null; Start-Sleep 2 }
+    $own = Get-Capture $ctx (Join-Path $shots 'space-add-profile-3-first-window.png')
+    $spaceLines = @(Read-Log | Select-Object -Skip $skip | Where-Object { $_ -match '^space:' }) -join ' | '
+    if ($other -eq [IntPtr]::Zero) { return @('FAIL', $own.Path, "no window opened for the new profile: $spaceLines") }
+    $octx = [pscustomobject]@{ Hwnd = $other; Dpi = $ctx.Dpi; Name = $ctx.Name }
+    $oshot = Get-Capture $octx (Join-Path $shots 'space-add-profile-4-new-window.png')
+    $attached = [FeatureWin]::GetProp($other, 'Rivet.OriginalWindowProc') -ne [IntPtr]::Zero
+    $made = @(Get-ChildItem $ctx.Profile -Directory | Where-Object { $_.Name -match '^Profile \d+$' } | ForEach-Object Name)
+    $marked = @($made | Where-Object { [FeatureWin]::GetProp($other, "Rivet.Profile:$_") -ne [IntPtr]::Zero })
+    if (-not $attached) { return @('FAIL', $oshot.Path, "the new profile's window has no Rivet frame: $spaceLines") }
+    if (-not $made) { return @('FAIL', $oshot.Path, "the browser made no new profile folder: $spaceLines") }
+    if (-not $marked) { return @('FAIL', $oshot.Path, "the new window is not marked as profile $($made -join ', '): $spaceLines") }
+    return @('PASS', $oshot.Path, "new profile $($marked -join ', ') opened in its own Rivet window; $added")
+  } finally {
+    Stop-Scene $ctx
+    Remove-Item Env:RIVET_SETUP_POSITION -ErrorAction SilentlyContinue
+    $env:RIVET_DATA_ROOT = $oldRoot
+  }
 }
 
 # --- Split, the way a person does it ---------------------------------------------------------
@@ -3404,6 +3492,7 @@ foreach ($name in $Browsers) {
         'space' { Invoke-Space $name $version $shots }
         'space-add' { Invoke-SpaceAdd $name $version $shots }
         'browser-menu' { Invoke-BrowserMenu $name $version $shots }
+        'space-add-profile' { Invoke-SpaceAddProfile $name $version $shots }
         'split-start' { Invoke-SplitPath $name $shots 'split-start' 'message' 'start' }
         'split-menu' { Invoke-SplitPath $name $shots 'split-menu' 'menu' 'colour' }
         'split-menu-start' { Invoke-SplitPath $name $shots 'split-menu-start' 'menu' 'start' }
