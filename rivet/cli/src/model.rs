@@ -7,8 +7,44 @@ use crate::detect::Browser;
 use rivet_core::browser_profiles::{self, BrowserProfile};
 use std::path::{Path, PathBuf};
 
+/// What a setup window is for. Both show the same screens; only the heading and what Finish does
+/// with the choice differ.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Purpose {
+    /// The first setup, which saves the choice and opens it.
+    FirstSetup,
+    /// A new space a browser window asked for under this request. Finish leaves the choice for
+    /// that window, which makes the space.
+    NewSpace(String),
+}
+
+impl Purpose {
+    /// The window's caption, as the taskbar shows it.
+    pub fn caption(&self) -> &'static str {
+        match self {
+            Self::FirstSetup => "Rivet Setup",
+            Self::NewSpace(_) => "Rivet New Space",
+        }
+    }
+
+    pub fn title(&self) -> &'static str {
+        match self {
+            Self::FirstSetup => "Set up Rivet",
+            Self::NewSpace(_) => "New space",
+        }
+    }
+
+    pub fn subtitle(&self) -> &'static str {
+        match self {
+            Self::FirstSetup => "Choose the browser Rivet works in, and one of its profiles.",
+            Self::NewSpace(_) => "Choose the browser and the profile the new space works in.",
+        }
+    }
+}
+
 /// Everything the setup window has chosen so far.
 pub struct Model {
+    pub purpose: Purpose,
     pub browsers: Vec<Browser>,
     pub selected: Option<usize>,
     /// The profile name as typed: the name of one of the browser's own profiles, which brings it
@@ -39,6 +75,7 @@ impl Model {
         choose: Option<&Saved>,
     ) -> Self {
         let mut model = Self {
+            purpose: Purpose::FirstSetup,
             browsers,
             selected: None,
             profile: config::NEW_PROFILE_NAME.to_owned(),
@@ -76,6 +113,23 @@ impl Model {
             if model.profile == saved.profile {
                 model.profile.clone_from(&saved.profile_name);
             }
+        }
+        model
+    }
+
+    /// The setup for a new space: the same window a first run shows, starting as a first run
+    /// starts, so nothing is taken from the space shown now. Only who keeps passwords and
+    /// passkeys comes from `saved`, because that choice is one for every Rivet profile.
+    pub fn for_new_space(
+        browsers: Vec<Browser>,
+        root: PathBuf,
+        request: String,
+        saved: Option<&Saved>,
+    ) -> Self {
+        let mut model = Self::new(browsers, root, None, None);
+        model.purpose = Purpose::NewSpace(request);
+        if let Some(saved) = saved {
+            model.credentials = saved.credentials;
         }
         model
     }
@@ -566,6 +620,50 @@ mod tests {
             &root,
         );
         assert!(refused.unwrap_err().contains("no verified build"));
+    }
+
+    #[test]
+    fn fr3_new_space_setup_shows_the_first_setups_screens_and_takes_nothing_from_the_saved_one() {
+        let root = rivet_core::paths::TestDir::new("rivet-model-new-space");
+        let chrome = browser("chrome", Status::Ready);
+        let brave = browser("brave", Status::Ready);
+        crate::config::tests::fake_user_data(
+            &root,
+            &chrome.path,
+            &[("Default", "Me"), ("Profile 1", "Lab")],
+        );
+        let saved = Saved {
+            browser: brave.path.clone(),
+            profile: "Profile 4".into(),
+            profile_name: "Old".into(),
+            credentials: rivet_core::CredentialProvider::System,
+        };
+        let list = vec![chrome, brave];
+        let first = Model::new(list.clone(), root.to_path_buf(), None, None);
+        let space = Model::for_new_space(list, root.to_path_buf(), "9-1".into(), Some(&saved));
+        assert_eq!(space.purpose, Purpose::NewSpace("9-1".into()));
+        assert_eq!(first.purpose, Purpose::FirstSetup);
+        // The same browsers, the same profile chips and the same offer as a first run.
+        assert_eq!(space.browsers.len(), first.browsers.len());
+        assert_eq!(space.selected, first.selected);
+        assert_eq!(space.profiles, first.profiles);
+        assert_eq!(space.profile, first.profile);
+        assert_eq!(space.preview(), first.preview());
+        assert_eq!(space.choice(), first.choice());
+        assert_ne!(
+            space.selected_browser().map(|browser| browser.path.clone()),
+            Some(saved.browser.clone()),
+            "the saved browser is not chosen for the person"
+        );
+        assert_eq!(space.credentials, rivet_core::CredentialProvider::System);
+        assert_ne!(space.purpose.title(), first.purpose.title());
+        assert!(space.purpose.title().contains("space"));
+        // Finishing makes the same choice the first setup would.
+        let finished = space.finish().unwrap();
+        assert_eq!(
+            (finished.profile.as_str(), finished.profile_name.as_str()),
+            ("Default", "Me")
+        );
     }
 
     #[test]
