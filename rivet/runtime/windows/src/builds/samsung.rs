@@ -20,6 +20,7 @@ pub static SAMSUNG: Build = Build {
         ],
         browser_type: 0x1B0,
         feature_outer: None,
+        new_tab_type: None,
         // `TabStripModel::DetachTabAtForInsertion`, found statically and unverified: the same body as
         // Chrome 156's, a call to `DetachTabWithReasonAt` with reason 1 whose tab is moved out.
         detach: Some(0x08773D90),

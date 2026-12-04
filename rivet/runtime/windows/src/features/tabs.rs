@@ -623,6 +623,9 @@ pub(crate) unsafe extern "system" fn new_tab_hook(
     url: *const c_void,
 ) -> *mut c_void {
     IN_NEW_TAB.with(|depth| depth.set(depth.get() + 1));
+    // On a build whose command keeps the window feature answer inside it, a Rivet window reads as a
+    // normal window from here until no new-tab command runs, so the command keeps its tab.
+    crate::features::app_window::turn_for_new_tab(browser);
     let (contents, is_page) = new_tab_scoped(browser, kind, url);
     IN_NEW_TAB.with(|depth| depth.set(depth.get() - 1));
     // `chrome::NewTab` returns the new tab's page. A tab Rivet opens itself keeps it, so its address

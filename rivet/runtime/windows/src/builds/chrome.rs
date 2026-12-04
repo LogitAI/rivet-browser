@@ -304,6 +304,7 @@ pub static CHROME_156_74: Build = Build {
         ],
         browser_type: 0x10,
         feature_outer: None,
+        new_tab_type: None,
         detach: Some(0x09FB8750),
         detach_prologue: &[
             0x56, 0x57, 0x53, 0x48, 0x83, 0xEC, 0x40, 0x48, 0x89, 0xD6, 0x48, 0x8B, 0x05, 0xDF,
@@ -629,6 +630,7 @@ pub static CHROME_156_80: Build = Build {
         ],
         browser_type: 0x10,
         feature_outer: None,
+        new_tab_type: None,
         detach: Some(0x09FADA10),
         detach_prologue: &[
             0x56, 0x57, 0x53, 0x48, 0x83, 0xEC, 0x40, 0x48, 0x89, 0xD6, 0x48, 0x8B, 0x05, 0x1F,
@@ -986,6 +988,7 @@ pub static CHROME_157_38: Build = Build {
         ],
         browser_type: 0x10,
         feature_outer: None,
+        new_tab_type: None,
         detach: Some(0x0A894650),
         detach_prologue: &[
             0x56, 0x57, 0x53, 0x48, 0x83, 0xEC, 0x40, 0x48, 0x89, 0xD6, 0x48, 0x8B, 0x05, 0xDF,

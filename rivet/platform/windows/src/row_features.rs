@@ -183,6 +183,18 @@ pub const ROW_FEATURES: &[RowFeature] = &[
         checks: &[],
     },
     RowFeature {
+        // Where `WindowFeatureController` keeps its browser type, for a build whose `chrome::NewTab`
+        // keeps the controller's answer inside it, so neither function above can answer. The
+        // runtime finds the window's controller among its live objects and turns its type to a
+        // normal window's for the whole new-tab command. It reads it only on a row without either
+        // function, so a row whose Impl or outer answer is on keeps it unread.
+        name: "new tab window type",
+        paths: &["app_window.new_tab_type.browser_type"],
+        off: &[Off::Field("app_window.new_tab_type")],
+        clear: Clear::Null,
+        checks: &[],
+    },
+    RowFeature {
         // `DetachTabAtForInsertion` and `InsertDetachedTabAt`: link tabs, the Mini Window and a tab
         // moved between Rivet windows.
         name: "tab moves",
@@ -1066,6 +1078,37 @@ mod tests {
         assert_eq!(part["browser_type"], "0x10");
         // It excuses no check: the new-tab checks hold for it as for the Impl.
         let row = json!({"switched_off": [{"feature": "window feature outer"}]});
+        assert!(excused_checks(&row).is_empty());
+    }
+
+    #[test]
+    fn fr13_the_new_tab_window_type_turns_off_alone() {
+        assert_eq!(
+            feature_of("app_window.new_tab_type.browser_type").map(|feature| feature.name),
+            Some("new tab window type")
+        );
+        let mut build = json!({"app_window": {
+            "feature_impl": null,
+            "feature_outer": {"function": "0x1dfbb0", "browser_type": "0x10"},
+            "new_tab_type": {"browser_type": "0x10"},
+            "detach": "0xa408856",
+        }});
+        turn_off(&mut build, "new tab window type");
+        let part = &build["app_window"];
+        assert!(part["new_tab_type"].is_null());
+        assert_eq!(part["feature_outer"]["function"], "0x1dfbb0");
+        assert_eq!(part["detach"], "0xa408856");
+        // Turning the other window feature answers off leaves it.
+        let mut build = json!({"app_window": {
+            "feature_impl": "0x1e54e0",
+            "browser_type": "0x10",
+            "new_tab_type": {"browser_type": "0x10"},
+        }});
+        turn_off(&mut build, "window feature");
+        turn_off(&mut build, "window feature outer");
+        assert_eq!(build["app_window"]["new_tab_type"]["browser_type"], "0x10");
+        // It excuses no check: the new-tab checks hold for it as for the Impl.
+        let row = json!({"switched_off": [{"feature": "new tab window type"}]});
         assert!(excused_checks(&row).is_empty());
     }
 

@@ -39,6 +39,10 @@ pub(crate) enum Part {
     /// `SupportsWindowFeatureImpl`, which keeps a new tab in the app window's own tab strip, or
     /// `SupportsWindowFeature` on a build that keeps the Impl inside it.
     WindowFeature,
+    /// Where the window's `WindowFeatureController` keeps its browser type, for a build whose
+    /// new-tab command keeps the controller's answer inside it: the window then reads as a normal
+    /// one for the whole command.
+    NewTabType,
     /// `DetachTabAtForInsertion` and `InsertDetachedTabAt`, which move a tab between windows.
     TabMoves,
     /// `View::RequestFocus`, which gives a page of a split the keyboard.
@@ -51,6 +55,7 @@ impl Part {
         match name {
             "feature_impl" | "feature_len" | "kind" | "feature_titlebar" | "feature_tabstrip"
             | "feature_outer" | "outer_len" | "outer_kind" => Part::WindowFeature,
+            "new_tab_kind" => Part::NewTabType,
             "detach" | "insert" => Part::TabMoves,
             "request_focus" | "focus_slot" => Part::PageFocus,
             _ => Part::PageView,
@@ -61,7 +66,7 @@ impl Part {
     pub(crate) fn loss(self) -> &'static str {
         match self {
             Part::PageView => "no Rivet window opens",
-            Part::WindowFeature => {
+            Part::WindowFeature | Part::NewTabType => {
                 "a new tab of a Rivet window first opens in a normal browser window, which tab moves take back"
             }
             Part::TabMoves => {
@@ -105,16 +110,24 @@ pub(crate) fn parts_off(row: &AppWindow, wrong: &[&str]) -> Option<Vec<Part>> {
     {
         add(Part::WindowFeature);
     }
+    if row
+        .new_tab_type
+        .as_ref()
+        .is_some_and(|turn| turn.browser_type == 0)
+    {
+        add(Part::NewTabType);
+    }
     if row.detach.is_some() != row.insert.is_some() {
         add(Part::TabMoves);
     }
     Some(off)
 }
 
-/// The parts the row does not record at all.
+/// The parts the row does not record at all. A row with none of the three ways to keep a new tab
+/// in the app window records no window feature.
 pub(crate) fn parts_absent(row: &AppWindow) -> Vec<Part> {
     let mut absent = Vec::new();
-    if row.feature_impl.is_none() && row.feature_outer.is_none() {
+    if row.feature_impl.is_none() && row.feature_outer.is_none() && row.new_tab_type.is_none() {
         absent.push(Part::WindowFeature);
     }
     if row.detach.is_none() && row.insert.is_none() {
@@ -286,6 +299,7 @@ pub(crate) fn row_value(row: &AppWindow, name: &str) -> Option<usize> {
         "feature_outer" => row.feature_outer.as_ref().map(|outer| outer.function),
         "outer_len" => row.feature_outer.as_ref().map(|outer| outer.prologue.len()),
         "outer_kind" => row.feature_outer.as_ref().map(|outer| outer.browser_type),
+        "new_tab_kind" => row.new_tab_type.as_ref().map(|turn| turn.browser_type),
         "detach" => row.detach,
         "insert" => row.insert,
         "new" => Some(row.operator_new),
@@ -891,6 +905,214 @@ pub(crate) fn new_tab_ended() {
     ));
 }
 
+/// Where the controller keeps its browser type when the whole new-tab command turns it: only on a
+/// row with neither window feature function, so one way of answering is used at a time.
+pub(crate) fn whole_command_kind(
+    feature_impl: Option<usize>,
+    feature_outer: Option<usize>,
+    new_tab_kind: Option<usize>,
+) -> Option<usize> {
+    if feature_impl.is_some() || feature_outer.is_some() {
+        return None;
+    }
+    new_tab_kind.filter(|kind| *kind != 0)
+}
+
+/// Turns `controller` to a normal window's type until no new-tab command runs. Only one controller
+/// is turned at a time, so a command that runs inside another changes nothing.
+fn begin_turn(controller: usize, kind_at: usize) -> bool {
+    if TURNED
+        .compare_exchange(0, controller, Ordering::Relaxed, Ordering::Relaxed)
+        .is_err()
+    {
+        return false;
+    }
+    KIND_OFFSET.store(kind_at, Ordering::Relaxed);
+    // The controller belongs to the window the command runs for, on this thread.
+    unsafe {
+        *((controller + kind_at) as *mut i32) = TYPE_NORMAL;
+    }
+    true
+}
+
+/// Turns the controller of the Rivet window a new-tab command runs for, `target` being the browser
+/// the command was given, to a normal window's type for the whole command, on a build whose
+/// `chrome::NewTab` keeps the window feature answer inside it. The command's own question and the
+/// navigation that places the tab then keep the tab in this window. The type reads as an app
+/// window's again once the command ends, before layout asks. No other window is turned.
+pub(crate) unsafe fn turn_for_new_tab(target: *mut c_void) {
+    let Some(kind_at) = whole_command_kind(
+        recorded("feature_impl"),
+        recorded("feature_outer"),
+        recorded("new_tab_kind"),
+    ) else {
+        return;
+    };
+    if TURNED.load(Ordering::Relaxed) != 0 {
+        return;
+    }
+    let Some(controller) = rivet_controller(target as usize, kind_at) else {
+        return;
+    };
+    if begin_turn(controller, kind_at) {
+        crate::trace::trace(&format!(
+            "window feature: the controller {controller:#x} reads as a normal window for the new-tab command"
+        ));
+    }
+}
+
+/// What this process learned of where windows keep their controller.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Learning {
+    /// Not learned yet, after this many tries.
+    Waiting(u32),
+    Known(crate::chromium::feature_controller::ControllerPath),
+    /// Every try gave nothing, so new tabs keep the browser's own answer.
+    Refused,
+}
+
+static LEARNING: std::sync::Mutex<Learning> = std::sync::Mutex::new(Learning::Waiting(0));
+/// How many new-tab commands may try to learn the controller's path.
+const LEARN_TRIES: u32 = 5;
+
+/// The Rivet windows' browsers, each with the pointers its fullscreen controller may hold back
+/// and whether the new-tab command was given that browser. Where it was, the browser or the browser
+/// window interface the command took is held back; any other window is the command's only when its
+/// fullscreen controller holds `target` itself.
+unsafe fn rivet_browsers(base: usize, target: usize) -> Vec<(usize, [usize; 2], bool)> {
+    let past = crate::builds::get().tabs.new_tab_address;
+    let mut browsers: Vec<(usize, [usize; 2], bool)> = crate::frame::rivet_windows()
+        .into_iter()
+        .filter_map(|window| crate::features::tabs::browser(base, window))
+        .map(|holder| {
+            let holder = holder as usize;
+            let own = holder == target
+                || crate::features::tabs::browser_interface(holder, past) == target;
+            let backs = if own {
+                [holder, target]
+            } else {
+                [target, target]
+            };
+            (holder, backs, own)
+        })
+        .collect();
+    // The window the command names is tried first.
+    browsers.sort_by_key(|(_, _, own)| !*own);
+    browsers
+}
+
+/// Every browser window of the process but `except`, with the pointer its fullscreen controller
+/// holds back: `past` bytes from its browser, as in the window the controller was found in, since
+/// every window's browser is the same class.
+unsafe fn other_browsers(base: usize, except: usize, past: usize) -> Vec<(usize, [usize; 2])> {
+    crate::frame::browser_windows_of_process()
+        .into_iter()
+        .filter_map(|window| crate::features::tabs::browser(base, window))
+        .map(|holder| holder as usize)
+        .filter(|holder| *holder != except)
+        .map(|holder| {
+            let back = holder.wrapping_add(past);
+            (holder, [back, back])
+        })
+        .collect()
+}
+
+/// The controller of the Rivet window the new-tab command runs for, through the path learned once
+/// for the process. The first commands learn it from the window's live objects, and the path is
+/// used only once every other browser window holds a controller of its own at the same place.
+unsafe fn rivet_controller(target: usize, kind_at: usize) -> Option<usize> {
+    use crate::chromium::feature_controller::{self, Window, Words};
+    let base = crate::features::tabs::base()?;
+    let memory = feature_controller::Live;
+    let browsers = rivet_browsers(base, target);
+    fn window_of(each: &(usize, [usize; 2], bool), kind_at: usize) -> Window<'_> {
+        Window {
+            browser: each.0,
+            backs: &each.1,
+            kind_at,
+            kinds: &[TYPE_APP],
+        }
+    }
+    let state = *LEARNING.lock().unwrap_or_else(|error| error.into_inner());
+    let tries = match state {
+        Learning::Refused => return None,
+        Learning::Known(path) => {
+            return browsers
+                .iter()
+                .find_map(|each| feature_controller::at(&memory, path, &window_of(each, kind_at)));
+        }
+        Learning::Waiting(tries) => tries,
+    };
+    // Only the window the command names is searched when it is known. Otherwise a Rivet window is
+    // the command's only when its fullscreen controller holds the command's browser, and a command
+    // for a window that is not Rivet's finds none, which is no failed try.
+    let named = browsers.iter().any(|(_, _, own)| *own);
+    let mut tried = named;
+    let mut why = String::from("no Rivet window's browser is known");
+    for each in browsers.iter().filter(|(_, _, own)| *own || !named) {
+        match feature_controller::find(&memory, &window_of(each, kind_at)) {
+            Ok((path, controller)) => {
+                // Where the fullscreen controller holds the browser back, from the browser.
+                let past = memory
+                    .word(controller)
+                    .and_then(|fullscreen| memory.word(fullscreen))
+                    .map_or(0, |back| back.wrapping_sub(each.0));
+                match feature_controller::others_agree(
+                    &memory,
+                    path,
+                    kind_at,
+                    &other_browsers(base, each.0, past),
+                ) {
+                    Ok(()) => {
+                        *LEARNING.lock().unwrap_or_else(|error| error.into_inner()) =
+                            Learning::Known(path);
+                        crate::trace::trace(&format!(
+                            "window feature: the controller lies at {path:x?} of the browser, \
+                             confirmed by every other browser window"
+                        ));
+                        return Some(controller);
+                    }
+                    Err(browser) => {
+                        tried = true;
+                        why = format!(
+                            "the controller {controller:#x} lies at {path:x?}, but the browser \
+                             {browser:#x} holds none there"
+                        );
+                    }
+                }
+            }
+            Err(not) => {
+                tried |= not != feature_controller::Why::NoController;
+                why = not.to_string();
+            }
+        }
+    }
+    if !tried {
+        crate::trace::trace_changed(
+            "window feature controller",
+            "window feature: the new-tab command runs for a window that is not Rivet's",
+        );
+        return None;
+    }
+    let next = if tries + 1 >= LEARN_TRIES {
+        Learning::Refused
+    } else {
+        Learning::Waiting(tries + 1)
+    };
+    *LEARNING.lock().unwrap_or_else(|error| error.into_inner()) = next;
+    crate::trace::trace_changed(
+        "window feature controller",
+        &format!("window feature: the window's controller was not found: {why}"),
+    );
+    if next == Learning::Refused {
+        crate::trace::trace(&format!(
+            "window feature: no controller after {LEARN_TRIES} tries, so {}",
+            Part::NewTabType.loss()
+        ));
+    }
+    None
+}
+
 /// Installs the feature answer as soon as the browser module is loaded, before any window exists.
 pub(crate) fn start_early() {
     std::thread::spawn(|| unsafe {
@@ -936,10 +1158,16 @@ pub(crate) fn install_features() {
             &ORIGINAL_OUTER,
         ),
         _ => {
-            crate::trace::trace(&format!(
-                "app window features: no window feature answer, so {}",
-                Part::WindowFeature.loss()
-            ));
+            match recorded("new_tab_kind") {
+                Some(kind) => crate::trace::trace(&format!(
+                    "app window features: no window feature function, so a new-tab command turns \
+                     its window's browser type at {kind:#x} of the controller"
+                )),
+                None => crate::trace::trace(&format!(
+                    "app window features: no window feature answer, so {}",
+                    Part::WindowFeature.loss()
+                )),
+            }
             return;
         }
     };
@@ -1371,5 +1599,74 @@ mod tests {
         let brave = crate::builds::BRAVE_63.app_window.as_ref().unwrap();
         assert_eq!(row_value(brave, "feature_tabstrip"), Some(2));
         assert_eq!(row_value(brave, "feature_titlebar"), Some(1));
+    }
+
+    #[test]
+    fn fr13_a_new_tab_command_that_keeps_the_answer_inside_reads_its_window_as_a_normal_one() {
+        // Only a row with neither window feature function turns the type for the whole command.
+        assert_eq!(whole_command_kind(None, None, Some(0x10)), Some(0x10));
+        assert_eq!(whole_command_kind(Some(0x1E_54E0), None, Some(0x10)), None);
+        assert_eq!(whole_command_kind(None, Some(0x1D_FBB0), Some(0x10)), None);
+        assert_eq!(whole_command_kind(None, None, None), None);
+        assert_eq!(whole_command_kind(None, None, Some(0)), None);
+        // The controller reads as a normal window's while the command runs.
+        let mut controller = [0usize; 4];
+        let mut inner = [0usize; 4];
+        controller[2] = TYPE_APP as usize;
+        inner[2] = TYPE_APP as usize;
+        let at = controller.as_mut_ptr() as usize;
+        let inner_at = inner.as_mut_ptr() as usize;
+        let kind = |address: usize| unsafe { *((address + 0x10) as *const i32) };
+        assert!(begin_turn(at, 0x10));
+        assert_eq!(kind(at), TYPE_NORMAL);
+        // A command that runs inside it turns nothing more.
+        assert!(!begin_turn(inner_at, 0x10));
+        assert_eq!(kind(inner_at), TYPE_APP);
+        // Once no command runs, the window reads as the app window it is, and layout draws no tab
+        // strip.
+        new_tab_ended();
+        assert_eq!(kind(at), TYPE_APP);
+        assert_eq!(TURNED.load(Ordering::Relaxed), 0);
+    }
+
+    #[test]
+    fn nfr6_a_row_without_either_window_feature_function_turns_the_type_for_new_tabs() {
+        let row = chrome_part_with(|part| {
+            part["feature_impl"] = serde_json::Value::Null;
+            part["feature_impl_prologue"] = serde_json::json!("");
+            part["browser_type"] = serde_json::json!("0x0");
+            part["new_tab_type"] = serde_json::json!({"browser_type": "0x10"});
+        });
+        assert_eq!(parts_off(&row, &[]), Some(vec![]));
+        assert!(!parts_absent(&row).contains(&Part::WindowFeature));
+        assert_eq!(value_of(&row, &[], "new_tab_kind"), Some(0x10));
+        // It is a part of its own: it turns off alone, and another part that is off leaves it.
+        assert_eq!(value_of(&row, &[Part::NewTabType], "new_tab_kind"), None);
+        assert_eq!(
+            value_of(&row, &[Part::WindowFeature], "new_tab_kind"),
+            Some(0x10)
+        );
+        assert!(!Part::NewTabType.loss().is_empty());
+        // It calls no function of its own, so no start of it is compared with the module.
+        assert!(prologues(&row)
+            .iter()
+            .all(|(name, _, _)| Part::of(name) != Part::NewTabType));
+        // Without where the controller keeps the type, it is off.
+        let untyped = chrome_part_with(|part| {
+            part["feature_impl"] = serde_json::Value::Null;
+            part["new_tab_type"] = serde_json::json!({"browser_type": "0x0"});
+        });
+        assert_eq!(parts_off(&untyped, &[]), Some(vec![Part::NewTabType]));
+        // Every built-in row, Chrome, Edge and Brave among them, answers by its own functions.
+        for build in crate::builds::compiled() {
+            if let Some(part) = build.app_window.as_ref() {
+                assert!(
+                    part.new_tab_type.is_none(),
+                    "{} {:?}",
+                    build.browser,
+                    build.version
+                );
+            }
+        }
     }
 }
