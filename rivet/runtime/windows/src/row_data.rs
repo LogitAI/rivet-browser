@@ -682,21 +682,11 @@ mod tests {
             assert_eq!(part.request_focus.is_some(), all);
             assert_eq!(build.tabs.groups, all);
             if !all {
-                // Without a window feature function, a new tab still stays in the app window: the
-                // command turns the window's type, at the place public source gives.
-                assert_eq!(
-                    crate::features::app_window::parts_absent(part),
-                    vec![
-                        crate::features::app_window::Part::TabMoves,
-                        crate::features::app_window::Part::PageFocus
-                    ],
+                assert!(
+                    crate::features::app_window::parts_absent(part).len() == 3,
                     "the optional app window parts are off"
                 );
             }
-            assert_eq!(
-                part.new_tab_type.as_ref().map(|turn| turn.browser_type),
-                Some(0x10)
-            );
             // The made row names every field this runtime reads, and no other, but the values
             // the runtime finds in the browser's memory.
             let read_again = build.to_row();

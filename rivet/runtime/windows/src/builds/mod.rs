@@ -180,16 +180,6 @@ pub struct FeatureOuter {
 }
 
 row_struct! {
-/// Where `WindowFeatureController` keeps its browser type, for a build whose `chrome::NewTab` keeps
-/// the controller's answer inside it, so neither `SupportsWindowFeature` nor its Impl can answer.
-/// The window's controller is then found among its live objects, and reads as a normal window's for
-/// the whole new-tab command.
-pub struct NewTabType {
-    pub browser_type: usize,
-}
-}
-
-row_struct! {
 /// What a Rivet app window calls in Chromium: the window feature answer that keeps new tabs in the
 /// app window's own tab strip model, the tab moves into it, and the second `views::WebView` that
 /// shows a split or sidebar page. Every function is Chromium's. An address the build does not
@@ -206,9 +196,6 @@ pub struct AppWindow {
     /// `WindowFeatureController::SupportsWindowFeature(this, feature)`, for a build that keeps the
     /// Impl inside it and so has no Impl to answer. `None` where the Impl answers.
     pub feature_outer: Option<FeatureOuter>,
-    /// Where the window's controller keeps its browser type, for a build without either function
-    /// above. `None` where one of them answers.
-    pub new_tab_type: Option<NewTabType>,
     /// `TabStripModel::DetachTabAtForInsertion(this, out, index, reason)` and
     /// `TabStripModel::InsertDetachedTabAt(this, index, tab, flags, group)`.
     pub detach: Option<usize>,

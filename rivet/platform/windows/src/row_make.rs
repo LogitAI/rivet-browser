@@ -45,14 +45,11 @@ pub enum Set {
     Absent,
     /// An empty list.
     Empty,
-    /// A member offset that public source fixes for every build, written as the runtime reads one.
-    Offset(u64),
 }
 
 impl Set {
     fn value(self) -> Value {
         match self {
-            Set::Offset(offset) => address(offset),
             Set::True => json!(true),
             Set::False => json!(false),
             Set::Null => Value::Null,
@@ -400,14 +397,6 @@ pub const FIELDS: &[Field] = &[
         hook("app_window.feature_outer.function"),
     ),
     f("app_window.feature_outer.browser_type", V),
-    // Where `WindowFeatureController` keeps `browser_type_`, for a build whose `chrome::NewTab` keeps
-    // the controller's answer inside it. The controller has no virtual function and declares a
-    // `raw_ref` and a `raw_ptr` before it, so it lies at 0x10 on every build. The runtime finds the
-    // window's controller in its live objects, and takes it only where the type is there.
-    f(
-        "app_window.new_tab_type.browser_type",
-        set(Set::Offset(0x10)),
-    ),
     f("app_window.detach", A),
     f("app_window.detach_prologue", check("app_window.detach")),
     f("app_window.insert", A),
@@ -1363,35 +1352,6 @@ mod tests {
         let part = &made.row["build"]["app_window"];
         assert_eq!(part["feature_impl"], "0x4000000");
         assert!(part["feature_outer"].is_null());
-    }
-
-    #[test]
-    fn fr13_a_made_row_without_either_window_feature_function_turns_the_type_for_new_tabs() {
-        // As on a build whose `chrome::NewTab` keeps the window feature answer inside it: the finder
-        // found neither SupportsWindowFeature nor its Impl.
-        let made = assemble(&edge(), &window_values(), &Fake { no_hook: vec![] }).unwrap();
-        let part = &made.row["build"]["app_window"];
-        assert!(part["feature_impl"].is_null());
-        assert!(part["feature_outer"].is_null());
-        // Where the controller keeps its type is public source's, so it needs no description, and
-        // the new-tab command turns it.
-        assert_eq!(part["new_tab_type"], json!({"browser_type": "0x10"}));
-        assert!(!made.off.contains_key("new tab window type"));
-        let field = FIELDS
-            .iter()
-            .find(|field| field.path == "app_window.new_tab_type.browser_type")
-            .unwrap();
-        assert_eq!(field.kind, Kind::Setting(Set::Offset(0x10)));
-        // A row whose Impl answers carries it too, and the runtime leaves it unread there.
-        let mut found = window_values();
-        found
-            .values
-            .insert("app_window.feature_impl".into(), 0x0400_0000);
-        found.values.insert("app_window.browser_type".into(), 0x10);
-        let made = assemble(&edge(), &found, &Fake { no_hook: vec![] }).unwrap();
-        let part = &made.row["build"]["app_window"];
-        assert_eq!(part["feature_impl"], "0x4000000");
-        assert_eq!(part["new_tab_type"]["browser_type"], "0x10");
     }
 
     #[test]
