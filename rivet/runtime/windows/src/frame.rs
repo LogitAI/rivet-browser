@@ -1951,8 +1951,14 @@ unsafe fn appbar_action(window: HWND, hit: AppbarHit) {
             switch_space(window, index);
         }
         AppbarHit::NewSpace => {
+            // The new space starts in this space's browser and profile, and the settings card opens
+            // on it to name it and choose its colour, browser and profile. The window stays on its
+            // space meanwhile: a space of another browser opens another window, so that waits until
+            // the person picks the new space.
             if let Some(index) = with_spaces(window, |spaces| spaces.add()) {
-                switch_space(window, index);
+                crate::trace::trace(&format!("space: added {index}"));
+                update_appbar(window);
+                crate::features::settings::open_space(window, index);
             }
         }
         AppbarHit::Folder(id) => {

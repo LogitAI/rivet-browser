@@ -394,17 +394,33 @@ impl Spaces {
         self.list.len() < MAX_SPACES
     }
 
-    /// Adds an empty space after the others, and returns its index.
+    /// Adds an empty space after the others, and returns its index. It starts in the current
+    /// space's browser and profile, with a name and a colour no other space has.
     pub fn add(&mut self) -> Option<usize> {
         if !self.can_add() {
             return None;
         }
         let index = self.list.len();
+        let taken = |name: &str| {
+            self.list
+                .iter()
+                .any(|space| space.name.eq_ignore_ascii_case(name))
+        };
+        let name = (index + 1..)
+            .map(|n| format!("Space {n}"))
+            .find(|name| !taken(name))
+            .unwrap_or_default();
+        let tint = TINTS
+            .into_iter()
+            .find(|tint| self.list.iter().all(|space| space.tint != *tint))
+            .unwrap_or(TINTS[index]);
+        let from = &self.list[self.current];
+        let (browser, profile) = (from.browser, from.profile.clone());
         self.list.push(SpaceInfo {
-            name: format!("Space {}", index + 1),
-            tint: TINTS[index],
-            browser: BrowserKind::Chrome,
-            profile: "Default".into(),
+            name,
+            tint,
+            browser,
+            profile,
         });
         self.saved.push(Vec::new());
         Some(index)
@@ -1142,6 +1158,29 @@ mod tests {
         assert_eq!(rivet_profile_name(profiles, "D:\\Tests\\profiles\\run-1"), None);
         assert_eq!(rivet_profile_name(profiles, "C:\\Local\\Rivet\\profiles\\chrome"), None);
         assert_eq!(rivet_profile_name(profiles, ""), None);
+    }
+
+    #[test]
+    fn fr3_a_new_space_starts_with_the_current_spaces_browser_and_profile() {
+        let mut spaces = Spaces::fresh(Some(BrowserKind::Edge), Some("Lab".into()), None);
+        let index = spaces.add().unwrap();
+        assert_eq!(index, 1);
+        let added = &spaces.list()[1];
+        assert_eq!((added.browser, added.profile.as_str()), (BrowserKind::Edge, "Lab"));
+        assert_eq!((added.name.as_str(), added.tint), ("Space 2", TINTS[1]));
+        assert_eq!(spaces.current(), 0, "adding does not switch");
+        // From another current space, the new one takes that space's browser and profile.
+        let mut sample = Spaces::sample();
+        sample.switch_to(2, vec![tab("a", true)], "start");
+        let index = sample.add().unwrap();
+        assert_eq!(sample.list()[index].badge(), "Whale \u{b7} Personal");
+        // A name or colour another space already has is not given again.
+        let mut renamed = Spaces::fresh(None, None, None);
+        renamed.list[0].name = "space 2".into();
+        renamed.list[0].tint = TINTS[1];
+        renamed.add();
+        assert_eq!(renamed.list()[1].name, "Space 3");
+        assert_eq!(renamed.list()[1].tint, TINTS[0]);
     }
 
     #[test]

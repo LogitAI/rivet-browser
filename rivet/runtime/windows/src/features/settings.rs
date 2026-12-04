@@ -760,6 +760,33 @@ pub(crate) unsafe fn open(window: HWND) -> bool {
     made
 }
 
+/// Opens the card on space `space` with its name being typed, as for a space just made. Its
+/// colour, browser and profile rows sit right below the name.
+pub(crate) unsafe fn open_space(window: HWND, space: usize) -> bool {
+    if !open(window) {
+        return false;
+    }
+    let found = with_card(window, |card| {
+        let found = card
+            .values
+            .as_ref()
+            .is_some_and(|values| space < values.spaces.len());
+        if found {
+            card.space = space;
+            card.focus = Row::SpaceName;
+            card.generation += 1;
+        }
+        found
+    });
+    if found {
+        begin_edit(window, Row::SpaceName);
+    }
+    crate::trace::trace(&format!("settings: open on space {space}: {found}"));
+    trace_values(window);
+    crate::frame::update_appbar(window);
+    found
+}
+
 /// Closes the card. Text that is being typed and was not taken with Enter is dropped.
 pub(crate) unsafe fn close(window: HWND) {
     with_card(window, |card| {
@@ -1463,6 +1490,27 @@ mod tests {
         sole.browsers.clear();
         assert!(!enabled(&sole, 1, Row::SpaceBrowser));
         assert_eq!(shown(&sole, 1, Row::SpaceBrowser), "This browser");
+    }
+
+    #[test]
+    fn fr3_a_new_space_opens_on_its_name_with_colour_browser_and_profile_to_choose() {
+        // The appbar adds the space and leaves the window on its current one, so every row of
+        // the new space can be changed and the keyboard walks name, colour, browser and profile.
+        let mut v = values();
+        v.spaces
+            .push(space("Space 3", TINTS[2], BrowserKind::Chrome, "Work"));
+        for row in [
+            Row::SpaceName,
+            Row::SpaceColour,
+            Row::SpaceBrowser,
+            Row::SpaceProfile,
+        ] {
+            assert!(enabled(&v, 2, row), "{row:?}");
+        }
+        assert_eq!(next_row(&v, 2, Row::SpaceName, true), Row::SpaceColour);
+        assert_eq!(next_row(&v, 2, Row::SpaceColour, true), Row::SpaceBrowser);
+        assert_eq!(next_row(&v, 2, Row::SpaceBrowser, true), Row::SpaceProfile);
+        assert_eq!(shown(&v, 2, Row::SpaceName), "Space 3");
     }
 
     #[test]
