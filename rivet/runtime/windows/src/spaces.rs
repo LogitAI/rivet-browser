@@ -174,7 +174,11 @@ pub fn profile_dir(
         })
         .collect();
     let name = name.trim();
-    let name = if name.is_empty() { DEFAULT_PROFILE } else { name };
+    let name = if name.is_empty() {
+        DEFAULT_PROFILE
+    } else {
+        name
+    };
     rivet_core::paths::Layout::under(root)
         .profiles()
         .join(browser.key())
@@ -1155,8 +1159,14 @@ mod tests {
             rivet_profile_name(profiles, "c:/local/rivet/profiles/edge/작업"),
             Some("작업".into())
         );
-        assert_eq!(rivet_profile_name(profiles, "D:\\Tests\\profiles\\run-1"), None);
-        assert_eq!(rivet_profile_name(profiles, "C:\\Local\\Rivet\\profiles\\chrome"), None);
+        assert_eq!(
+            rivet_profile_name(profiles, "D:\\Tests\\profiles\\run-1"),
+            None
+        );
+        assert_eq!(
+            rivet_profile_name(profiles, "C:\\Local\\Rivet\\profiles\\chrome"),
+            None
+        );
         assert_eq!(rivet_profile_name(profiles, ""), None);
     }
 
@@ -1166,7 +1176,10 @@ mod tests {
         let index = spaces.add().unwrap();
         assert_eq!(index, 1);
         let added = &spaces.list()[1];
-        assert_eq!((added.browser, added.profile.as_str()), (BrowserKind::Edge, "Lab"));
+        assert_eq!(
+            (added.browser, added.profile.as_str()),
+            (BrowserKind::Edge, "Lab")
+        );
         assert_eq!((added.name.as_str(), added.tint), ("Space 2", TINTS[1]));
         assert_eq!(spaces.current(), 0, "adding does not switch");
         // From another current space, the new one takes that space's browser and profile.
