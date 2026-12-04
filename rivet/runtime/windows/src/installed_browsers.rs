@@ -166,23 +166,7 @@ fn process_profile() -> Option<String> {
 /// browser writes its own id again, before Rivet's replaces it. A window whose id says nothing of
 /// a profile keeps what was noted before.
 pub(crate) unsafe fn note_window_profile(window: HWND) {
-    let Some(browser) = current() else {
-        return;
-    };
-    let Some(app_id) = crate::taskbar::current_id(window as isize)
-        .filter(|id| !id.is_empty() && id != crate::taskbar::APP_ID)
-    else {
-        return;
-    };
-    let Some(folder) = user_data(browser) else {
-        return;
-    };
-    let candidates: Vec<String> = profiles(browser)
-        .into_iter()
-        .map(|profile| profile.directory)
-        .chain(process_profile())
-        .collect();
-    let Some(profile) = crate::spaces::profile_from_app_id(&app_id, &folder, &candidates) else {
+    let Some(profile) = read_window_profile(window) else {
         return;
     };
     let mut noted = window_profiles();
@@ -206,6 +190,21 @@ pub(crate) unsafe fn note_window_profile(window: HWND) {
         window as usize
     ));
     noted.push((window as isize, profile));
+}
+
+/// The profile folder Chromium's own taskbar id of `window` names, read now. `None` when the
+/// browser has not given the window its id yet or Rivet already replaced it.
+pub(crate) unsafe fn read_window_profile(window: HWND) -> Option<String> {
+    let browser = current()?;
+    let app_id = crate::taskbar::current_id(window as isize)
+        .filter(|id| !id.is_empty() && id != crate::taskbar::APP_ID)?;
+    let folder = user_data(browser)?;
+    let candidates: Vec<String> = profiles(browser)
+        .into_iter()
+        .map(|profile| profile.directory)
+        .chain(process_profile())
+        .collect();
+    crate::spaces::profile_from_app_id(&app_id, &folder, &candidates)
 }
 
 /// Removes the profile mark before the window is destroyed, as Windows asks of every property a

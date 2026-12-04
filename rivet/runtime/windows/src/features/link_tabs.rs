@@ -107,7 +107,22 @@ pub(crate) unsafe fn tick(window: HWND) {
         return;
     }
     let front = in_front(window, &rivet);
+    let own_profile = crate::installed_browsers::window_profile(window);
     for other in fresh {
+        // A window of another profile is that profile's own window, such as one a space of that
+        // profile opened. Its tabs belong to that profile and never move here.
+        let other_profile =
+            crate::installed_browsers::noted_profile(other as HWND).or_else(|| {
+                crate::installed_browsers::read_window_profile(other as HWND)
+            });
+        if let (Some(own), Some(theirs)) = (&own_profile, &other_profile) {
+            if !crate::spaces::same_profile(own, theirs) {
+                crate::trace::trace(&format!(
+                    "link tabs: window {other:#x} shows profile {theirs}, not {own}; left alone"
+                ));
+                continue;
+            }
+        }
         let urls: Vec<String> = crate::features::tabs::open_tabs(other as HWND)
             .unwrap_or_default()
             .into_iter()
