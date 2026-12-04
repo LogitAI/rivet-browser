@@ -57,6 +57,11 @@ namespace Rivet.Setup
                 ? Rgb(0x20, 0x1E, 0x20)
                 : Rgb(0xF2, 0xEE, 0xE5));
 
+            // The logo tile shares the paper colour, so its outline is what separates it.
+            window.Resources["LogoOutline"] = Frozen(dark
+                ? Argb(0x33, 0xFF, 0xFF, 0xFF)
+                : Argb(0x2E, 0x1F, 0x20, 0x24));
+
             window.Resources["ButtonBorder"] = Elevation(dark ? Argb(0x18, 0xFF, 0xFF, 0xFF) : Argb(0x0F, 0, 0, 0),
                                                          dark ? Argb(0x12, 0xFF, 0xFF, 0xFF) : Argb(0x29, 0, 0, 0));
             window.Resources["AccentBorder"] = Elevation(Argb(0x14, 0xFF, 0xFF, 0xFF),
