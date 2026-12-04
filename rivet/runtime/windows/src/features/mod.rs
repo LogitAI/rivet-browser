@@ -3,6 +3,7 @@
 pub(crate) mod activity;
 pub(crate) mod address_bar;
 pub(crate) mod app_window;
+pub(crate) mod browser_menu;
 pub(crate) mod bubble_anchor;
 pub(crate) mod command_bar;
 pub(crate) mod control;

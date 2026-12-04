@@ -60,6 +60,72 @@ pub fn dev_tools(milestone: u16) -> Option<(u32, u32)> {
         .map(|(_, _, inspect, console)| (*inspect, *console))
 }
 
+/// The commands of the browser's own menu that Rivet's browser menu runs, as Chromium names
+/// them in `chrome_command_ids.h`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct MenuIds {
+    /// `IDC_SHOW_HISTORY`, the command of Ctrl+H.
+    pub history: usize,
+    /// `IDC_SHOW_DOWNLOADS`, the command of Ctrl+J.
+    pub downloads: usize,
+    /// `IDC_SHOW_BOOKMARK_MANAGER`, the command of Ctrl+Shift+O.
+    pub bookmarks: usize,
+    /// `IDC_EXTENSIONS_SUBMENU_MANAGE_EXTENSIONS`, the browser menu's own entry for the extensions
+    /// page. The browser enables it in every window, where `IDC_MANAGE_EXTENSIONS` follows the
+    /// profile's extension policy.
+    pub extensions: usize,
+    /// `IDC_PRINT`, the command of Ctrl+P.
+    pub print: usize,
+    /// `IDC_FIND`, the command of Ctrl+F.
+    pub find: usize,
+    /// `IDC_ZOOM_MINUS` and `IDC_ZOOM_PLUS`, the two buttons of the browser menu's zoom row.
+    pub zoom_minus: usize,
+    pub zoom_plus: usize,
+    /// `IDC_DEV_TOOLS_TOGGLE`, the command of F12, which opens DevTools or closes them.
+    pub dev_tools: usize,
+    /// `IDC_OPTIONS`, the browser's settings page.
+    pub settings: usize,
+}
+
+/// The menu ids every read header gives. Each milestone below was read on its own, and a
+/// milestone gets this value only after its header was read.
+const MENU_IDS: MenuIds = MenuIds {
+    history: 40010,
+    downloads: 40012,
+    bookmarks: 40011,
+    extensions: 40268,
+    print: 35003,
+    find: 37000,
+    zoom_minus: 38003,
+    zoom_plus: 38001,
+    dev_tools: 40237,
+    settings: 40015,
+};
+
+/// The browser menu's command ids per Chromium milestone, with the branch the header was read at.
+/// Milestone 143 is the base of Samsung Internet 30.
+pub const BROWSER_MENU: &[(u16, u16, MenuIds)] = &[
+    (143, 7499, MENU_IDS),
+    (150, 7871, MENU_IDS),
+    (151, 7922, MENU_IDS),
+    (152, 7977, MENU_IDS),
+    (153, 8010, MENU_IDS),
+    (154, 8037, MENU_IDS),
+    (155, 8059, MENU_IDS),
+    (156, 8078, MENU_IDS),
+    (157, 8103, MENU_IDS),
+    (158, 8127, MENU_IDS),
+    (159, 8154, MENU_IDS),
+];
+
+/// The browser menu's command ids of a Chromium milestone.
+pub fn browser_menu(milestone: u16) -> Option<MenuIds> {
+    BROWSER_MENU
+        .iter()
+        .find(|(known, _, _)| *known == milestone)
+        .map(|(_, _, ids)| *ids)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -95,6 +161,41 @@ mod tests {
             if let Some(dev) = DEV_TOOLS.iter().find(|dev| dev.0 == *milestone) {
                 assert_eq!(dev.1, *branch, "{milestone}");
             }
+        }
+    }
+
+    #[test]
+    fn fr12_browser_menu_ids_come_from_chromium_command_ids() {
+        for milestone in (150..=159u16).chain([143]) {
+            let ids = browser_menu(milestone).unwrap_or_else(|| panic!("{milestone}"));
+            assert_eq!(
+                [
+                    ids.history,
+                    ids.downloads,
+                    ids.bookmarks,
+                    ids.extensions,
+                    ids.print,
+                    ids.find,
+                    ids.zoom_minus,
+                    ids.zoom_plus,
+                    ids.dev_tools,
+                    ids.settings,
+                ],
+                [40010, 40012, 40011, 40268, 35003, 37000, 38003, 38001, 40237, 40015],
+                "{milestone}"
+            );
+        }
+        // An unread milestone never borrows a neighbour's value.
+        for milestone in [142, 144, 149, 160] {
+            assert_eq!(browser_menu(milestone), None, "{milestone}");
+        }
+        // The same branches as the other tables, which were read from the same headers.
+        assert!(BROWSER_MENU
+            .windows(2)
+            .all(|pair| pair[0].0 < pair[1].0 && pair[0].1 < pair[1].1));
+        for (milestone, branch, _) in BROWSER_MENU {
+            let tab = NEW_TAB.iter().find(|tab| tab.0 == *milestone);
+            assert_eq!(tab.map(|tab| tab.1), Some(*branch), "{milestone}");
         }
     }
 }

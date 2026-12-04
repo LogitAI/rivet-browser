@@ -797,6 +797,10 @@ fn set_caption_hover(window: HWND, button: Option<crate::features::address_bar::
 /// anywhere.
 unsafe fn row_hit(window: HWND, point: POINT) -> Option<RowHit> {
     use crate::features::split::{row_buttons, RowButton, ROW_HEIGHT};
+    // The browser menu button lies on the row under the caption buttons and takes its own clicks.
+    if crate::browser_menu_window::button_at(window, point) {
+        return None;
+    }
     let factor = layout_dpi(window) as f32 / 96.0;
     let (x, y) = (point.x as f32 / factor, point.y as f32 / factor);
     for (index, pane) in crate::features::split::panes(window).iter().enumerate() {
@@ -809,10 +813,14 @@ unsafe fn row_hit(window: HWND, point: POINT) -> Option<RowHit> {
             continue;
         }
         let local = x - pane.x as f32;
-        let button = row_buttons(pane.width as f32, pane.first, pane.caption)
-            .into_iter()
-            .find(|(_button, left, width)| local >= *left && local < left + width)
-            .map(|(button, _, _)| button);
+        let button = row_buttons(
+            pane.width as f32,
+            pane.first,
+            crate::features::split::trailing_room(pane.caption),
+        )
+        .into_iter()
+        .find(|(_button, left, width)| local >= *left && local < left + width)
+        .map(|(button, _, _)| button);
         return match (button, pane.active) {
             (Some(button), _) => Some((index, button)),
             (None, false) => Some((index, RowButton::Address)),
@@ -1675,7 +1683,7 @@ unsafe fn install_keyboard_hook() {
     });
 }
 
-fn menu_open(window: HWND) -> bool {
+pub(crate) fn menu_open(window: HWND) -> bool {
     open_menu_kind(window).is_some()
 }
 
@@ -2666,7 +2674,7 @@ pub(crate) unsafe fn attached_window(window: HWND) -> bool {
     APPBARS.with(|appbars| appbars.borrow().contains_key(&(window as isize)))
 }
 
-unsafe fn framed(window: HWND) -> bool {
+pub(crate) unsafe fn framed(window: HWND) -> bool {
     // Chromium removes the sizing frame for fullscreen and restores it when leaving.
     GetWindowLongPtrW(window, GWL_STYLE) as u32 & WS_THICKFRAME != 0 && IsIconic(window) == 0
 }
@@ -3131,6 +3139,11 @@ unsafe fn tick_needs_draw(window: HWND) -> bool {
     } else {
         crate::features::settings::view(window)
     };
+    let browser_menu = if crate::browser_menu_window::busy() {
+        None
+    } else {
+        crate::browser_menu_window::view(window)
+    };
     let spaces = with_spaces(window, |spaces| (spaces.list().to_vec(), spaces.current()));
     let signature = crate::features::tick_gate::signature(&[
         &(client.right, client.bottom, layout_dpi(window), visible),
@@ -3141,6 +3154,7 @@ unsafe fn tick_needs_draw(window: HWND) -> bool {
         &address,
         &command,
         &card,
+        &browser_menu,
         &crate::features::link_preview::view(window),
         &crate::features::link_rules::view(window),
         &crate::dev_bar::view(window),
@@ -3344,6 +3358,16 @@ pub(crate) unsafe fn update_appbar(window: HWND) {
                     log(&format!(
                         "rivet: could not draw the Rivet settings: {error}"
                     ));
+                }
+            }
+            if !crate::browser_menu_window::busy() {
+                let menu = if visible {
+                    crate::browser_menu_window::view(window)
+                } else {
+                    None
+                };
+                if let Err(error) = appbar.update_browser_menu(menu.as_ref(), dpi) {
+                    log(&format!("rivet: could not draw the browser menu: {error}"));
                 }
             }
             let bar = if visible {
@@ -3653,6 +3677,11 @@ unsafe fn hit_test(window: HWND, lparam: LPARAM) -> StripHit {
     if floating_at(window, point) || toggle_at(window, point).is_some() {
         return StripHit::Appbar;
     }
+    // The browser menu button is Rivet's, at the place it is painted, though it lies in the band
+    // between the address and the caption buttons that otherwise moves the window.
+    if crate::browser_menu_window::button_at(window, point) {
+        return StripHit::Client;
+    }
     let layout = layout_of(window);
     let dpi = layout_dpi(window);
     let border = if IsZoomed(window) != 0 {
@@ -3829,6 +3858,10 @@ unsafe fn handle(window: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> 
     // The command bar's scrim and the link preview's header lie over the pages, so they take the
     // pointer and the keyboard before the pages do.
     if attached(window) {
+        // The open browser menu lies over everything else of the window and holds the pointer.
+        if let Some(result) = crate::browser_menu_window::message(window, message, wparam, lparam) {
+            return result;
+        }
         if let Some(result) = crate::features::settings::message(window, message, wparam, lparam) {
             return result;
         }
@@ -4353,6 +4386,7 @@ unsafe fn handle(window: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> 
             crate::features::address_bar::forget(window);
             crate::features::command_bar::forget(window);
             crate::features::settings::forget(window);
+            crate::browser_menu_window::forget(window);
             crate::features::link_rules::forget(window);
             crate::features::link_preview::forget(window);
             crate::features::page_links::forget(window);
