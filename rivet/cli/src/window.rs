@@ -559,6 +559,26 @@ struct App {
     caret_on: bool,
     tracking: bool,
     visible: usize,
+    /// Set while the chosen browser is prepared and started on another thread. The window keeps
+    /// drawing and answering, and takes no other choice until that ends.
+    busy: bool,
+}
+
+/// Posted to the setup window when starting the chosen browser has ended. Its `LPARAM` is a
+/// `Box<Result<(), String>>` with the outcome.
+const STARTED: u32 = WM_APP + 1;
+
+/// Saves the choice and starts it on a thread of its own, then hands the outcome to `done`.
+/// Preparing a build new to Rivet takes up to a minute, and a window whose thread does that stops
+/// answering, so Windows marks it as not responding.
+pub(crate) fn start_in_background<F>(
+    saved: Saved,
+    start: F,
+    done: impl FnOnce(Result<(), String>) + Send + 'static,
+) where
+    F: FnOnce(&Saved) -> Result<(), String> + Send + 'static,
+{
+    std::thread::spawn(move || done(start(&saved)));
 }
 
 impl App {
@@ -1152,16 +1172,37 @@ impl App {
                 return;
             }
         };
-        // Preparing a build that is new to Rivet takes up to a minute. The window says so first,
-        // in its message line, and is drawn at once because the work keeps this thread.
+        if self.busy {
+            return;
+        }
+        // Preparing a build that is new to Rivet takes up to a minute. The window says so in its
+        // message line and keeps answering while another thread does the work.
         if let Some(note) = launch::wait_note(&saved.browser) {
             self.model.error = Some(note);
-            self.paint();
         }
-        let outcome = config::data_root().and_then(|root| {
-            config::save(&root, &saved)?;
-            launch::start(&saved, &root)
-        });
+        self.busy = true;
+        self.repaint();
+        let window = self.window as isize;
+        start_in_background(
+            saved,
+            |saved| {
+                config::data_root().and_then(|root| {
+                    config::save(&root, saved)?;
+                    launch::start(saved, &root)
+                })
+            },
+            move |outcome| unsafe {
+                let outcome = Box::into_raw(Box::new(outcome));
+                if PostMessageW(window as HWND, STARTED, 0, outcome as LPARAM) == 0 {
+                    // The window is gone: nobody waits for the outcome.
+                    drop(Box::from_raw(outcome));
+                }
+            },
+        );
+    }
+
+    unsafe fn started(&mut self, outcome: Result<(), String>) {
+        self.busy = false;
         match outcome {
             Ok(()) => {
                 DestroyWindow(self.window);
@@ -1174,6 +1215,9 @@ impl App {
     }
 
     unsafe fn activate(&mut self, hit: Hit) {
+        if self.busy {
+            return;
+        }
         match hit {
             Hit::Close => {
                 DestroyWindow(self.window);
@@ -1224,6 +1268,12 @@ unsafe extern "system" fn window_proc(
     };
     match message {
         WM_ERASEBKGND => 1,
+        WM_CLOSE if app.busy => 0,
+        STARTED => {
+            let outcome = *Box::from_raw(lparam as *mut Result<(), String>);
+            app.started(outcome);
+            0
+        }
         WM_PAINT => {
             let mut paint: PAINTSTRUCT = std::mem::zeroed();
             BeginPaint(window, &mut paint);
@@ -1349,7 +1399,7 @@ unsafe extern "system" fn window_proc(
         WM_KEYDOWN => {
             match wparam as u16 {
                 VK_RETURN => app.finish(),
-                VK_ESCAPE => {
+                VK_ESCAPE if !app.busy => {
                     DestroyWindow(window);
                 }
                 VK_UP | VK_DOWN if GetKeyState(VK_CONTROL as i32) >= 0 => {
@@ -1530,6 +1580,7 @@ fn show(model: Model) -> Result<(), String> {
             caret_on: true,
             tracking: false,
             visible,
+            busy: false,
         });
         let pointer = Box::into_raw(boxed);
         SetWindowLongPtrW(window, GWLP_USERDATA, pointer as isize);
@@ -1621,4 +1672,37 @@ pub fn show_error(text: &str) {
             MB_OK | MB_ICONERROR,
         )
     };
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::mpsc;
+    use std::time::Duration;
+
+    #[test]
+    fn nfr6_setup_window_answers_while_a_row_is_made() {
+        let saved = Saved {
+            browser: PathBuf::from("chrome.exe"),
+            profile: "Default".to_string(),
+            credentials: rivet_core::CredentialProvider::ALL[0],
+        };
+        let (release, wait) = mpsc::channel::<()>();
+        let (send, outcome) = mpsc::channel();
+        let caller = std::thread::current().id();
+        start_in_background(
+            saved,
+            move |_| {
+                wait.recv().map_err(|error| error.to_string())?;
+                Err("made".to_string())
+            },
+            move |result| send.send((result, std::thread::current().id())).unwrap(),
+        );
+        // The window's thread is back before the slow start ends.
+        assert!(outcome.recv_timeout(Duration::from_millis(50)).is_err());
+        release.send(()).unwrap();
+        let (result, thread) = outcome.recv_timeout(Duration::from_secs(5)).unwrap();
+        assert_eq!(result, Err("made".to_string()));
+        assert_ne!(thread, caller);
+    }
 }
