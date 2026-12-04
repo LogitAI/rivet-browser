@@ -91,7 +91,8 @@ pub struct SpaceInfo {
     pub name: String,
     pub tint: u32,
     pub browser: BrowserKind,
-    /// The profile's name, such as `Work`.
+    /// The browser's own profile the space opens, by its folder in the browser's user data, such
+    /// as `Default` or `Profile 2`.
     pub profile: String,
 }
 
@@ -102,12 +103,18 @@ impl SpaceInfo {
         self.badge_in(None)
     }
 
+    #[cfg(test)]
     /// The badge in a window of a browser no space can be based on, which shows every space itself.
     pub fn badge_in(&self, sole_browser: Option<&str>) -> String {
+        self.badge_named(sole_browser, &self.profile)
+    }
+
+    /// The badge with `profile_name`, the name the browser shows for the space's profile folder.
+    pub fn badge_named(&self, sole_browser: Option<&str>, profile_name: &str) -> String {
         format!(
             "{} \u{b7} {}",
             sole_browser.unwrap_or(self.browser.label()),
-            self.profile
+            profile_name
         )
     }
 
@@ -137,12 +144,16 @@ pub fn start_pages_stale(urls: &[&str], start: &str) -> bool {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct HandOver {
     pub browser: BrowserKind,
+    /// The other browser's own user data folder.
     pub user_data_dir: std::path::PathBuf,
+    /// The space's profile folder inside it.
+    pub profile_directory: String,
 }
 
 /// Whether showing `target` needs another browser than `current`, the browser of this window.
 /// A window whose browser is not one a space can be based on (`None`) never hands over. Spaces of
-/// the same browser switch inside the window.
+/// the same browser switch inside the window. `data_root` is the folder the `paths` module puts
+/// every browser's user data folder below.
 #[cfg_attr(not(windows), allow(dead_code))]
 pub fn hand_over(
     target: &SpaceInfo,
@@ -150,39 +161,26 @@ pub fn hand_over(
     data_root: &std::path::Path,
 ) -> Option<HandOver> {
     let current = current?;
-    (target.browser != current).then(|| HandOver {
+    if target.browser == current {
+        return None;
+    }
+    Some(HandOver {
         browser: target.browser,
-        user_data_dir: profile_dir(data_root, target.browser, &target.profile),
+        user_data_dir: rivet_core::paths::browser_user_data_under(data_root, target.browser.key())?,
+        profile_directory: profile_directory(&target.profile),
     })
 }
 
-/// The profile folder Rivet keeps for a browser's profile: `<root>\Rivet\profiles\<browser>\<name>`.
+/// The profile folder a space's profile names, or the first profile for one that is not a plain
+/// folder name, so a profile can never point outside the browser's user data folder.
 #[cfg_attr(not(windows), allow(dead_code))]
-pub fn profile_dir(
-    root: &std::path::Path,
-    browser: BrowserKind,
-    profile: &str,
-) -> std::path::PathBuf {
-    let name: String = profile
-        .chars()
-        .map(|c| {
-            if c.is_alphanumeric() || matches!(c, '-' | '_' | ' ') {
-                c
-            } else {
-                '_'
-            }
-        })
-        .collect();
-    let name = name.trim();
-    let name = if name.is_empty() {
-        DEFAULT_PROFILE
+pub fn profile_directory(profile: &str) -> String {
+    let profile = profile.trim();
+    if rivet_core::browser_profiles::is_profile_directory(profile) {
+        profile.to_owned()
     } else {
-        name
-    };
-    rivet_core::paths::Layout::under(root)
-        .profiles()
-        .join(browser.key())
-        .join(name)
+        DEFAULT_PROFILE.to_owned()
+    }
 }
 
 /// The arguments of `rivet session start` for a hand-over.
@@ -196,6 +194,8 @@ pub fn start_arguments(
     arguments.push(browser.to_string_lossy().into_owned());
     arguments.push("--user-data-dir".into());
     arguments.push(hand_over.user_data_dir.to_string_lossy().into_owned());
+    arguments.push("--profile-directory".into());
+    arguments.push(hand_over.profile_directory.clone());
     if let Some(runtime) = runtime {
         arguments.push("--runtime".into());
         arguments.push(runtime.to_string_lossy().into_owned());
@@ -220,18 +220,6 @@ pub fn show_for(running: bool) -> Show {
     } else {
         Show::Start
     }
-}
-
-/// Whether a profile folder name read from a window is the folder asked for. Slash direction,
-/// trailing separators and letter case do not matter on Windows.
-pub fn same_directory(a: &str, b: &str) -> bool {
-    let normal = |text: &str| {
-        text.trim()
-            .trim_end_matches(['\\', '/'])
-            .replace('/', "\\")
-            .to_lowercase()
-    };
-    !normal(a).is_empty() && normal(a) == normal(b)
 }
 
 /// A top-level window of a browser process.
@@ -264,13 +252,13 @@ pub const MAX_SPACES: usize = 6;
 
 pub const TINTS: [u32; MAX_SPACES] = [0xd08a52, 0x5b8bab, 0xc0577f, 0x6a9f58, 0x8a6fc4, 0xc9a227];
 
-/// The profile a space opens in when nothing chose another, as the setup names it.
-pub const DEFAULT_PROFILE: &str = "Default";
+/// The profile a space opens in when nothing chose another: the browser's first profile folder.
+pub const DEFAULT_PROFILE: &str = rivet_core::browser_profiles::FIRST_PROFILE;
 
 /// The longest space name, in characters.
 pub const MAX_NAME: usize = 32;
 
-/// What the setup saved: the browser it opens and the Rivet profile it opens it in.
+/// What the setup saved: the browser it opens and the folder of the browser's profile it opens.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SetupChoice {
     /// `None` for a browser no space can be based on.
@@ -294,20 +282,6 @@ pub fn setup_choice(text: &str) -> Option<SetupChoice> {
     Some(SetupChoice { browser, profile })
 }
 
-/// The Rivet profile a window runs: the name of its `--user-data-dir` when that folder is one of
-/// Rivet's own profiles, `<profiles>\<browser>\<name>`. A browser started on any other folder has
-/// no Rivet profile name.
-pub fn rivet_profile_name(profiles: &str, user_data_dir: &str) -> Option<String> {
-    let dir = user_data_dir
-        .trim()
-        .trim_end_matches(['\\', '/'])
-        .replace('/', "\\");
-    let (parent, name) = dir.rsplit_once('\\')?;
-    let (browsers, browser) = parent.rsplit_once('\\')?;
-    (!name.trim().is_empty() && !browser.is_empty() && same_directory(browsers, profiles))
-        .then(|| name.to_owned())
-}
-
 #[derive(Clone, Debug)]
 pub struct Spaces {
     list: Vec<SpaceInfo>,
@@ -319,7 +293,7 @@ pub struct Spaces {
 impl Spaces {
     /// The spaces of a window that has none saved: one space, in the first colour, named after
     /// its profile. There are no sample spaces. The window shows this space, so the window's own
-    /// browser and Rivet profile come first; the setup's choice fills in what the window cannot
+    /// browser and profile folder come first; the setup's choice fills in what the window cannot
     /// say, which is the same choice for a window the setup opened.
     pub fn fresh(
         window: Option<BrowserKind>,
@@ -1133,7 +1107,7 @@ mod tests {
         assert_eq!(spaces.list().len(), 1);
         assert_eq!(spaces.list()[0].badge(), "Whale \u{b7} Work");
         assert_eq!(spaces.list()[0].name, "Work");
-        // Without a setup and a Rivet profile folder the space is Chrome's default profile.
+        // Without a setup and a profile folder the space is Chrome's first profile.
         let bare = Spaces::fresh(None, None, None);
         assert_eq!(bare.list()[0].badge(), "Chrome \u{b7} Default");
         // A long profile name gives a name the settings card takes.
@@ -1149,25 +1123,11 @@ mod tests {
     }
 
     #[test]
-    fn fr3_the_window_profile_is_the_rivet_profile_folder_it_runs() {
-        let profiles = "C:\\Local\\Rivet\\profiles";
-        assert_eq!(
-            rivet_profile_name(profiles, "C:\\Local\\Rivet\\profiles\\chrome\\Work\\"),
-            Some("Work".into())
-        );
-        assert_eq!(
-            rivet_profile_name(profiles, "c:/local/rivet/profiles/edge/작업"),
-            Some("작업".into())
-        );
-        assert_eq!(
-            rivet_profile_name(profiles, "D:\\Tests\\profiles\\run-1"),
-            None
-        );
-        assert_eq!(
-            rivet_profile_name(profiles, "C:\\Local\\Rivet\\profiles\\chrome"),
-            None
-        );
-        assert_eq!(rivet_profile_name(profiles, ""), None);
+    fn fr3_a_space_names_its_profile_by_the_browsers_profile_folder() {
+        assert_eq!(profile_directory("Profile 2"), "Profile 2");
+        assert_eq!(profile_directory(" Default "), "Default");
+        assert_eq!(profile_directory("..\\..\\evil:*"), DEFAULT_PROFILE);
+        assert_eq!(profile_directory(""), DEFAULT_PROFILE);
     }
 
     #[test]
@@ -1580,33 +1540,36 @@ mod tests {
     fn fr3_a_space_of_another_browser_hands_over_with_its_own_profile_folder() {
         let spaces = Spaces::sample();
         let root = std::path::Path::new("D:\\Data");
+        let own = |key: &str| rivet_core::paths::browser_user_data_under(root, key).unwrap();
         let current = Some(BrowserKind::Chrome);
         assert_eq!(hand_over(&spaces.list()[0], current, root), None);
         let edge = hand_over(&spaces.list()[1], current, root).unwrap();
         assert_eq!(edge.browser, BrowserKind::Edge);
         assert_eq!(
-            edge.user_data_dir,
-            std::path::Path::new("D:\\Data\\Rivet\\profiles\\edge\\Lab")
+            (edge.user_data_dir.clone(), edge.profile_directory.as_str()),
+            (own("edge"), "Lab"),
+            "the browser's own user data folder and the space's profile folder in it"
         );
         let whale = hand_over(&spaces.list()[2], current, root).unwrap();
-        assert_eq!(
-            whale.user_data_dir,
-            std::path::Path::new("D:\\Data\\Rivet\\profiles\\whale\\Personal")
-        );
+        assert_eq!(whale.user_data_dir, own("whale"));
         let brave = SpaceInfo {
             name: "Lab".into(),
             tint: 0,
             browser: BrowserKind::Brave,
-            profile: "Test".into(),
+            profile: "Profile 3".into(),
         };
         let brave = hand_over(&brave, current, root).unwrap();
         assert_eq!(
             (brave.browser, BrowserKind::from_key("brave")),
             (BrowserKind::Brave, Some(BrowserKind::Brave))
         );
-        assert!(brave
-            .user_data_dir
-            .ends_with(std::path::Path::new("brave").join("Test")));
+        assert_eq!(
+            (
+                brave.user_data_dir.clone(),
+                brave.profile_directory.as_str()
+            ),
+            (own("brave"), "Profile 3")
+        );
         // From an Edge window the Research space stays, and the Chrome one hands back.
         assert_eq!(
             hand_over(&spaces.list()[1], Some(BrowserKind::Edge), root),
@@ -1621,22 +1584,22 @@ mod tests {
     #[test]
     fn fr3_profile_names_cannot_leave_the_profile_folder() {
         let root = std::path::Path::new("D:\\Data");
-        let dir = profile_dir(root, BrowserKind::Edge, "..\\..\\evil:*");
-        assert!(dir.starts_with("D:\\Data\\Rivet\\profiles\\edge"));
-        assert_eq!(
-            dir.components().count(),
-            std::path::Path::new("D:\\Data\\Rivet\\profiles\\edge\\x")
-                .components()
-                .count()
-        );
-        assert!(profile_dir(root, BrowserKind::Edge, "  ").ends_with("Default"));
+        let space = SpaceInfo {
+            name: "Evil".into(),
+            tint: 0,
+            browser: BrowserKind::Edge,
+            profile: "..\\..\\evil:*".into(),
+        };
+        let edge = hand_over(&space, Some(BrowserKind::Chrome), root).unwrap();
+        assert_eq!(edge.profile_directory, DEFAULT_PROFILE);
     }
 
     #[test]
     fn fr3_hand_over_starts_the_session_through_the_launcher_with_profile_and_runtime() {
         let hand = HandOver {
             browser: BrowserKind::Edge,
-            user_data_dir: "D:\\P\\edge\\Lab".into(),
+            user_data_dir: "D:\\P\\edge".into(),
+            profile_directory: "Profile 2".into(),
         };
         let args = start_arguments(
             &hand,
@@ -1652,7 +1615,9 @@ mod tests {
                 "--browser",
                 "C:\\Edge\\msedge.exe",
                 "--user-data-dir",
-                "D:\\P\\edge\\Lab",
+                "D:\\P\\edge",
+                "--profile-directory",
+                "Profile 2",
                 "--runtime",
                 "D:\\R\\rivet_runtime_windows.dll",
                 "--url",
@@ -1669,19 +1634,6 @@ mod tests {
     fn fr3_a_running_window_of_the_profile_is_brought_forward_instead_of_starting_again() {
         assert_eq!(show_for(true), Show::BringForward);
         assert_eq!(show_for(false), Show::Start);
-    }
-
-    #[test]
-    fn fr3_a_running_profile_is_found_by_its_folder_whatever_the_spelling() {
-        assert!(same_directory(
-            r"D:/Data/Rivet/profiles/edge/Lab/",
-            r"d:\data\rivet\profiles\edge\lab"
-        ));
-        assert!(!same_directory(
-            r"D:\Data\Rivet\edge\Lab",
-            r"D:\Data\Rivet\edge\Other"
-        ));
-        assert!(!same_directory("", ""));
     }
 
     #[test]

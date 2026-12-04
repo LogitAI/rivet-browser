@@ -1797,7 +1797,7 @@ function New-LinkRoot($Name, [string]$Mode, [string]$ExePath) {
   Remove-Item -Recurse -Force $root -ErrorAction SilentlyContinue
   $config = Join-Path $root 'Rivet\config'
   New-Item -ItemType Directory -Force $config | Out-Null
-  $setup = @{ version = 1; browser = $ExePath; profile = 'Link' } | ConvertTo-Json -Compress
+  $setup = @{ version = 2; browser = $ExePath; profile = 'Default'; profile_name = 'Link' } | ConvertTo-Json -Compress
   [IO.File]::WriteAllText((Join-Path $config 'setup.json'), $setup)
   # The signed table the run applied, which a candidate row of the rows workflow is in.
   if ($env:RIVET_DATA_ROOT) {
@@ -1810,6 +1810,21 @@ function New-LinkRoot($Name, [string]$Mode, [string]$ExePath) {
   }
   Add-HeldBrowsers $root
   $root
+}
+
+# The browser's own user data folder below `$Root`, where Rivet's paths module puts it while
+# RIVET_DATA_ROOT names `$Root`, so a test never reaches the person's own profiles.
+function Get-OwnUserData([string]$Root, [string]$ExeName) {
+  $parts = switch ($ExeName.ToLowerInvariant()) {
+    'chrome.exe' { 'Google\Chrome' }
+    'msedge.exe' { 'Microsoft\Edge' }
+    'brave.exe' { 'BraveSoftware\Brave-Browser' }
+    'whale.exe' { 'Naver\Naver Whale' }
+    'samsunginternet.exe' { 'Samsung\Samsung Internet' }
+    default { $null }
+  }
+  if (-not $parts) { return $null }
+  Join-Path $Root "$parts\User Data"
 }
 
 # Runs the launcher for one link with `$Root` in place of the local application data folder for
@@ -1852,16 +1867,18 @@ function Invoke-OpenLink($Name, $shots, [string]$Mode) {
       if (-not (Send-Flag $ctx 'rivet-tab.txt' 'list')) { return @('NOT_DRIVEN', $null, 'list was not taken') }
       $urls = @(Get-TabUrls)
       $shot = Get-Capture $ctx (Join-Path $shots "$feature.png")
-      $fresh = @(Get-ProcessList $exeName | Where-Object { $_.CommandLine -like "*$root\Rivet\profiles*" })
+      $own = Get-OwnUserData $root $exeName
+      $fresh = @(Get-ProcessList $exeName | Where-Object { $own -and $_.CommandLine -like "*$own*" })
       if ($fresh.Count) { return @('FAIL', $shot.Path, 'the launcher started another window instead of using the running one') }
       if ($code -ne 0) { return @('FAIL', $shot.Path, "the launcher exited $code") }
       if (-not ($urls | Where-Object { $_ -match [regex]::Escape($link) })) { return @('FAIL', $shot.Path, "the link is not a tab of the running window: $($urls -join ' ')") }
       return @('PASS', $shot.Path, "the running window took the link as a tab: $($urls.Count) tabs")
     }
-    # No Rivet window: the launcher starts the saved session. Its profile folder is where the
-    # setup names it, so the trace and debug switches can be put there before the launch.
-    $key = switch ($exeName) { 'msedge.exe' { 'edge' } 'samsunginternet.exe' { 'samsung' } default { [IO.Path]::GetFileNameWithoutExtension($exeName).ToLowerInvariant() } }
-    $started = Join-Path $root "Rivet\profiles\$key\Link"
+    # No Rivet window: the launcher starts the saved session on the browser's own user data folder,
+    # which lies below the run's root, so the trace and debug switches can be put there before
+    # the launch.
+    $started = Get-OwnUserData $root $exeName
+    if (-not $started) { return @('NOT_DRIVEN', $null, "Rivet does not know where $exeName keeps its profiles") }
     $script:flagDir = Join-Path $started 'rivet-debug'
     New-Item -ItemType Directory -Force $script:flagDir | Out-Null
     $script:logFile = Join-Path $script:flagDir 'rivet-vertical-tabs.log'

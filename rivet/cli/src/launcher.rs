@@ -2,7 +2,7 @@
 
 //! The Rivet launcher for people who start Rivet without a terminal.
 //!
-//! The first run shows the setup window. Every later run opens the saved browser and Rivet profile
+//! The first run shows the setup window. Every later run opens the saved browser and its profile
 //! at once, through `rivet session start`, so the graphical and CLI entry points share one path.
 //! When Windows runs it for a link from another app (`--open-link <address>`), the link goes to a
 //! Rivet window, which opens it by its link rules.

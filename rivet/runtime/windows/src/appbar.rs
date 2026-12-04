@@ -2014,7 +2014,8 @@ impl Canvas<'_> {
             INK,
             false,
         )?;
-        let badge_text = space.badge_in(crate::installed_browsers::sole_label());
+        let profile_name = crate::installed_browsers::profile_name(space.browser, &space.profile);
+        let badge_text = space.badge_named(crate::installed_browsers::sole_label(), &profile_name);
         let badge_width = 26.0 + 6.0 * badge_text.chars().count() as f32;
         let badge = rect(w - 8.0 - 8.0 - badge_width, 111.0, badge_width, 20.0);
         self.fill_rounded(badge, 6.0, rgba(WHITE, 0.5))?;
@@ -2264,7 +2265,13 @@ impl Canvas<'_> {
                         self.text(
                             META,
                             rect(left + 30.0, y + 23.0, inner - 44.0, 17.0),
-                            &info.badge_in(crate::installed_browsers::sole_label()),
+                            &info.badge_named(
+                                crate::installed_browsers::sole_label(),
+                                &crate::installed_browsers::profile_name(
+                                    info.browser,
+                                    &info.profile,
+                                ),
+                            ),
                             MUTED,
                             false,
                         )

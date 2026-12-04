@@ -2,18 +2,22 @@
 //! rules are tested without a window, and `rivet setup` on the command line uses the same
 //! functions to choose and finish.
 
-use crate::config::{self, Saved};
+use crate::config::{self, Choice, Saved};
 use crate::detect::Browser;
+use rivet_core::browser_profiles::{self, BrowserProfile};
 use std::path::{Path, PathBuf};
 
 /// Everything the setup window has chosen so far.
 pub struct Model {
     pub browsers: Vec<Browser>,
     pub selected: Option<usize>,
-    /// The profile name as typed.
+    /// The profile name as typed: the name of one of the browser's own profiles, which brings it
+    /// in, or the name of a new one.
     pub profile: String,
-    /// The Rivet profiles that already exist for the selected browser.
-    pub profiles: Vec<String>,
+    /// The profiles the selected browser lists in its own user data folder.
+    pub profiles: Vec<BrowserProfile>,
+    /// The folder a new profile of the selected browser gets.
+    pub new_directory: String,
     pub root: PathBuf,
     /// Why the window opened again, for a person whose browser went away.
     pub reason: Option<String>,
@@ -37,11 +41,9 @@ impl Model {
         let mut model = Self {
             browsers,
             selected: None,
-            profile: choose.map_or_else(
-                || config::DEFAULT_PROFILE.to_owned(),
-                |saved| saved.profile.clone(),
-            ),
+            profile: config::NEW_PROFILE_NAME.to_owned(),
             profiles: Vec::new(),
+            new_directory: browser_profiles::FIRST_PROFILE.to_owned(),
             root,
             reason,
             error: None,
@@ -64,15 +66,44 @@ impl Model {
         if let Some(first) = first {
             model.select(first);
         }
+        // The profile chosen before stays chosen while its browser does.
+        if let Some(saved) = choose.filter(|saved| {
+            model
+                .selected_browser()
+                .is_some_and(|browser| same_file(&browser.path, &saved.browser))
+        }) {
+            model.profile = browser_profiles::shown_name(&model.profiles, &saved.profile);
+            if model.profile == saved.profile {
+                model.profile.clone_from(&saved.profile_name);
+            }
+        }
         model
     }
 
+    /// Chooses browser `index` and offers the profile it opened last, or a new profile when it has
+    /// none. Only the browser's profile list is read.
     pub fn select(&mut self, index: usize) {
         if index < self.browsers.len() {
             self.selected = Some(index);
-            self.profiles = config::existing_profiles(&self.root, &self.browsers[index].path);
+            let path = self.browsers[index].path.clone();
+            let folder = config::user_data(&self.root, &path);
+            self.profiles = config::browser_profiles(&self.root, &path);
+            self.new_directory = folder.as_deref().map_or_else(
+                || browser_profiles::FIRST_PROFILE.to_owned(),
+                |folder| browser_profiles::new_directory(folder, &[]),
+            );
+            let last = folder.as_deref().and_then(browser_profiles::last_used);
+            self.profile = last
+                .map(|directory| browser_profiles::shown_name(&self.profiles, &directory))
+                .or_else(|| self.profiles.first().map(|profile| profile.name.clone()))
+                .unwrap_or_else(|| config::NEW_PROFILE_NAME.to_owned());
             self.error = None;
         }
+    }
+
+    /// What the typed name comes to: one of the browser's own profiles, or a new one.
+    pub fn choice(&self) -> Choice {
+        config::choose_profile(&self.profiles, &self.profile, &self.new_directory)
     }
 
     pub fn selected_browser(&self) -> Option<&Browser> {
@@ -128,27 +159,44 @@ impl Model {
         self.scroll = self.scroll.saturating_add_signed(rows).min(most);
     }
 
-    /// The folder of the profile as a person reads it, with the folder of local data spelled out.
+    /// What finishing does with the profile, as a person reads it.
     pub fn preview(&self) -> String {
-        match self.selected_browser() {
-            Some(browser) => format!(
-                r"%LOCALAPPDATA%\Rivet\profiles\{}\{}",
-                config::profile_key(&browser.path),
-                config::clean_profile(&self.profile)
+        let Some(browser) = self.selected_browser() else {
+            return "Rivet opens the profiles of the browser you choose.".to_owned();
+        };
+        match self.choice() {
+            Choice::Existing { name, .. } => format!(
+                "Uses {}'s profile \u{201c}{name}\u{201d} as it is. Nothing is copied.",
+                browser.name
             ),
-            None => r"%LOCALAPPDATA%\Rivet\profiles".to_owned(),
+            Choice::New { name, .. } => format!(
+                "Makes a new {} profile \u{201c}{name}\u{201d} in {}'s own profile list.",
+                browser.name, browser.name
+            ),
         }
     }
 
-    /// Whether Finish can work: a browser Rivet can open is chosen.
+    /// Whether Rivet knows where the chosen browser keeps its own profiles.
+    fn knows_profiles(&self, browser: &Browser) -> bool {
+        config::user_data(&self.root, &browser.path).is_some()
+    }
+
+    /// Whether Finish can work: a browser Rivet can open is chosen, and Rivet knows where it keeps
+    /// its profiles.
     pub fn can_finish(&self) -> bool {
         self.selected_browser()
-            .is_some_and(|browser| browser.status.can_open())
+            .is_some_and(|browser| browser.status.can_open() && self.knows_profiles(browser))
     }
 
     /// The sentence under the list about the chosen browser.
     pub fn note(&self) -> String {
         match self.selected_browser() {
+            Some(browser) if browser.status.can_open() && !self.knows_profiles(browser) => {
+                format!(
+                    "Rivet does not know where {} keeps its profiles, so it cannot open them.",
+                    browser.name
+                )
+            }
             Some(browser) => browser.status.sentence(&browser.name),
             None => "No Chromium browser was found. Choose a browser file by hand.".to_owned(),
         }
@@ -156,18 +204,21 @@ impl Model {
 
     pub fn finish(&self) -> Result<Saved, String> {
         let browser = self.selected_browser().ok_or("Choose a browser first.")?;
-        let mut saved = config::finish(browser, &self.profile)?;
+        let mut saved = config::finish(&self.root, browser, &self.profile)?;
         saved.credentials = self.credentials;
         Ok(saved)
     }
 }
 
 /// The choice `rivet setup --browser <path> --profile <name>` makes: the same steps as the window,
-/// with the browser chosen and the profile typed.
-pub fn choose(browser: Browser, profile: &str, root: &Path) -> Result<Saved, String> {
+/// with the browser chosen and the profile typed. Without a name the profile the browser opened
+/// last is chosen, as the window offers it.
+pub fn choose(browser: Browser, profile: Option<&str>, root: &Path) -> Result<Saved, String> {
     let mut model = Model::new(vec![browser], root.to_path_buf(), None, None);
     model.select(0);
-    model.profile = profile.to_owned();
+    if let Some(profile) = profile {
+        model.profile = profile.to_owned();
+    }
     model.finish()
 }
 
@@ -403,7 +454,7 @@ mod tests {
 
     fn browser(name: &str, status: Status) -> Browser {
         Browser {
-            path: PathBuf::from(format!(r"C:\B\{name}\{name}.exe")),
+            path: PathBuf::from(format!("C:/B/{name}/{name}.exe")),
             name: name.to_owned(),
             version: "1.0.0.0".into(),
             proof: PathBuf::new(),
@@ -425,14 +476,33 @@ mod tests {
     }
 
     #[test]
-    fn fr1_the_first_browser_rivet_can_open_is_chosen_and_the_profile_is_default() {
+    fn fr1_the_first_browser_rivet_can_open_is_chosen_and_a_new_profile_is_offered() {
         let model = model(&[
             ("aside", Status::NotYet("no".into())),
             ("chrome", Status::Ready),
         ]);
         assert_eq!(model.selected, Some(1));
-        assert_eq!(model.profile, "Default");
+        assert_eq!(model.profile, config::NEW_PROFILE_NAME);
+        assert_eq!(
+            model.choice(),
+            Choice::New {
+                directory: "Default".into(),
+                name: config::NEW_PROFILE_NAME.into()
+            },
+            "a browser without profiles gets its first one"
+        );
         assert!(model.can_finish());
+    }
+
+    #[test]
+    fn fr1_a_browser_whose_profile_folder_rivet_does_not_know_cannot_finish() {
+        let model = model(&[("odd", Status::Ready)]);
+        assert!(!model.can_finish());
+        assert!(
+            model.note().contains("keeps its profiles"),
+            "{}",
+            model.note()
+        );
     }
 
     #[test]
@@ -451,39 +521,48 @@ mod tests {
     }
 
     #[test]
-    // The paths here are Windows paths, which only Windows splits into folders.
-    #[cfg(windows)]
-    fn fr1_finishing_saves_the_browser_and_the_cleaned_profile_name() {
+    fn fr1_finishing_saves_the_browser_and_the_profile_folder_with_its_name() {
         let mut model = model(&[("chrome", Status::Ready)]);
         model.profile = "Work: 1".into();
         let saved = model.finish().unwrap();
-        assert_eq!(saved.profile, "Work_ 1");
-        assert!(saved.browser.ends_with("chrome.exe"));
         assert_eq!(
-            model.preview(),
-            r"%LOCALAPPDATA%\Rivet\profiles\chrome\Work_ 1"
+            (saved.profile.as_str(), saved.profile_name.as_str()),
+            ("Default", "Work: 1"),
+            "the name is the person's; the folder is the browser's first profile"
+        );
+        assert!(saved.browser.ends_with("chrome.exe"));
+        assert!(
+            model.preview().contains("new chrome profile"),
+            "{}",
+            model.preview()
         );
     }
 
     #[test]
-    // The paths here are Windows paths, which only Windows splits into folders.
-    #[cfg(windows)]
     fn fr1_the_command_line_makes_the_same_choice_as_the_window() {
         let root = rivet_core::paths::TestDir::new("rivet-model-choose");
-        let saved = choose(browser("chrome", Status::Ready), "Lab 2", &root).unwrap();
-        assert_eq!(
-            (
-                saved.profile.as_str(),
-                saved.browser.ends_with("chrome.exe")
-            ),
-            ("Lab 2", true)
+        let chrome = browser("chrome", Status::Ready);
+        crate::config::tests::fake_user_data(
+            &root,
+            &chrome.path,
+            &[("Default", "Me"), ("Profile 1", "Lab")],
         );
+        let saved = choose(chrome.clone(), Some("Lab 2"), &root).unwrap();
+        assert_eq!(
+            (saved.profile.as_str(), saved.profile_name.as_str()),
+            ("Profile 2", "Lab 2"),
+            "a new name makes a new profile in the next free folder"
+        );
+        let saved = choose(chrome.clone(), Some("lab"), &root).unwrap();
+        assert_eq!(saved.profile, "Profile 1", "a listed name brings it in");
+        let saved = choose(chrome, None, &root).unwrap();
+        assert_eq!(saved.profile, "Default", "without a name, the first listed");
         let refused = choose(
             browser(
                 "aside",
                 Status::NotYet("Rivet has no verified build of this browser yet.".into()),
             ),
-            "Default",
+            Some("Default"),
             &root,
         );
         assert!(refused.unwrap_err().contains("no verified build"));
@@ -505,8 +584,9 @@ mod tests {
             browser("brave", Status::Ready),
         ];
         let saved = Saved {
-            browser: PathBuf::from(r"c:\b\brave\BRAVE.exe"),
-            profile: "Lab".into(),
+            browser: PathBuf::from("c:/b/brave/BRAVE.exe"),
+            profile: "Profile 4".into(),
+            profile_name: "Lab".into(),
             credentials: Default::default(),
         };
         let model = Model::new(
@@ -539,21 +619,37 @@ mod tests {
     }
 
     #[test]
-    fn fr1_existing_rivet_profiles_follow_the_chosen_browser() {
+    fn fr1_setup_can_use_an_existing_browser_profile() {
         let root = rivet_core::paths::TestDir::new("rivet-model");
-        let _ = std::fs::remove_dir_all(&root);
         let first = browser("chrome", Status::Ready);
-        std::fs::create_dir_all(config::profile_dir(&root, &first.path, "Work")).unwrap();
+        crate::config::tests::fake_user_data(&root, &first.path, &[("Profile 3", "Work")]);
         let mut model = Model::new(
             vec![first, browser("brave", Status::Ready)],
             root.to_path_buf(),
             None,
             None,
         );
-        assert_eq!(model.profiles, ["Work"]);
+        let names: Vec<_> = model
+            .profiles
+            .iter()
+            .map(|profile| profile.name.as_str())
+            .collect();
+        assert_eq!(names, ["Work"], "the browser's own profile list");
+        assert_eq!(model.profile, "Work", "its profile is offered first");
+        assert_eq!(
+            model.choice(),
+            Choice::Existing {
+                directory: "Profile 3".into(),
+                name: "Work".into()
+            }
+        );
+        assert!(model.preview().contains("as it is"), "{}", model.preview());
         model.select(1);
-        assert!(model.profiles.is_empty());
-        let _ = std::fs::remove_dir_all(&root);
+        assert!(
+            model.profiles.is_empty(),
+            "the profiles follow the chosen browser"
+        );
+        assert!(matches!(model.choice(), Choice::New { .. }));
     }
 
     #[test]

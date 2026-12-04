@@ -403,15 +403,23 @@ fn own_user_data(arguments: impl Iterator<Item = String>) -> Option<std::path::P
         .next()
 }
 
-/// The folders that hold installed extensions, one for each profile of the browser's user data.
+/// The folders that hold installed extensions: the session's own profile's, when the session names
+/// one, and otherwise one for each profile of the session's user data.
 fn extension_roots() -> Vec<std::path::PathBuf> {
-    // Only the session's own profile. Rivet always starts the browser with one, and a browser's
-    // default user data belongs to the person, not to Rivet.
-    let Some(data) =
-        own_user_data(std::env::args_os().filter_map(|argument| argument.into_string().ok()))
-    else {
+    let arguments: Vec<String> = std::env::args_os()
+        .filter_map(|argument| argument.into_string().ok())
+        .collect();
+    // Only the session's own user data folder, which Rivet always starts the browser with.
+    let Some(data) = own_user_data(arguments.iter().cloned()) else {
         return Vec::new();
     };
+    // The user data folder is the browser's own and holds the person's other profiles too, so a
+    // session that names its profile reads that profile only.
+    if let Some(profile) = rivet_core::paths::session_profile_directory(arguments)
+        .filter(|profile| rivet_core::browser_profiles::is_profile_directory(profile))
+    {
+        return vec![data.join(profile).join("Extensions")];
+    }
     let Ok(profiles) = std::fs::read_dir(&data) else {
         return Vec::new();
     };
