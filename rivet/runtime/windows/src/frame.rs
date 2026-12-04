@@ -1152,7 +1152,7 @@ pub(crate) fn space_name(window: HWND) -> String {
 
 /// The address of the Rivet start page for the space called `space`.
 unsafe fn start_url(space: &crate::spaces::SpaceInfo) -> Option<String> {
-    let browser = crate::installed_browsers::sole_label().unwrap_or(space.browser.label());
+    let browser = space.browser.label();
     runtime_directory().map(|directory| {
         let shown = crate::installed_browsers::profile_name(space.browser, &space.profile);
         rivet_core::start_page_url(&directory, &space.name, browser, &shown, space.tint)
@@ -1992,9 +1992,8 @@ unsafe fn appbar_action(window: HWND, hit: AppbarHit) {
 /// opens that browser's Rivet window, or brings it forward, as any switch to it does.
 unsafe fn add_chosen_space(window: HWND) {
     let left = crate::new_space::take(window);
-    let browser = crate::installed_browsers::current();
     let Some(index) = with_spaces(window, |spaces| {
-        crate::spaces::finished_new_space(spaces, left.as_deref(), browser)
+        crate::spaces::finished_new_space(spaces, left.as_deref())
     }) else {
         crate::trace::trace("space: the new space setup chose no space that can be made");
         return;

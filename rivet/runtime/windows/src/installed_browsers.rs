@@ -64,11 +64,27 @@ fn registered(root: HKEY, name: &str) -> Option<PathBuf> {
     path.is_file().then_some(path)
 }
 
-/// Where the browser is installed, from its App Paths registration.
+/// Where the browser is installed: its App Paths registration, or else the folder its installer
+/// uses below Program Files or the local application data folder, which are also where the setup
+/// looks for browsers.
 pub(crate) fn installed(browser: BrowserKind) -> Option<PathBuf> {
     [HKEY_LOCAL_MACHINE, HKEY_CURRENT_USER]
         .into_iter()
         .find_map(|root| registered(root, browser.executable()))
+        .or_else(|| {
+            ["ProgramFiles", "ProgramW6432", "ProgramFiles(x86)"]
+                .into_iter()
+                .filter_map(|variable| std::env::var_os(variable).map(PathBuf::from))
+                .chain(rivet_core::paths::local_app_data())
+                .map(|root| {
+                    browser
+                        .install_folder()
+                        .iter()
+                        .fold(root, |path, part| path.join(part))
+                        .join(browser.executable())
+                })
+                .find(|path| path.is_file())
+        })
         .map(|path| rivet_platform_windows::resolve_browser_executable(&path))
 }
 
@@ -76,19 +92,6 @@ pub(crate) fn installed(browser: BrowserKind) -> Option<PathBuf> {
 pub(crate) fn current() -> Option<BrowserKind> {
     let program = std::env::current_exe().ok()?;
     BrowserKind::from_program(&program.to_string_lossy())
-}
-
-/// The name of this window's browser when no space can be based on it, as with Samsung Internet.
-/// Such a window never hands over and shows every space itself, so it names its own browser.
-pub(crate) fn sole_label() -> Option<&'static str> {
-    static LABEL: std::sync::OnceLock<Option<&'static str>> = std::sync::OnceLock::new();
-    *LABEL.get_or_init(|| {
-        let program = std::env::current_exe().ok()?;
-        current()
-            .is_none()
-            .then(|| rivet_core::browser_label(&program))
-            .flatten()
-    })
 }
 
 /// The user data folder that holds `browser`'s own profiles. For this window's own browser it is
