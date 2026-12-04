@@ -8,8 +8,8 @@
 use std::cell::RefCell;
 use std::collections::HashMap;
 
-use windows_sys::Win32::Foundation::{HWND, POINT, RECT};
-use windows_sys::Win32::UI::WindowsAndMessaging::{GetClientRect, PostMessageW, WM_COMMAND};
+use windows_sys::Win32::Foundation::{HWND, POINT};
+use windows_sys::Win32::UI::WindowsAndMessaging::{PostMessageW, WM_COMMAND};
 
 use crate::dev_mode::{self, Action};
 
@@ -25,6 +25,9 @@ pub(crate) struct View {
     pub glyphs: Vec<char>,
     pub hover: Option<usize>,
 }
+
+/// The row's gap between the bar's last button and the browser menu button, in DIPs.
+const BUTTON_GAP: f32 = 2.0;
 
 thread_local! {
     static HOVER: RefCell<HashMap<isize, usize>> = RefCell::new(HashMap::new());
@@ -52,16 +55,14 @@ unsafe fn place(window: HWND) -> Option<Placement> {
     let panel = crate::features::frame_layout::panel_bounds(window)?;
     let row = crate::features::split::ROW_HEIGHT as f32;
     let width = dev_mode::bar_width(actions.len());
-    let right = client_width(window) - crate::features::split::CAPTION_ROOM;
+    // The bar ends one gap before the browser menu button, which sits left of the caption buttons
+    // at the end of the same row as Rivet's top bar.
+    let [bar_x, _, bar_width] = crate::features::address_bar::place(window)?;
+    let right = crate::features::browser_menu::button_left(
+        bar_x + bar_width - crate::features::split::CAPTION_ROOM,
+    ) - BUTTON_GAP;
     let whole = [panel.x as f32, panel.y as f32, panel.width as f32, row];
     Some(([right - width, panel.y as f32, width, row], whole, actions))
-}
-
-/// The width of the window's client area in DIPs.
-unsafe fn client_width(window: HWND) -> f32 {
-    let mut client: RECT = std::mem::zeroed();
-    GetClientRect(window, &mut client);
-    client.right as f32 * 96.0 / crate::frame::layout_dpi(window) as f32
 }
 
 fn scale(window: HWND) -> f32 {

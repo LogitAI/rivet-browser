@@ -103,6 +103,10 @@ mod tests {
         fn send_command(&self, window: WindowId, id: usize) {
             self.sent.borrow_mut().push((window, id));
         }
+
+        fn post_command(&self, window: WindowId, id: usize) {
+            self.sent.borrow_mut().push((window, id));
+        }
     }
 
     fn page(index: usize, active: bool, url: &str) -> PageState {
