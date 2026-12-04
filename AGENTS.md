@@ -82,8 +82,9 @@ present, and every file directly under `docs/`.
 4. Tool caches stay with their tools. A new project dependency or tool needs approval before it is
    installed or downloaded.
 5. Files Rivet creates at run time are made only through `rivet/core/src/paths.rs`. They live below
-   `%LOCALAPPDATA%\Rivet\` in `config`, `profiles`, `state`, `cache` or `logs`. Nothing is written to
-   the install folder. `scripts/tests/paths.test.sh` fails if another file reads `LOCALAPPDATA` or
+   `%LOCALAPPDATA%\Rivet\` in `config`, `state`, `cache` or `logs`. Nothing is written to
+   the install folder. Browser profiles are the browser's own, in its User Data folder, which only
+   `paths.rs` locates. Rivet reads only the profile list from there and writes nothing into it. `scripts/tests/paths.test.sh` fails if another file reads `LOCALAPPDATA` or
    calls `temp_dir()`.
 6. Production code does not use the OS temp folder. Where Windows requires a temp file, it goes in
    a Rivet-named subfolder that the code removes. Tests use `rivet_core::paths::TestDir`, a folder

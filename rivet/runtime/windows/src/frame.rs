@@ -1069,22 +1069,31 @@ fn with_spaces<R>(window: HWND, edit: impl FnOnce(&mut Spaces) -> R) -> R {
     })
 }
 
-/// The spaces of a window with none saved: one space in this window's browser and Rivet profile,
+/// The spaces of a window with none saved: one space in this window's browser and profile folder,
 /// which for a window the setup opened are the ones the setup chose. The setup file fills in what
-/// the window's own switches cannot say.
+/// the window's own switches cannot say. The space is named after the name the browser shows for
+/// the profile.
 fn fresh_spaces() -> Spaces {
     let layout = rivet_core::paths::Layout::current();
-    let window_profile = layout.as_ref().and_then(|layout| {
-        let dir = crate::spaces::user_data_dir_of(
-            std::env::args_os().map(|arg| arg.to_string_lossy().into_owned()),
-        )?;
-        let profiles = layout.profiles().to_string_lossy().into_owned();
-        crate::spaces::rivet_profile_name(&profiles, &dir)
-    });
+    let window_profile = rivet_core::paths::session_profile_directory(
+        std::env::args_os().map(|arg| arg.to_string_lossy().into_owned()),
+    );
     let setup = layout
         .and_then(|layout| std::fs::read_to_string(layout.setup_file()).ok())
         .and_then(|text| crate::spaces::setup_choice(&text));
-    Spaces::fresh(crate::installed_browsers::current(), window_profile, setup)
+    let browser = crate::installed_browsers::current();
+    // Only a window started on a named profile of the browser takes that profile's name.
+    let named = window_profile.is_some();
+    let mut spaces = Spaces::fresh(browser, window_profile, setup);
+    if let Some(browser) = browser.filter(|_| named) {
+        let profile = spaces.list()[0].profile.clone();
+        let shown = crate::installed_browsers::profile_name(browser, &profile);
+        let name: String = shown.trim().chars().take(crate::spaces::MAX_NAME).collect();
+        if !name.trim().is_empty() {
+            spaces.edit(0, |space| space.name = name.trim().to_owned());
+        }
+    }
+    spaces
 }
 
 /// The appbar width in DIPs and whether it is hidden. The spaces file keeps both.
@@ -1145,7 +1154,8 @@ pub(crate) fn space_name(window: HWND) -> String {
 unsafe fn start_url(space: &crate::spaces::SpaceInfo) -> Option<String> {
     let browser = crate::installed_browsers::sole_label().unwrap_or(space.browser.label());
     runtime_directory().map(|directory| {
-        rivet_core::start_page_url(&directory, &space.name, browser, &space.profile, space.tint)
+        let shown = crate::installed_browsers::profile_name(space.browser, &space.profile);
+        rivet_core::start_page_url(&directory, &space.name, browser, &shown, space.tint)
     })
 }
 
@@ -1284,7 +1294,18 @@ unsafe fn hand_over_to(
     start: String,
 ) {
     save_spaces(window, saved.clone());
-    let running = crate::installed_browsers::raise_existing(&hand_over.user_data_dir);
+    let found = crate::installed_browsers::raise_existing(&hand_over.user_data_dir);
+    if found == crate::installed_browsers::Found::Outside {
+        // A launch would be handed to that browser, which Rivet did not start and never enters.
+        let message = format!(
+            "rivet: {}",
+            rivet_core::browser_profiles::close_first(hand_over.browser.label())
+        );
+        log(&message);
+        crate::trace::trace(&message);
+        return;
+    }
+    let running = found == crate::installed_browsers::Found::Raised;
     if crate::spaces::show_for(running) == crate::spaces::Show::BringForward {
         crate::trace::trace(&format!(
             "space: bringing forward the {} window",
