@@ -474,9 +474,18 @@ impl Appbar {
         let hwnd = HWND(window as _);
         // A window can carry one topmost and one bottom-most target. Chromium composes its web
         // content in a child window, so either is free. Prefer topmost.
-        let target = device
-            .CreateTargetForHwnd(hwnd, true)
-            .or_else(|_| device.CreateTargetForHwnd(hwnd, false))?;
+        let target = match device.CreateTargetForHwnd(hwnd, true) {
+            Ok(target) => {
+                crate::trace::trace("appbar: composition target is topmost");
+                target
+            }
+            Err(error) => {
+                crate::trace::trace(&format!(
+                    "appbar: no topmost composition target ({error}); Rivet draws under the browser's children"
+                ));
+                device.CreateTargetForHwnd(hwnd, false)?
+            }
+        };
         let root = device.CreateVisual()?;
         let visual = device.CreateVisual()?;
         root.AddVisual(&visual, false, None::<&IDCompositionVisual>)?;
@@ -500,20 +509,22 @@ impl Appbar {
         let address = device.CreateVisual()?;
         root.AddVisual(&address, true, &ground)?;
         let address_caret = caret::AddressCaret::new(&device, &address)?;
-        // The link preview and the command bar lie over everything else of the window.
+        // The link preview and the command bar lie over everything else of the window. With no
+        // reference visual, DirectComposition puts a child added "above" at the very bottom and one
+        // added "below" at the very top, so `false` is what puts these on top.
         let preview = device.CreateVisual()?;
-        root.AddVisual(&preview, true, None::<&IDCompositionVisual>)?;
+        root.AddVisual(&preview, false, None::<&IDCompositionVisual>)?;
         let command = device.CreateVisual()?;
-        root.AddVisual(&command, true, None::<&IDCompositionVisual>)?;
+        root.AddVisual(&command, false, None::<&IDCompositionVisual>)?;
         let settings = device.CreateVisual()?;
-        root.AddVisual(&settings, true, None::<&IDCompositionVisual>)?;
+        root.AddVisual(&settings, false, None::<&IDCompositionVisual>)?;
         let command_caret = caret::AddressCaret::new(&device, &command)?;
         let settings_caret = caret::AddressCaret::new(&device, &settings)?;
         let rules = device.CreateVisual()?;
-        root.AddVisual(&rules, true, None::<&IDCompositionVisual>)?;
+        root.AddVisual(&rules, false, None::<&IDCompositionVisual>)?;
         // The open browser menu lies over everything else of the window.
         let menu_card = device.CreateVisual()?;
-        root.AddVisual(&menu_card, true, None::<&IDCompositionVisual>)?;
+        root.AddVisual(&menu_card, false, None::<&IDCompositionVisual>)?;
         target.SetRoot(&root)?;
         let dwrite: IDWriteFactory5 = DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED)?;
         let fonts = load_fonts(&dwrite)?;
@@ -1506,6 +1517,19 @@ unsafe fn measure(
     Ok(metrics.widthIncludingTrailingWhitespace.ceil())
 }
 
+impl Appbar {
+    /// Puts a card that is opening on top of every other part of the window's surface. Parts such
+    /// as the Sidebar's rail are added to the tree after the cards, so a card keeps its place only
+    /// if it goes on top again each time it opens. Without a reference visual, DirectComposition
+    /// places a child added with `insert_above` false in front of all its siblings; true would put
+    /// the card under the window's ground, which then hides it everywhere but over the pages.
+    pub(crate) unsafe fn raise(&self, visual: &IDCompositionVisual2) -> Result<()> {
+        self.root.RemoveVisual(visual)?;
+        self.root
+            .AddVisual(visual, false, None::<&IDCompositionVisual>)
+    }
+}
+
 /// Room around the ghost for its shadow, in device-independent pixels.
 const GHOST_PAD: f32 = 20.0;
 const GHOST_HEIGHT: f32 = 32.0;
@@ -1532,10 +1556,10 @@ impl Appbar {
         if self.drag.is_none() {
             let zone = self.device.CreateVisual()?;
             self.root
-                .AddVisual(&zone, true, None::<&IDCompositionVisual>)?;
+                .AddVisual(&zone, false, None::<&IDCompositionVisual>)?;
             let ghost = self.device.CreateVisual()?;
             self.root
-                .AddVisual(&ghost, true, None::<&IDCompositionVisual>)?;
+                .AddVisual(&ghost, false, None::<&IDCompositionVisual>)?;
             self.drag = Some(DragVisuals {
                 zone,
                 zone_key: None,

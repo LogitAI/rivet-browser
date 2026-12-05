@@ -17,7 +17,7 @@
 # rows run only when no other run is active (windows-test-safety.ps1).
 param(
   [string[]]$Browsers = @('chrome', 'edge', 'whale', 'brave', 'samsung'),
-  [string[]]$Features = @('split', 'sidebar', 'newtab', 'space', 'space-add', 'space-add-profile', 'browser-menu', 'split-start', 'split-menu', 'split-menu-start', 'split-drag', 'split-drag-start', 'split-shortcut', 'split-one-tab', 'split-maximised', 'split-space', 'split-click', 'split-rows', 'split-drop-top', 'split-drop-bottom', 'split-grid-3', 'split-grid-4', 'bar-layout', 'bar-folded', 'mini-pop-out', 'mini-move', 'mini-return', 'mini-close', 'tab-sections', 'tab-close-select', 'tab-reopen', 'tab-archive', 'ctrl-t-setting', 'link-new-tab', 'command-bar', 'link-preview', 'rivet-settings', 'link-rules', 'address-suggest', 'appbar-width', 'appbar-peek', 'open-link-running', 'open-link-start', 'credentials-browser', 'credentials-system', 'view-click', 'view-click-other', 'view-keys', 'view-ime', 'tab-moves', 'first-frame', 'fullscreen-sidebar', 'taskbar-identity', 'taskbar-relaunch', 'sidebar-scale-monitor', 'split-panel-look', 'sidebar-floats', 'sidebar-open-button', 'dev-row', 'address-editing', 'security-chip', 'permission-bubble', 'password-bubble', 'typing-keeps-active', 'cli-control', 'cli-input', 'cli-hidden'),
+  [string[]]$Features = @('split', 'sidebar', 'newtab', 'space', 'space-add', 'space-add-profile', 'browser-menu', 'settings-split', 'split-start', 'split-menu', 'split-menu-start', 'split-drag', 'split-drag-start', 'split-shortcut', 'split-one-tab', 'split-maximised', 'split-space', 'split-click', 'split-rows', 'split-drop-top', 'split-drop-bottom', 'split-grid-3', 'split-grid-4', 'bar-layout', 'bar-folded', 'mini-pop-out', 'mini-move', 'mini-return', 'mini-close', 'tab-sections', 'tab-close-select', 'tab-reopen', 'tab-archive', 'ctrl-t-setting', 'link-new-tab', 'command-bar', 'link-preview', 'rivet-settings', 'link-rules', 'address-suggest', 'appbar-width', 'appbar-peek', 'appbar-peek-split', 'open-link-running', 'open-link-start', 'credentials-browser', 'credentials-system', 'view-click', 'view-click-other', 'view-keys', 'view-ime', 'tab-moves', 'first-frame', 'fullscreen-sidebar', 'taskbar-identity', 'taskbar-relaunch', 'sidebar-scale-monitor', 'split-panel-look', 'sidebar-floats', 'sidebar-open-button', 'dev-row', 'address-editing', 'security-chip', 'permission-bubble', 'password-bubble', 'typing-keeps-active', 'cli-control', 'cli-input', 'cli-hidden'),
   [string]$OutDir,
   [switch]$NoBuild,
   # A browser build outside its usual folder, such as one a row job downloaded. Needs one -Browsers.
@@ -884,6 +884,62 @@ function Invoke-SpaceAddProfile($Name, $version, $shots) {
     Remove-Item Env:RIVET_SETUP_POSITION -ErrorAction SilentlyContinue
     $env:RIVET_DATA_ROOT = $oldRoot
   }
+}
+
+# NFR-5: a Rivet card over a split window is one whole card. Nothing of either page, the panels'
+# gap or the browser's own drawing covers any part of it. The card's paper is looked for along a row
+# through its middle: from its left edge to its right edge every pixel is the card's.
+function Invoke-SettingsSplit($Name, $version, $shots) {
+  $ctx, $state = Start-Scene $Name 'settings-split' $urlA
+  try {
+    Open-Scene $ctx $state $urlA $null
+    if ($ctx.Error -and $ctx.Error -notin @('attach-failed', 'attach-incomplete')) { return @('NOT_DRIVEN', $null, $ctx.Error) }
+    if (-not (Test-Attached $ctx)) { return @('FAIL', $null, (Get-AttachFailure $ctx)) }
+    if (-not (Open-SecondPage $ctx $urlB)) { return @('NOT_DRIVEN', $null, 'the second page did not open') }
+    Send-RivetMessage $ctx 'Rivet.ToggleSplit'
+    Start-Sleep 6
+    $split = Get-Capture $ctx (Join-Path $shots 'settings-split-1-split.png')
+    $on = Test-TwoPages $split $script:ColourA $script:ColourB
+    if ($on.Verdict -ne 'PASS') { return @('NOT_DRIVEN', $split.Path, "the window did not split: $($on.Reason)") }
+    if (-not (Send-Flag $ctx 'rivet-tab.txt' 'settings')) { return @('NOT_DRIVEN', $split.Path, 'the runtime did not take the settings command') }
+    Start-Sleep 2
+    $open = Get-Capture $ctx (Join-Path $shots 'settings-split-2-card.png')
+    if (-not (Read-Log | Where-Object { $_ -match 'settings: open: true' })) { return @('FAIL', $open.Path, 'the settings card did not open') }
+    # A row through the card's middle: the longest run that holds neither test page's colour must
+    # reach from one page colour to the other, that is, the card covers the gap between them.
+    $y = [int]($open.Height / 2)
+    # The page that is not active is drawn a little darker, so the match is loose.
+    $isPage = { param($p) $r = ($p -shr 16) -band 255; $g = ($p -shr 8) -band 255; $b = $p -band 255
+      ([Math]::Abs($r - (($script:ColourA -shr 16) -band 255)) + [Math]::Abs($g - (($script:ColourA -shr 8) -band 255)) + [Math]::Abs($b - ($script:ColourA -band 255))) -lt 80 -or
+      ([Math]::Abs($r - (($script:ColourB -shr 16) -band 255)) + [Math]::Abs($g - (($script:ColourB -shr 8) -band 255)) + [Math]::Abs($b - ($script:ColourB -band 255))) -lt 80 }
+    $isPaper = { param($p) $r = ($p -shr 16) -band 255; $g = ($p -shr 8) -band 255; $b = $p -band 255; $r -ge 240 -and $g -ge 238 -and $b -ge 232 }
+    $runs = @(); $start = -1
+    for ($x = 0; $x -lt $open.Width; $x++) {
+      $paper = & $isPaper $open.Pixels[$y * $open.Width + $x]
+      if ($paper -and $start -lt 0) { $start = $x }
+      if (-not $paper -and $start -ge 0) { $runs += [pscustomobject]@{ A = $start; B = $x - 1 }; $start = -1 }
+    }
+    if ($start -ge 0) { $runs += [pscustomobject]@{ A = $start; B = $open.Width - 1 } }
+    $long = @($runs | Where-Object { $_.B - $_.A -gt 100 })
+    $desc = ($long | ForEach-Object { "$($_.A)-$($_.B)" }) -join ', '
+    if ($long.Count -ne 1) {
+      # What lies over the card's gap: the window's children with their places in client pixels.
+      $kids = @()
+      $child = [FeatureWin]::GetWindow($ctx.Hwnd, 5)
+      while ($child -ne [IntPtr]::Zero) {
+        $cls = New-Object System.Text.StringBuilder 64; [FeatureWin]::GetClassName($child, $cls, 64) | Out-Null
+        $r = New-Object FeatureWin+R; [FeatureWin]::GetWindowRect($child, [ref]$r) | Out-Null
+        $p = New-Object FeatureWin+P; $p.X = $r.L; $p.Y = $r.T; [FeatureWin]::ScreenToClient($ctx.Hwnd, [ref]$p) | Out-Null
+        $kids += "$($cls.ToString()) at $($p.X),$($p.Y) $($r.Ri - $r.L)x$($r.B - $r.T) visible $([FeatureWin]::IsWindowVisible($child))"
+        $child = [FeatureWin]::GetWindow($child, 2)
+      }
+      return @('FAIL', $open.Path, "the card's middle row is not one run of its paper: $desc; children: $($kids -join ' | ')")
+    }
+    $leftPage = & $isPage $open.Pixels[$y * $open.Width + [Math]::Max(0, $long[0].A - 40)]
+    $rightPage = & $isPage $open.Pixels[$y * $open.Width + [Math]::Min($open.Width - 1, $long[0].B + 40)]
+    if (-not ($leftPage -and $rightPage)) { return @('FAIL', $open.Path, "the card's paper $desc is not bounded by the pages on both sides (left $leftPage, right $rightPage)") }
+    @('PASS', $open.Path, "the card is whole over the split: paper $desc")
+  } finally { Stop-Scene $ctx }
 }
 
 # --- Split, the way a person does it ---------------------------------------------------------
@@ -1976,12 +2032,17 @@ function Invoke-AppbarWidth($Name, $shots) {
   } finally { Stop-Scene $ctx }
 }
 
-function Invoke-AppbarPeek($Name, $shots) {
-  $ctx, $state = Start-Scene $Name 'appbar-peek' $urlA
+function Invoke-AppbarPeek($Name, $shots, [switch]$Split) {
+  $ctx, $state = Start-Scene $Name $(if ($Split) { 'appbar-peek-split' } else { 'appbar-peek' }) $urlA
   try {
     Open-Scene $ctx $state $urlA $null
     if ($ctx.Error -and $ctx.Error -notin @('attach-failed', 'attach-incomplete')) { return @('NOT_DRIVEN', $null, $ctx.Error) }
     if (-not (Test-Attached $ctx)) { return @('FAIL', $null, (Get-AttachFailure $ctx)) }
+    if ($Split) {
+      if (-not (Open-SecondPage $ctx $urlB)) { return @('NOT_DRIVEN', $null, 'the second page did not open') }
+      Send-RivetMessage $ctx 'Rivet.ToggleSplit'
+      Start-Sleep 6
+    }
     $f = $ctx.Dpi / 96.0
     # The real pointer is never over the off-screen window, which would end a peek at once. This
     # flag keeps the peek until the posted pointer leaves.
@@ -3499,6 +3560,7 @@ foreach ($name in $Browsers) {
         'space' { Invoke-Space $name $version $shots }
         'space-add' { Invoke-SpaceAdd $name $version $shots }
         'browser-menu' { Invoke-BrowserMenu $name $version $shots }
+        'settings-split' { Invoke-SettingsSplit $name $version $shots }
         'space-add-profile' { Invoke-SpaceAddProfile $name $version $shots }
         'split-start' { Invoke-SplitPath $name $shots 'split-start' 'message' 'start' }
         'split-menu' { Invoke-SplitPath $name $shots 'split-menu' 'menu' 'colour' }
@@ -3534,6 +3596,7 @@ foreach ($name in $Browsers) {
         'address-suggest' { Invoke-AddressSuggest $name $shots }
         'appbar-width' { Invoke-AppbarWidth $name $shots }
         'appbar-peek' { Invoke-AppbarPeek $name $shots }
+        'appbar-peek-split' { Invoke-AppbarPeek $name $shots -Split }
         'open-link-running' { Invoke-OpenLink $name $shots 'running' }
         'open-link-start' { Invoke-OpenLink $name $shots 'start' }
         'credentials-browser' { Invoke-Credentials $name $shots 'browser' }

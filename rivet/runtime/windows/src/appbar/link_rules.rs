@@ -29,6 +29,9 @@ impl Appbar {
         let scale = dpi as f32 / 96.0;
         const REACH: f32 = 24.0;
         let pad = (REACH * scale).ceil();
+        if self.rules_painted.is_none() {
+            self.raise(&self.rules.clone())?;
+        }
         self.rules.SetOffsetX2((view.x - pad).round())?;
         self.rules.SetOffsetY2((view.y - pad).round())?;
         if self.rules_painted.as_ref() == Some(&(view.clone(), dpi)) {

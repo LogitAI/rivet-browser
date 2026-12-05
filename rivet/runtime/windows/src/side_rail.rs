@@ -338,13 +338,13 @@ impl Rail {
     unsafe fn new(appbar: &Appbar) -> Result<Self> {
         let (device, root, dwrite) = appbar.composition();
         let column = device.CreateVisual()?;
-        root.AddVisual(&column, true, None::<&IDCompositionVisual>)?;
+        root.AddVisual(&column, false, None::<&IDCompositionVisual>)?;
         let panel = device.CreateVisual()?;
-        root.AddVisual(&panel, true, None::<&IDCompositionVisual>)?;
+        root.AddVisual(&panel, false, None::<&IDCompositionVisual>)?;
         let open = device.CreateVisual()?;
-        root.AddVisual(&open, true, None::<&IDCompositionVisual>)?;
+        root.AddVisual(&open, false, None::<&IDCompositionVisual>)?;
         let tip = device.CreateVisual()?;
-        root.AddVisual(&tip, true, None::<&IDCompositionVisual>)?;
+        root.AddVisual(&tip, false, None::<&IDCompositionVisual>)?;
         Ok(Self {
             device,
             dwrite,

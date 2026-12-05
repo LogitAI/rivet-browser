@@ -107,9 +107,7 @@ impl Appbar {
         if self.menu_card_painted.is_none() {
             // Other parts of the window's surface, such as the Sidebar's rail, are added to the tree
             // later, so the menu goes on top of them each time it opens.
-            self.root.RemoveVisual(&self.menu_card)?;
-            self.root
-                .AddVisual(&self.menu_card, true, None::<&IDCompositionVisual>)?;
+            self.raise(&self.menu_card.clone())?;
         }
         self.menu_card.SetOffsetX2((x - pad).round())?;
         self.menu_card.SetOffsetY2((y - pad).round())?;
