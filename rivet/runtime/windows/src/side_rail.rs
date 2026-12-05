@@ -134,7 +134,7 @@ const OPEN_RIGHT: f32 = 4.0;
 const OPEN_BOTTOM: f32 = 6.0;
 /// The timer that follows the pointer, in milliseconds.
 const POLL_MS: u32 = 70;
-const POLL_TIMER: usize = 0x5249_5253;
+use crate::timer_ids::RAIL_POLL_TIMER as POLL_TIMER;
 /// The label over a hovered button: 26 DIPs tall, padded by 10, 6 away from the rail.
 const TIP_HEIGHT: f32 = 26.0;
 const TIP_PAD_X: f32 = 10.0;
@@ -338,13 +338,13 @@ impl Rail {
     unsafe fn new(appbar: &Appbar) -> Result<Self> {
         let (device, root, dwrite) = appbar.composition();
         let column = device.CreateVisual()?;
-        root.AddVisual(&column, true, None::<&IDCompositionVisual>)?;
+        root.AddVisual(&column, false, None::<&IDCompositionVisual>)?;
         let panel = device.CreateVisual()?;
-        root.AddVisual(&panel, true, None::<&IDCompositionVisual>)?;
+        root.AddVisual(&panel, false, None::<&IDCompositionVisual>)?;
         let open = device.CreateVisual()?;
-        root.AddVisual(&open, true, None::<&IDCompositionVisual>)?;
+        root.AddVisual(&open, false, None::<&IDCompositionVisual>)?;
         let tip = device.CreateVisual()?;
-        root.AddVisual(&tip, true, None::<&IDCompositionVisual>)?;
+        root.AddVisual(&tip, false, None::<&IDCompositionVisual>)?;
         Ok(Self {
             device,
             dwrite,
@@ -502,6 +502,7 @@ impl Rail {
         )?;
         format.SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER)?;
         format.SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP)?;
+        crate::appbar::trim_line(&self.dwrite, &format)?;
         let text: Vec<u16> = text.encode_utf16().collect();
         self.dwrite
             .CreateTextLayout(&text, &format, width, TIP_HEIGHT)
@@ -723,6 +724,7 @@ impl Rail {
         )?;
         format.SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER)?;
         format.SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP)?;
+        crate::appbar::trim_line(&self.dwrite, &format)?;
         let text: Vec<u16> = key.look.name.encode_utf16().collect();
         let layout = self.dwrite.CreateTextLayout(
             &text,

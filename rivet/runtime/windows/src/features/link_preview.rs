@@ -16,7 +16,7 @@ use crate::features::second_view::{self, Mode, PREVIEW_HEADER};
 /// How long a press must last before it opens the preview, as the study's 500 ms.
 pub(crate) const HOLD_MS: u32 = 500;
 /// The timer of a press on a tab that may become a long press.
-pub(crate) const HOLD_TIMER: usize = 0x5249_5650;
+pub(crate) use crate::timer_ids::LINK_PREVIEW_HOLD_TIMER as HOLD_TIMER;
 
 /// A button of the preview's header.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

@@ -632,7 +632,7 @@ unsafe fn begin(window: HWND, bar: &mut Bar) {
 
 /// The timer that re-reads the browser's result while a query's slower providers answer. It runs
 /// only after a key changed the text, is replaced by the next key and is stopped when editing ends.
-const REFRESH_TIMER: usize = 0x5281;
+use crate::timer_ids::ADDRESS_REFRESH_TIMER as REFRESH_TIMER;
 /// When the result is read again after a query, in milliseconds from the previous read. The
 /// history providers' slower pass and the search engine answer within these.
 pub(crate) const REFRESH_DELAYS_MS: [u32; 3] = [100, 200, 500];

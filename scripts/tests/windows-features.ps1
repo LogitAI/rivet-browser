@@ -17,7 +17,7 @@
 # rows run only when no other run is active (windows-test-safety.ps1).
 param(
   [string[]]$Browsers = @('chrome', 'edge', 'whale', 'brave', 'samsung'),
-  [string[]]$Features = @('split', 'sidebar', 'newtab', 'space', 'space-add', 'space-add-profile', 'browser-menu', 'split-start', 'split-menu', 'split-menu-start', 'split-drag', 'split-drag-start', 'split-shortcut', 'split-one-tab', 'split-maximised', 'split-space', 'split-click', 'split-rows', 'split-drop-top', 'split-drop-bottom', 'split-grid-3', 'split-grid-4', 'bar-layout', 'bar-folded', 'mini-pop-out', 'mini-move', 'mini-return', 'mini-close', 'tab-sections', 'tab-close-select', 'tab-reopen', 'tab-archive', 'ctrl-t-setting', 'link-new-tab', 'command-bar', 'link-preview', 'rivet-settings', 'link-rules', 'address-suggest', 'appbar-width', 'appbar-peek', 'open-link-running', 'open-link-start', 'credentials-browser', 'credentials-system', 'view-click', 'view-click-other', 'view-keys', 'view-ime', 'tab-moves', 'first-frame', 'fullscreen-sidebar', 'taskbar-identity', 'taskbar-relaunch', 'sidebar-scale-monitor', 'split-panel-look', 'sidebar-floats', 'sidebar-open-button', 'dev-row', 'address-editing', 'security-chip', 'permission-bubble', 'password-bubble', 'typing-keeps-active', 'cli-control', 'cli-input', 'cli-hidden'),
+  [string[]]$Features = @('split', 'sidebar', 'newtab', 'space', 'space-add', 'space-add-profile', 'browser-menu', 'settings-split', 'split-start', 'split-menu', 'split-menu-start', 'split-drag', 'split-drag-start', 'split-shortcut', 'split-one-tab', 'split-maximised', 'split-space', 'split-click', 'split-rows', 'split-drop-top', 'split-drop-bottom', 'split-grid-3', 'split-grid-4', 'bar-layout', 'bar-folded', 'mini-pop-out', 'mini-move', 'mini-return', 'mini-close', 'tab-sections', 'tab-close-select', 'tab-reopen', 'tab-archive', 'ctrl-t-setting', 'link-new-tab', 'command-bar', 'link-preview', 'rivet-settings', 'link-rules', 'address-suggest', 'appbar-width', 'appbar-peek', 'appbar-peek-split', 'open-link-running', 'open-link-start', 'credentials-browser', 'credentials-system', 'view-click', 'view-click-other', 'view-keys', 'view-ime', 'tab-moves', 'first-frame', 'fullscreen-sidebar', 'taskbar-identity', 'taskbar-relaunch', 'sidebar-scale-monitor', 'split-panel-look', 'sidebar-floats', 'sidebar-open-button', 'dev-row', 'address-editing', 'security-chip', 'permission-bubble', 'password-bubble', 'typing-keeps-active', 'cli-control', 'cli-input', 'cli-hidden'),
   [string]$OutDir,
   [switch]$NoBuild,
   # A browser build outside its usual folder, such as one a row job downloaded. Needs one -Browsers.
@@ -77,6 +77,7 @@ public static class FeatureWin{
  [DllImport("user32.dll")] public static extern IntPtr SetThreadDpiAwarenessContext(IntPtr c);
  [DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr h,IntPtr a,int x,int y,int w,int ht,uint f);
  [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr h,uint m,IntPtr w,IntPtr l);
+ [DllImport("user32.dll",CharSet=CharSet.Unicode,EntryPoint="PostMessageW")] public static extern bool PostMessageW(IntPtr h,uint m,IntPtr w,IntPtr l);
  [DllImport("user32.dll")] public static extern IntPtr SendMessage(IntPtr h,uint m,IntPtr w,IntPtr l);
  [DllImport("user32.dll")] public static extern bool PrintWindow(IntPtr h,IntPtr dc,uint f);
  [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h,out R r);
@@ -808,13 +809,19 @@ function Invoke-SpaceAddProfile($Name, $version, $shots) {
   New-Item -ItemType Directory -Force $script:flagDir | Out-Null
   $script:logFile = Join-Path $script:flagDir 'rivet-vertical-tabs.log'
   [IO.File]::WriteAllText($script:logFile, '')
+  # The first profile carries a Korean name, as a person's profile can, so the appbar's badge is
+  # seen with letters wider than the badge font's own.
+  $localState = @{ profile = @{ info_cache = @{ Default = @{ name = '채윤 개인 프로필' } } } } | ConvertTo-Json -Depth 5
+  [IO.File]::WriteAllText((Join-Path $ctx.Profile 'Local State'), $localState, (New-Object System.Text.UTF8Encoding $false))
   try {
     Open-Scene $ctx $state $urlA $null @('--profile-directory', 'Default')
     if ($ctx.Error -and $ctx.Error -notin @('attach-failed', 'attach-incomplete')) { return @('NOT_DRIVEN', $null, $ctx.Error) }
     if (-not (Test-Attached $ctx)) { $c = Get-Capture $ctx (Join-Path $shots 'space-add-profile-1.png'); return @('FAIL', $c.Path, (Get-AttachFailure $ctx)) }
     Start-Sleep 5
     # Where this browser is in the setup's list.
-    $list = & (Join-Path $debug 'rivet.exe') setup --list --json | ConvertFrom-Json
+    $encoding = [Console]::OutputEncoding
+    [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding $false
+    try { $list = & (Join-Path $debug 'rivet.exe') setup --list --json | ConvertFrom-Json } finally { [Console]::OutputEncoding = $encoding }
     $index = -1
     for ($i = 0; $i -lt $list.Count; $i++) { if ($list[$i].path -ieq $ctx.ExePath) { $index = $i; break } }
     if ($index -lt 0) { return @('NOT_DRIVEN', $null, "the setup does not list $($ctx.ExePath)") }
@@ -832,7 +839,7 @@ function Invoke-SpaceAddProfile($Name, $version, $shots) {
     if ($index -gt 0) { foreach ($k in 1..$index) { [FeatureWin]::PostMessage($win, 0x100, [IntPtr]0x28, [IntPtr]0) | Out-Null; Start-Sleep -Milliseconds 400 } }
     Start-Sleep 1
     # The profile field takes the typed name of a new profile.
-    foreach ($ch in [char[]]'Work') { [FeatureWin]::PostMessage($win, 0x102, [IntPtr][int]$ch, [IntPtr]0) | Out-Null; Start-Sleep -Milliseconds 80 }
+    foreach ($ch in [char[]]'채윤 작업') { [FeatureWin]::PostMessageW($win, 0x102, [IntPtr][int]$ch, [IntPtr]0) | Out-Null; Start-Sleep -Milliseconds 80 }
     Start-Sleep 1
     $setupShot = Get-SetupCapture $win (Join-Path $shots 'space-add-profile-2-setup.png')
     $before = @(Get-MyProcesses $ctx.ExeName $ctx.Profile | Where-Object { $_.CommandLine -notlike '*--type=*' } | ForEach-Object { [int]$_.ProcessId })
@@ -877,6 +884,62 @@ function Invoke-SpaceAddProfile($Name, $version, $shots) {
     Remove-Item Env:RIVET_SETUP_POSITION -ErrorAction SilentlyContinue
     $env:RIVET_DATA_ROOT = $oldRoot
   }
+}
+
+# NFR-5: a Rivet card over a split window is one whole card. Nothing of either page, the panels'
+# gap or the browser's own drawing covers any part of it. The card's paper is looked for along a row
+# through its middle: from its left edge to its right edge every pixel is the card's.
+function Invoke-SettingsSplit($Name, $version, $shots) {
+  $ctx, $state = Start-Scene $Name 'settings-split' $urlA
+  try {
+    Open-Scene $ctx $state $urlA $null
+    if ($ctx.Error -and $ctx.Error -notin @('attach-failed', 'attach-incomplete')) { return @('NOT_DRIVEN', $null, $ctx.Error) }
+    if (-not (Test-Attached $ctx)) { return @('FAIL', $null, (Get-AttachFailure $ctx)) }
+    if (-not (Open-SecondPage $ctx $urlB)) { return @('NOT_DRIVEN', $null, 'the second page did not open') }
+    Send-RivetMessage $ctx 'Rivet.ToggleSplit'
+    Start-Sleep 6
+    $split = Get-Capture $ctx (Join-Path $shots 'settings-split-1-split.png')
+    $on = Test-TwoPages $split $script:ColourA $script:ColourB
+    if ($on.Verdict -ne 'PASS') { return @('NOT_DRIVEN', $split.Path, "the window did not split: $($on.Reason)") }
+    if (-not (Send-Flag $ctx 'rivet-tab.txt' 'settings')) { return @('NOT_DRIVEN', $split.Path, 'the runtime did not take the settings command') }
+    Start-Sleep 2
+    $open = Get-Capture $ctx (Join-Path $shots 'settings-split-2-card.png')
+    if (-not (Read-Log | Where-Object { $_ -match 'settings: open: true' })) { return @('FAIL', $open.Path, 'the settings card did not open') }
+    # A row through the card's middle: the longest run that holds neither test page's colour must
+    # reach from one page colour to the other, that is, the card covers the gap between them.
+    $y = [int]($open.Height / 2)
+    # The page that is not active is drawn a little darker, so the match is loose.
+    $isPage = { param($p) $r = ($p -shr 16) -band 255; $g = ($p -shr 8) -band 255; $b = $p -band 255
+      ([Math]::Abs($r - (($script:ColourA -shr 16) -band 255)) + [Math]::Abs($g - (($script:ColourA -shr 8) -band 255)) + [Math]::Abs($b - ($script:ColourA -band 255))) -lt 80 -or
+      ([Math]::Abs($r - (($script:ColourB -shr 16) -band 255)) + [Math]::Abs($g - (($script:ColourB -shr 8) -band 255)) + [Math]::Abs($b - ($script:ColourB -band 255))) -lt 80 }
+    $isPaper = { param($p) $r = ($p -shr 16) -band 255; $g = ($p -shr 8) -band 255; $b = $p -band 255; $r -ge 240 -and $g -ge 238 -and $b -ge 232 }
+    $runs = @(); $start = -1
+    for ($x = 0; $x -lt $open.Width; $x++) {
+      $paper = & $isPaper $open.Pixels[$y * $open.Width + $x]
+      if ($paper -and $start -lt 0) { $start = $x }
+      if (-not $paper -and $start -ge 0) { $runs += [pscustomobject]@{ A = $start; B = $x - 1 }; $start = -1 }
+    }
+    if ($start -ge 0) { $runs += [pscustomobject]@{ A = $start; B = $open.Width - 1 } }
+    $long = @($runs | Where-Object { $_.B - $_.A -gt 100 })
+    $desc = ($long | ForEach-Object { "$($_.A)-$($_.B)" }) -join ', '
+    if ($long.Count -ne 1) {
+      # What lies over the card's gap: the window's children with their places in client pixels.
+      $kids = @()
+      $child = [FeatureWin]::GetWindow($ctx.Hwnd, 5)
+      while ($child -ne [IntPtr]::Zero) {
+        $cls = New-Object System.Text.StringBuilder 64; [FeatureWin]::GetClassName($child, $cls, 64) | Out-Null
+        $r = New-Object FeatureWin+R; [FeatureWin]::GetWindowRect($child, [ref]$r) | Out-Null
+        $p = New-Object FeatureWin+P; $p.X = $r.L; $p.Y = $r.T; [FeatureWin]::ScreenToClient($ctx.Hwnd, [ref]$p) | Out-Null
+        $kids += "$($cls.ToString()) at $($p.X),$($p.Y) $($r.Ri - $r.L)x$($r.B - $r.T) visible $([FeatureWin]::IsWindowVisible($child))"
+        $child = [FeatureWin]::GetWindow($child, 2)
+      }
+      return @('FAIL', $open.Path, "the card's middle row is not one run of its paper: $desc; children: $($kids -join ' | ')")
+    }
+    $leftPage = & $isPage $open.Pixels[$y * $open.Width + [Math]::Max(0, $long[0].A - 40)]
+    $rightPage = & $isPage $open.Pixels[$y * $open.Width + [Math]::Min($open.Width - 1, $long[0].B + 40)]
+    if (-not ($leftPage -and $rightPage)) { return @('FAIL', $open.Path, "the card's paper $desc is not bounded by the pages on both sides (left $leftPage, right $rightPage)") }
+    @('PASS', $open.Path, "the card is whole over the split: paper $desc")
+  } finally { Stop-Scene $ctx }
 }
 
 # --- Split, the way a person does it ---------------------------------------------------------
@@ -1969,12 +2032,17 @@ function Invoke-AppbarWidth($Name, $shots) {
   } finally { Stop-Scene $ctx }
 }
 
-function Invoke-AppbarPeek($Name, $shots) {
-  $ctx, $state = Start-Scene $Name 'appbar-peek' $urlA
+function Invoke-AppbarPeek($Name, $shots, [switch]$Split) {
+  $ctx, $state = Start-Scene $Name $(if ($Split) { 'appbar-peek-split' } else { 'appbar-peek' }) $urlA
   try {
     Open-Scene $ctx $state $urlA $null
     if ($ctx.Error -and $ctx.Error -notin @('attach-failed', 'attach-incomplete')) { return @('NOT_DRIVEN', $null, $ctx.Error) }
     if (-not (Test-Attached $ctx)) { return @('FAIL', $null, (Get-AttachFailure $ctx)) }
+    if ($Split) {
+      if (-not (Open-SecondPage $ctx $urlB)) { return @('NOT_DRIVEN', $null, 'the second page did not open') }
+      Send-RivetMessage $ctx 'Rivet.ToggleSplit'
+      Start-Sleep 6
+    }
     $f = $ctx.Dpi / 96.0
     # The real pointer is never over the off-screen window, which would end a peek at once. This
     # flag keeps the peek until the posted pointer leaves.
@@ -1986,12 +2054,40 @@ function Invoke-AppbarPeek($Name, $shots) {
     $hidden = Wait-Log $skip 'appbar: hidden true' 10
     $one = Get-Capture $ctx (Join-Path $shots 'appbar-peek-1-hidden.png')
     if (-not $hidden) { return @('NOT_DRIVEN', $one.Path, 'the toggle click did not hide the appbar') }
+    # The pointer at the window's left edge is routed as Windows routes it: to the deepest window
+    # under the point, with the hit code that window gives, as a client move for the client area and
+    # a non-client move otherwise. A posted client move straight to the frame proves nothing.
     $skip = @(Read-Log).Count
-    Send-ClientMouse $ctx 0x200 ([int](4 * $f)) ([int](300 * $f))
+    $o = New-Object FeatureWin+P; $o.X = 0; $o.Y = 0
+    [FeatureWin]::ClientToScreen($ctx.Hwnd, [ref]$o) | Out-Null
+    $route = @()
+    foreach ($px in 0, [int](2 * $f), [int](6 * $f)) {
+      $sp = New-Object FeatureWin+P; $sp.X = $o.X + $px; $sp.Y = $o.Y + [int](300 * $f)
+      # WindowFromPoint skips hidden and disabled windows, as the system's own pointer routing does.
+      $target = [FeatureWin]::WindowFromPoint($sp)
+      $style = [int64][SurfaceWin]::GetLong($target, -16); $exStyle = [int64][SurfaceWin]::GetLong($target, -20)
+      $l = [IntPtr]((($sp.Y -band 0xffff) -shl 16) -bor ($sp.X -band 0xffff))
+      $hit = [int][FeatureWin]::SendMessage($target, 0x84, [IntPtr]::Zero, $l)
+      $cls = New-Object System.Text.StringBuilder 64; [FeatureWin]::GetClassName($target, $cls, 64) | Out-Null
+      $route += "x=$px -> $($cls.ToString()) $('{0:x}' -f $target.ToInt64()) style $('{0:x}' -f $style) ex $('{0:x}' -f $exStyle) hit $hit"
+      if ($hit -eq 1) {
+        $cp = $sp; [FeatureWin]::ScreenToClient($target, [ref]$cp) | Out-Null
+        [FeatureWin]::PostMessage($target, 0x200, [IntPtr]::Zero, [IntPtr]((($cp.Y -band 0xffff) -shl 16) -bor ($cp.X -band 0xffff))) | Out-Null
+      } elseif ($hit -gt 0) {
+        [FeatureWin]::PostMessage($target, 0xA0, [IntPtr]$hit, $l) | Out-Null
+      }
+      Start-Sleep -Milliseconds 300
+    }
     $peek = Wait-Log $skip 'appbar: peek true' 10
     Start-Sleep 1
     $two = Get-Capture $ctx (Join-Path $shots 'appbar-peek-2-peek.png')
-    if (-not $peek) { return @('FAIL', $two.Path, 'the pointer at the left edge did not show the hidden appbar') }
+    if (-not $peek) { return @('FAIL', $two.Path, "the pointer at the left edge did not show the hidden appbar: $($route -join '; ')") }
+    # The log only says the peek began; the capture must show the floating appbar over the page.
+    $px = $two.Pixels[[int](300 * $f) * $two.Width + [int](120 * $f)]
+    $pr = ($px -shr 16) -band 255; $pg = ($px -shr 8) -band 255; $pb = $px -band 255
+    $onPage = ([Math]::Abs($pr - (($script:ColourA -shr 16) -band 255)) + [Math]::Abs($pg - (($script:ColourA -shr 8) -band 255)) + [Math]::Abs($pb - ($script:ColourA -band 255))) -lt 80
+    $closed = @(Read-Log | Select-Object -Skip $skip | Where-Object { $_ -match 'appbar: peek false' }) -join '; '
+    if ($onPage) { return @('FAIL', $two.Path, "the log showed a peek but the capture shows the page where the floating appbar should be ($pr,$pg,$pb); $closed; route: $($route -join '; ')") }
     # A point inside the floating appbar keeps it.
     $skip = @(Read-Log).Count
     Send-ClientMouse $ctx 0x200 ([int](120 * $f)) ([int](300 * $f))
@@ -3492,6 +3588,7 @@ foreach ($name in $Browsers) {
         'space' { Invoke-Space $name $version $shots }
         'space-add' { Invoke-SpaceAdd $name $version $shots }
         'browser-menu' { Invoke-BrowserMenu $name $version $shots }
+        'settings-split' { Invoke-SettingsSplit $name $version $shots }
         'space-add-profile' { Invoke-SpaceAddProfile $name $version $shots }
         'split-start' { Invoke-SplitPath $name $shots 'split-start' 'message' 'start' }
         'split-menu' { Invoke-SplitPath $name $shots 'split-menu' 'menu' 'colour' }
@@ -3527,6 +3624,7 @@ foreach ($name in $Browsers) {
         'address-suggest' { Invoke-AddressSuggest $name $shots }
         'appbar-width' { Invoke-AppbarWidth $name $shots }
         'appbar-peek' { Invoke-AppbarPeek $name $shots }
+        'appbar-peek-split' { Invoke-AppbarPeek $name $shots -Split }
         'open-link-running' { Invoke-OpenLink $name $shots 'running' }
         'open-link-start' { Invoke-OpenLink $name $shots 'start' }
         'credentials-browser' { Invoke-Credentials $name $shots 'browser' }

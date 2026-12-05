@@ -36,6 +36,9 @@ impl Appbar {
             }
             return Ok(());
         };
+        if self.settings_painted.is_none() {
+            self.raise(&self.settings.clone())?;
+        }
         self.settings.SetOffsetX2(view.x.round())?;
         self.settings.SetOffsetY2(view.y.round())?;
         // The caret is a visual of its own, so a blink paints nothing here.
