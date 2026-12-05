@@ -55,6 +55,17 @@ feature exists.
 - Ember owns the shared user settings and logical workspace record. It does not become a transport
   for raw browser profiles.
 
+## Text on Rivet's surface
+
+- Never size or cut text by its character count or by a fixed advance per letter. A font's
+  advance only holds for the letters it has; Korean and other scripts fall back to wider fonts.
+  Measure with DirectWrite (`appbar::measure`) and let DirectWrite end a line that does not fit
+  with an ellipsis (`appbar::trim_line`).
+- Port a mockup's CSS sizing (`width: auto`, `text-overflow`) as measurement and trimming, not as
+  numbers read off one screenshot.
+- Text a person or a page supplies (profile, space and tab names, addresses) is tested and
+  captured with Korean as well as Latin samples.
+
 ## Branches
 
 `develop` is where work happens. `release` and `main` are produced from it by

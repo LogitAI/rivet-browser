@@ -32,7 +32,8 @@ use windows::Win32::Graphics::DirectWrite::{
     DWRITE_FONT_AXIS_VALUE, DWRITE_FONT_STRETCH_NORMAL, DWRITE_FONT_STYLE_NORMAL,
     DWRITE_FONT_WEIGHT, DWRITE_PARAGRAPH_ALIGNMENT_CENTER, DWRITE_TEXT_ALIGNMENT_CENTER,
     DWRITE_TEXT_ALIGNMENT_LEADING, DWRITE_TEXT_ALIGNMENT_TRAILING, DWRITE_TEXT_METRICS,
-    DWRITE_TEXT_RANGE, DWRITE_WORD_WRAPPING_NO_WRAP,
+    DWRITE_TEXT_RANGE, DWRITE_TRIMMING, DWRITE_TRIMMING_GRANULARITY_CHARACTER,
+    DWRITE_WORD_WRAPPING_NO_WRAP,
 };
 use windows::Win32::Graphics::Dxgi::Common::{
     DXGI_ALPHA_MODE_PREMULTIPLIED, DXGI_FORMAT_B8G8R8A8_UNORM,
@@ -100,11 +101,9 @@ const ACTIVE: Type = style("Manrope", 12.5, 600, 0.0);
 /// The study's `.where b` and `.security`.
 const ADDRESS_TITLE: Type = style("Manrope", 12.0, 600, 0.0);
 const CHIP_TEXT: Type = style("Manrope", 11.5, 600, 0.0);
-/// The address of a page in developer mode: a monospace font every Windows has, its size and the
-/// width of one of its characters at that size, in DIPs.
+/// The address of a page in developer mode: a monospace font every Windows has, and its size.
 const MONO_FAMILY: &str = "Consolas";
 const MONO_SIZE: f32 = 12.0;
-const MONO_ADVANCE: f32 = 6.6;
 /// The developer ground behind the address, a cool slate.
 const DEV_FIELD: u32 = 0x3d5a80;
 /// The developer row of the study's `.toolbar.dev`: its dark ground, its lower edge, the icons and
@@ -1238,10 +1237,9 @@ impl Appbar {
                         let room = (area.right - 10.0 - left).max(0.0);
                         if !bar.editing && bar.dev {
                             // Developer mode: the whole address in a monospace system font.
-                            let shown = crate::dev_mode::fit_address(&bar.url, room, MONO_ADVANCE);
                             canvas.mono_text(
                                 rect(left, area.top, room, 28.0),
-                                &shown,
+                                &bar.url,
                                 DEV_ADDRESS,
                             )?;
                         } else if !bar.editing {
@@ -1466,6 +1464,21 @@ impl Appbar {
         }
         self.device.Commit()
     }
+}
+
+/// Makes one line of `format` end in an ellipsis where DirectWrite runs out of room, so text that
+/// does not fit is cut at a whole letter, in any script and font, and never in the middle of one.
+pub(crate) unsafe fn trim_line(
+    dwrite: &windows::Win32::Graphics::DirectWrite::IDWriteFactory,
+    format: &windows::Win32::Graphics::DirectWrite::IDWriteTextFormat,
+) -> Result<()> {
+    let sign = dwrite.CreateEllipsisTrimmingSign(format)?;
+    let trimming = DWRITE_TRIMMING {
+        granularity: DWRITE_TRIMMING_GRANULARITY_CHARACTER,
+        delimiter: 0,
+        delimiterCount: 0,
+    };
+    format.SetTrimming(&trimming, &sign)
 }
 
 /// The width of one line of text in a style, in device-independent pixels.
@@ -1718,6 +1731,7 @@ impl Canvas<'_> {
         )?;
         format.SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP)?;
         format.SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER)?;
+        trim_line(self.dwrite, &format)?;
         let wide: Vec<u16> = value.encode_utf16().collect();
         let layout = self.dwrite.CreateTextLayout(
             &wide,
@@ -1775,6 +1789,7 @@ impl Canvas<'_> {
         } else {
             DWRITE_TEXT_ALIGNMENT_LEADING
         })?;
+        trim_line(self.dwrite, &format)?;
         let text: Vec<u16> = value.encode_utf16().collect();
         let layout = self.dwrite.CreateTextLayout(
             &text,
@@ -1904,6 +1919,8 @@ impl Canvas<'_> {
         )?;
         format.SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER)?;
         format.SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER)?;
+        format.SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP)?;
+        trim_line(self.dwrite, &format)?;
         let text: Vec<u16> = value.encode_utf16().collect();
         let layout = self.dwrite.CreateTextLayout(
             &text,
@@ -2034,7 +2051,13 @@ impl Canvas<'_> {
         )?;
         let profile_name = crate::installed_browsers::profile_name(space.browser, &space.profile);
         let badge_text = space.badge_named(&profile_name);
-        let badge_width = 26.0 + 6.0 * badge_text.chars().count() as f32;
+        // Measured, not counted: a profile name in Korean or another wide script is drawn in a
+        // fallback font about twice as wide as the badge's own letters. The badge stops short of
+        // the space's name.
+        let name_width = measure(self.dwrite, self.fonts, SPACE_NAME, &space.name)?.min(120.0);
+        let room = (w - 8.0 - 8.0 - (left + 8.0 + name_width + 12.0)).max(40.0);
+        let badge_width =
+            (26.0 + measure(self.dwrite, self.fonts, BADGE, &badge_text)?).min(room);
         let badge = rect(w - 8.0 - 8.0 - badge_width, 111.0, badge_width, 20.0);
         self.fill_rounded(badge, 6.0, rgba(WHITE, 0.5))?;
         self.dot(badge.left + 7.0, 118.0, 6.0, rivet_core::space_accent(tint))?;

@@ -77,6 +77,7 @@ public static class FeatureWin{
  [DllImport("user32.dll")] public static extern IntPtr SetThreadDpiAwarenessContext(IntPtr c);
  [DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr h,IntPtr a,int x,int y,int w,int ht,uint f);
  [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr h,uint m,IntPtr w,IntPtr l);
+ [DllImport("user32.dll",CharSet=CharSet.Unicode,EntryPoint="PostMessageW")] public static extern bool PostMessageW(IntPtr h,uint m,IntPtr w,IntPtr l);
  [DllImport("user32.dll")] public static extern IntPtr SendMessage(IntPtr h,uint m,IntPtr w,IntPtr l);
  [DllImport("user32.dll")] public static extern bool PrintWindow(IntPtr h,IntPtr dc,uint f);
  [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h,out R r);
@@ -808,13 +809,19 @@ function Invoke-SpaceAddProfile($Name, $version, $shots) {
   New-Item -ItemType Directory -Force $script:flagDir | Out-Null
   $script:logFile = Join-Path $script:flagDir 'rivet-vertical-tabs.log'
   [IO.File]::WriteAllText($script:logFile, '')
+  # The first profile carries a Korean name, as a person's profile can, so the appbar's badge is
+  # seen with letters wider than the badge font's own.
+  $localState = @{ profile = @{ info_cache = @{ Default = @{ name = '채윤 개인 프로필' } } } } | ConvertTo-Json -Depth 5
+  [IO.File]::WriteAllText((Join-Path $ctx.Profile 'Local State'), $localState, (New-Object System.Text.UTF8Encoding $false))
   try {
     Open-Scene $ctx $state $urlA $null @('--profile-directory', 'Default')
     if ($ctx.Error -and $ctx.Error -notin @('attach-failed', 'attach-incomplete')) { return @('NOT_DRIVEN', $null, $ctx.Error) }
     if (-not (Test-Attached $ctx)) { $c = Get-Capture $ctx (Join-Path $shots 'space-add-profile-1.png'); return @('FAIL', $c.Path, (Get-AttachFailure $ctx)) }
     Start-Sleep 5
     # Where this browser is in the setup's list.
-    $list = & (Join-Path $debug 'rivet.exe') setup --list --json | ConvertFrom-Json
+    $encoding = [Console]::OutputEncoding
+    [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding $false
+    try { $list = & (Join-Path $debug 'rivet.exe') setup --list --json | ConvertFrom-Json } finally { [Console]::OutputEncoding = $encoding }
     $index = -1
     for ($i = 0; $i -lt $list.Count; $i++) { if ($list[$i].path -ieq $ctx.ExePath) { $index = $i; break } }
     if ($index -lt 0) { return @('NOT_DRIVEN', $null, "the setup does not list $($ctx.ExePath)") }
@@ -832,7 +839,7 @@ function Invoke-SpaceAddProfile($Name, $version, $shots) {
     if ($index -gt 0) { foreach ($k in 1..$index) { [FeatureWin]::PostMessage($win, 0x100, [IntPtr]0x28, [IntPtr]0) | Out-Null; Start-Sleep -Milliseconds 400 } }
     Start-Sleep 1
     # The profile field takes the typed name of a new profile.
-    foreach ($ch in [char[]]'Work') { [FeatureWin]::PostMessage($win, 0x102, [IntPtr][int]$ch, [IntPtr]0) | Out-Null; Start-Sleep -Milliseconds 80 }
+    foreach ($ch in [char[]]'채윤 작업') { [FeatureWin]::PostMessageW($win, 0x102, [IntPtr][int]$ch, [IntPtr]0) | Out-Null; Start-Sleep -Milliseconds 80 }
     Start-Sleep 1
     $setupShot = Get-SetupCapture $win (Join-Path $shots 'space-add-profile-2-setup.png')
     $before = @(Get-MyProcesses $ctx.ExeName $ctx.Profile | Where-Object { $_.CommandLine -notlike '*--type=*' } | ForEach-Object { [int]$_.ProcessId })

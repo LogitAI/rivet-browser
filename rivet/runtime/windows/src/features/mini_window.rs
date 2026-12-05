@@ -1027,6 +1027,7 @@ impl Surface {
         if centred {
             format.SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER)?;
         }
+        crate::appbar::trim_line(&self.dwrite, &format)?;
         let wide: Vec<u16> = text.encode_utf16().collect();
         let layout = self.dwrite.CreateTextLayout(
             &wide,

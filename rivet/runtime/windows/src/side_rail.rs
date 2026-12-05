@@ -502,6 +502,7 @@ impl Rail {
         )?;
         format.SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER)?;
         format.SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP)?;
+        crate::appbar::trim_line(&self.dwrite, &format)?;
         let text: Vec<u16> = text.encode_utf16().collect();
         self.dwrite
             .CreateTextLayout(&text, &format, width, TIP_HEIGHT)
@@ -723,6 +724,7 @@ impl Rail {
         )?;
         format.SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER)?;
         format.SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP)?;
+        crate::appbar::trim_line(&self.dwrite, &format)?;
         let text: Vec<u16> = key.look.name.encode_utf16().collect();
         let layout = self.dwrite.CreateTextLayout(
             &text,
