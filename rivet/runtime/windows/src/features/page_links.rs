@@ -17,7 +17,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{KillTimer, SetTimer};
 use crate::features::link_preview::HOLD_MS;
 
 /// The timer of a press on a link that may become a long press.
-const LINK_HOLD_TIMER: usize = 0x5249_564C;
+use crate::timer_ids::LINK_HOLD_TIMER;
 
 /// How far a press may move, in pixels, before it is a drag rather than a long press.
 const SLOP: i32 = 4;

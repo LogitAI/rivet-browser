@@ -301,7 +301,7 @@ fn is_waiting(window: HWND) -> bool {
 }
 
 /// The timer that asks the browser again to lay a window out for Rivet's frame.
-const ATTACH_LAYOUT_TIMER: usize = 0x5249_414C;
+use crate::timer_ids::ATTACH_LAYOUT_TIMER;
 /// How often, and how many times, the browser is asked again, all within the longest hide.
 const ATTACH_LAYOUT_RETRY_MS: u32 = 300;
 const ATTACH_LAYOUT_TRIES: u32 = 4;
@@ -481,9 +481,9 @@ thread_local! {
 const VK_OEM_5: usize = 0xDC;
 /// `WM_MOUSELEAVE`, which `windows-sys` does not export.
 const WM_MOUSELEAVE: u32 = 0x02A3;
-const PEEK_TIMER: usize = 0x5249_5650;
+use crate::timer_ids::PEEK_TIMER;
 /// One frame of a control's press or release, at about 60 Hz.
-const PRESS_TIMER: usize = 0x5249_5652;
+use crate::timer_ids::PRESS_TIMER;
 
 /// Milliseconds on a clock that all press feedback of this process shares.
 fn now_ms() -> f32 {
@@ -2326,7 +2326,7 @@ unsafe fn nudge_size(window: HWND, before: Option<i32>, after: Option<i32>) {
 }
 
 /// Shows or puts away the floating appbar of a hidden one, sliding it.
-unsafe fn set_peek(window: HWND, on: bool) {
+unsafe fn set_peek(window: HWND, on: bool, why: &str) {
     let changed = edit_layout(window, |layout| {
         let changed = layout.collapsed && layout.peek != on;
         if changed {
@@ -2335,7 +2335,7 @@ unsafe fn set_peek(window: HWND, on: bool) {
         changed
     });
     if changed {
-        crate::trace::trace(&format!("appbar: peek {on}"));
+        crate::trace::trace(&format!("appbar: peek {on}: {why}"));
         SetTimer(window, PEEK_TIMER, 16, None);
     }
 }
@@ -2366,9 +2366,9 @@ unsafe fn track_pointer(window: HWND, x: i32, y: i32) {
             };
             TrackMouseEvent(&mut tracking);
         }
-        set_peek(window, true);
+        set_peek(window, true, &format!("the pointer reached the edge at {dx},{dy}"));
     } else if layout.peek && !layout.keeps_peek(dx, dy, height as i32) {
-        set_peek(window, false);
+        set_peek(window, false, &format!("the pointer moved to {dx},{dy}, off the floating appbar"));
     }
 }
 
@@ -2386,7 +2386,7 @@ unsafe fn check_peek(window: HWND, strict: bool) {
         // flag file in the debug folder keeps such a peek from leaving with the real pointer.
         let held = debug_directory().is_some_and(|dir| dir.join("rivet-hold-peek.flag").exists());
         if strict && !held {
-            set_peek(window, false);
+            set_peek(window, false, "the pointer is over another window");
         }
         return;
     }
@@ -2398,7 +2398,7 @@ unsafe fn check_peek(window: HWND, strict: bool) {
         ((cursor.y - top_border(window)) as f32 / factor).floor() as i32,
     );
     if !layout.keeps_peek(x, y, height as i32) {
-        set_peek(window, false);
+        set_peek(window, false, &format!("the pointer rests at {x},{y}, off the floating appbar"));
     }
 }
 
@@ -2443,7 +2443,7 @@ unsafe fn end_drag(window: HWND) {
 }
 
 /// Ticks while a pointer position of the width drag waits for its frame.
-const DRAG_TIMER: usize = 0x5249_5653 + 1;
+use crate::timer_ids::DRAG_TIMER;
 
 /// The shortest time between two layouts of the width drag, one displayed frame.
 const DRAG_FRAME_MS: f32 = 16.0;
@@ -2544,11 +2544,11 @@ fn nav_frame_color(window: HWND) -> Option<u32> {
     attached(window).then(|| 0xFF00_0000 | rivet_core::space_frame(space_tint(window)))
 }
 
-const TAB_REFRESH_TIMER: usize = 0x5249_5645;
-const OPEN_LATER_TIMER: usize = 0x5249_5646;
+use crate::timer_ids::TAB_REFRESH_TIMER;
+use crate::timer_ids::OPEN_LATER_TIMER;
 /// Lays the second page view out again for a short while after the window changes size, because
 /// the browser may lay its page view out after the size message returns.
-const SECOND_VIEW_TIMER: usize = 0x5249_5647;
+use crate::timer_ids::SECOND_VIEW_TIMER;
 /// Ticks of `SECOND_VIEW_TIMER` in a row that moved nothing, after which it stops.
 static SECOND_VIEW_IDLE: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
 

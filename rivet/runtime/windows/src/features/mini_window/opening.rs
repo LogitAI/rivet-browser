@@ -27,7 +27,7 @@ pub(crate) const MARKER_PREFIX: &str = "rivet-mini-window-";
 pub(crate) const TICK_MS: u32 = 50;
 pub(crate) const LONGEST_WAIT_MS: u32 = 10_000;
 /// The timer on the Rivet window that looks for the new window. It spells "RIMO".
-pub(crate) const OPEN_TIMER: usize = 0x5249_4d4f;
+pub(crate) use crate::timer_ids::MINI_OPEN_TIMER as OPEN_TIMER;
 
 /// The fragment that names request `request` of process `process`.
 pub(crate) fn marker(process: u32, request: u32) -> String {

@@ -2054,12 +2054,40 @@ function Invoke-AppbarPeek($Name, $shots, [switch]$Split) {
     $hidden = Wait-Log $skip 'appbar: hidden true' 10
     $one = Get-Capture $ctx (Join-Path $shots 'appbar-peek-1-hidden.png')
     if (-not $hidden) { return @('NOT_DRIVEN', $one.Path, 'the toggle click did not hide the appbar') }
+    # The pointer at the window's left edge is routed as Windows routes it: to the deepest window
+    # under the point, with the hit code that window gives, as a client move for the client area and
+    # a non-client move otherwise. A posted client move straight to the frame proves nothing.
     $skip = @(Read-Log).Count
-    Send-ClientMouse $ctx 0x200 ([int](4 * $f)) ([int](300 * $f))
+    $o = New-Object FeatureWin+P; $o.X = 0; $o.Y = 0
+    [FeatureWin]::ClientToScreen($ctx.Hwnd, [ref]$o) | Out-Null
+    $route = @()
+    foreach ($px in 0, [int](2 * $f), [int](6 * $f)) {
+      $sp = New-Object FeatureWin+P; $sp.X = $o.X + $px; $sp.Y = $o.Y + [int](300 * $f)
+      # WindowFromPoint skips hidden and disabled windows, as the system's own pointer routing does.
+      $target = [FeatureWin]::WindowFromPoint($sp)
+      $style = [int64][SurfaceWin]::GetLong($target, -16); $exStyle = [int64][SurfaceWin]::GetLong($target, -20)
+      $l = [IntPtr]((($sp.Y -band 0xffff) -shl 16) -bor ($sp.X -band 0xffff))
+      $hit = [int][FeatureWin]::SendMessage($target, 0x84, [IntPtr]::Zero, $l)
+      $cls = New-Object System.Text.StringBuilder 64; [FeatureWin]::GetClassName($target, $cls, 64) | Out-Null
+      $route += "x=$px -> $($cls.ToString()) $('{0:x}' -f $target.ToInt64()) style $('{0:x}' -f $style) ex $('{0:x}' -f $exStyle) hit $hit"
+      if ($hit -eq 1) {
+        $cp = $sp; [FeatureWin]::ScreenToClient($target, [ref]$cp) | Out-Null
+        [FeatureWin]::PostMessage($target, 0x200, [IntPtr]::Zero, [IntPtr]((($cp.Y -band 0xffff) -shl 16) -bor ($cp.X -band 0xffff))) | Out-Null
+      } elseif ($hit -gt 0) {
+        [FeatureWin]::PostMessage($target, 0xA0, [IntPtr]$hit, $l) | Out-Null
+      }
+      Start-Sleep -Milliseconds 300
+    }
     $peek = Wait-Log $skip 'appbar: peek true' 10
     Start-Sleep 1
     $two = Get-Capture $ctx (Join-Path $shots 'appbar-peek-2-peek.png')
-    if (-not $peek) { return @('FAIL', $two.Path, 'the pointer at the left edge did not show the hidden appbar') }
+    if (-not $peek) { return @('FAIL', $two.Path, "the pointer at the left edge did not show the hidden appbar: $($route -join '; ')") }
+    # The log only says the peek began; the capture must show the floating appbar over the page.
+    $px = $two.Pixels[[int](300 * $f) * $two.Width + [int](120 * $f)]
+    $pr = ($px -shr 16) -band 255; $pg = ($px -shr 8) -band 255; $pb = $px -band 255
+    $onPage = ([Math]::Abs($pr - (($script:ColourA -shr 16) -band 255)) + [Math]::Abs($pg - (($script:ColourA -shr 8) -band 255)) + [Math]::Abs($pb - ($script:ColourA -band 255))) -lt 80
+    $closed = @(Read-Log | Select-Object -Skip $skip | Where-Object { $_ -match 'appbar: peek false' }) -join '; '
+    if ($onPage) { return @('FAIL', $two.Path, "the log showed a peek but the capture shows the page where the floating appbar should be ($pr,$pg,$pb); $closed; route: $($route -join '; ')") }
     # A point inside the floating appbar keeps it.
     $skip = @(Read-Log).Count
     Send-ClientMouse $ctx 0x200 ([int](120 * $f)) ([int](300 * $f))

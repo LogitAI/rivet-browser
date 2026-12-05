@@ -134,7 +134,7 @@ const OPEN_RIGHT: f32 = 4.0;
 const OPEN_BOTTOM: f32 = 6.0;
 /// The timer that follows the pointer, in milliseconds.
 const POLL_MS: u32 = 70;
-const POLL_TIMER: usize = 0x5249_5253;
+use crate::timer_ids::RAIL_POLL_TIMER as POLL_TIMER;
 /// The label over a hovered button: 26 DIPs tall, padded by 10, 6 away from the rail.
 const TIP_HEIGHT: f32 = 26.0;
 const TIP_PAD_X: f32 = 10.0;

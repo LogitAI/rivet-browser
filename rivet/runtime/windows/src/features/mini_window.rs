@@ -79,10 +79,10 @@ const TAB_GLYPH: char = '\u{E8A7}';
 const CLOSE_GLYPH: char = '\u{E8BB}';
 
 /// The timer that keeps the row's title current.
-const TITLE_TIMER: usize = 0x5249_4d57;
+use crate::timer_ids::MINI_TITLE_TIMER as TITLE_TIMER;
 /// The timer that shows a new Mini Window once the browser has laid it out below Rivet's row. It
 /// spells "RIMR".
-const REVEAL_TIMER: usize = 0x5249_4d52;
+use crate::timer_ids::MINI_REVEAL_TIMER as REVEAL_TIMER;
 /// How long a new Mini Window stays hidden after Rivet takes it.
 const REVEAL_AFTER_MS: u32 = 120;
 

@@ -402,6 +402,7 @@ mod side_rail;
 mod spaces;
 #[cfg(windows)]
 mod targets;
+mod timer_ids;
 #[cfg(windows)]
 mod taskbar;
 #[cfg(windows)]
