@@ -120,6 +120,9 @@ impl Appbar {
             }
             return Ok(());
         };
+        if self.command_painted.is_none() {
+            self.raise(&self.command.clone())?;
+        }
         self.command.SetOffsetX2(bar.x.round())?;
         self.command.SetOffsetY2(bar.y.round())?;
         // The caret is a visual of its own, so a blink paints nothing here.
@@ -303,6 +306,9 @@ impl Appbar {
         let scale = dpi as f32 / 96.0;
         const REACH: f32 = 28.0;
         let pad = (REACH * scale).ceil();
+        if self.preview_painted.is_none() {
+            self.raise(&self.preview.clone())?;
+        }
         self.preview.SetOffsetX2((preview.x - pad).round())?;
         self.preview.SetOffsetY2((preview.y - pad).round())?;
         if self.preview_painted.as_ref() == Some(&(preview.clone(), dpi)) {

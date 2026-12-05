@@ -66,7 +66,12 @@ pub(crate) fn parts(width: f32, toggle: bool) -> Vec<(Part, f32, f32)> {
         x += BUTTON + BUTTON_GAP;
     }
     let left = x + ADDRESS_MARGIN_LEFT;
-    let right = width - CAPTION_ROOM - CAPTION_MARGIN - ADDRESS_MARGIN_RIGHT;
+    // The browser menu button sits between the address and the caption buttons.
+    let right = width
+        - CAPTION_ROOM
+        - CAPTION_MARGIN
+        - crate::features::browser_menu::ROOM
+        - ADDRESS_MARGIN_RIGHT;
     if right - left >= 56.0 {
         out.push((Part::Chip, left + ADDRESS_PAD - 4.0, CHIP));
         out.push((Part::Address, left, right - left));
@@ -329,7 +334,7 @@ fn factor(window: HWND) -> f32 {
 
 /// The bar of a window as left, top and width in DIPs, while the window shows a single page. A
 /// split's pages carry rows of their own.
-unsafe fn place(window: HWND) -> Option<[f32; 3]> {
+pub(crate) unsafe fn place(window: HWND) -> Option<[f32; 3]> {
     let panes = crate::features::split::panes(window);
     if !panes.is_empty() {
         // In a split of Rivet's second view, the bar is only the address of the focused pane's
@@ -342,10 +347,13 @@ unsafe fn place(window: HWND) -> Option<[f32; 3]> {
         let pane = panes
             .iter()
             .find(|pane| pane.active && pane.tab.is_some() && pane.tab == active)?;
-        let (_, x, width) =
-            crate::features::split::row_buttons(pane.width as f32, pane.first, pane.caption)
-                .into_iter()
-                .find(|button| button.0 == crate::features::split::RowButton::Address)?;
+        let (_, x, width) = crate::features::split::row_buttons(
+            pane.width as f32,
+            pane.first,
+            crate::features::split::trailing_room(pane.caption),
+        )
+        .into_iter()
+        .find(|button| button.0 == crate::features::split::RowButton::Address)?;
         return Some([pane.x as f32 + x, pane.row_y as f32, width]);
     }
     let panel = crate::features::frame_layout::panel_bounds(window)?;
@@ -624,7 +632,7 @@ unsafe fn begin(window: HWND, bar: &mut Bar) {
 
 /// The timer that re-reads the browser's result while a query's slower providers answer. It runs
 /// only after a key changed the text, is replaced by the next key and is stopped when editing ends.
-const REFRESH_TIMER: usize = 0x5281;
+use crate::timer_ids::ADDRESS_REFRESH_TIMER as REFRESH_TIMER;
 /// When the result is read again after a query, in milliseconds from the previous read. The
 /// history providers' slower pass and the search engine answer within these.
 pub(crate) const REFRESH_DELAYS_MS: [u32; 3] = [100, 200, 500];
@@ -1871,8 +1879,24 @@ mod tests {
             .iter()
             .find(|p| p.0 == Part::Address)
             .unwrap();
-        // 4 DIP `.where` margin, 4 DIP `.caption` margin, then three 46 DIP buttons.
-        assert_eq!(x + w, 1000.0 - 4.0 - 4.0 - 138.0);
+        // 4 DIP `.where` margin, the 28 DIP browser menu button, 4 DIP `.caption` margin, then
+        // three 46 DIP buttons.
+        assert_eq!(x + w, 1000.0 - 4.0 - 28.0 - 4.0 - 138.0);
+    }
+
+    #[test]
+    fn fr12_browser_menu_button_sits_between_the_address_and_the_caption_buttons() {
+        let (_, x, w) = *parts(1000.0, true)
+            .iter()
+            .find(|p| p.0 == Part::Address)
+            .unwrap();
+        let caption = caption_buttons(1000.0)[0].1;
+        let button = crate::features::browser_menu::button_left(caption);
+        assert!(x + w < button, "the address ends before the button");
+        assert_eq!(
+            button + crate::features::browser_menu::BUTTON + CAPTION_MARGIN,
+            caption
+        );
     }
 
     #[test]

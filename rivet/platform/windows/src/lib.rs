@@ -375,6 +375,95 @@ fn descends_from(
     false
 }
 
+/// Whether two folder names read from windows or arguments are the same folder. Slash direction,
+/// trailing separators and letter case do not matter on Windows.
+pub fn same_folder(a: &str, b: &str) -> bool {
+    let normal = |text: &str| {
+        text.trim()
+            .trim_matches('"')
+            .trim_end_matches(['\\', '/'])
+            .replace('/', "\\")
+            .to_lowercase()
+    };
+    !normal(a).is_empty() && normal(a) == normal(b)
+}
+
+/// The process that holds a browser's user data folder. Chromium's process singleton makes a
+/// message-only window of class `Chrome_MessageWindow` titled with the folder, so the folder finds
+/// its process without reading anything of the process's command line or memory.
+#[cfg(windows)]
+pub fn user_data_holder(user_data: &Path) -> Option<u32> {
+    use windows_sys::Win32::Foundation::HWND;
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        FindWindowExW, GetWindowTextW, GetWindowThreadProcessId, HWND_MESSAGE,
+    };
+    let class: Vec<u16> = rivet_core::browser_profiles::MESSAGE_WINDOW_CLASS
+        .encode_utf16()
+        .chain(std::iter::once(0))
+        .collect();
+    let wanted = user_data.to_string_lossy();
+    let mut previous: HWND = std::ptr::null_mut();
+    // Bounded, so a window list that changes under the search cannot keep it going.
+    for _ in 0..4096 {
+        let found =
+            unsafe { FindWindowExW(HWND_MESSAGE, previous, class.as_ptr(), std::ptr::null()) };
+        if found.is_null() {
+            return None;
+        }
+        previous = found;
+        let mut name = [0u16; 1024];
+        let length = unsafe { GetWindowTextW(found, name.as_mut_ptr(), name.len() as i32) };
+        if length > 0 && same_folder(&String::from_utf16_lossy(&name[..length as usize]), &wanted) {
+            let mut process = 0u32;
+            unsafe { GetWindowThreadProcessId(found, &mut process) };
+            return Some(process).filter(|process| *process != 0);
+        }
+    }
+    None
+}
+
+/// Whether `process` carries the mark the Rivet runtime leaves in a browser process it attached
+/// to, which only a process Rivet started can have. The mark is a named kernel object that goes
+/// with its process, so a process number Windows gave again to another program never has it.
+#[cfg(windows)]
+pub fn carries_rivet_runtime(process: u32) -> bool {
+    use windows_sys::Win32::Foundation::CloseHandle;
+    use windows_sys::Win32::System::Threading::OpenMutexW;
+    const SYNCHRONIZE: u32 = 0x0010_0000;
+    let name: Vec<u16> = rivet_core::browser_profiles::runtime_mark(process)
+        .encode_utf16()
+        .chain(std::iter::once(0))
+        .collect();
+    let handle = unsafe { OpenMutexW(SYNCHRONIZE, 0, name.as_ptr()) };
+    if handle.is_null() {
+        return false;
+    }
+    unsafe { CloseHandle(handle) };
+    true
+}
+
+/// Who uses a browser's user data folder now: no one, a browser Rivet started, or a browser Rivet
+/// did not start.
+pub fn user_data_use(user_data: &Path) -> rivet_core::browser_profiles::Use {
+    rivet_core::browser_profiles::user_data_use(
+        rivet_core::browser_profiles::lock_held(user_data),
+        user_data_holder(user_data),
+        carries_rivet_runtime,
+    )
+}
+
+/// Reports that message windows are unavailable on non-Windows targets.
+#[cfg(not(windows))]
+pub fn user_data_holder(_user_data: &Path) -> Option<u32> {
+    None
+}
+
+/// Reports that runtime marks are unavailable on non-Windows targets.
+#[cfg(not(windows))]
+pub fn carries_rivet_runtime(_process: u32) -> bool {
+    false
+}
+
 /// Reports that the launch clock is unavailable on non-Windows targets.
 #[cfg(not(windows))]
 pub fn launch_clock() -> u64 {
@@ -1103,6 +1192,30 @@ fn wide(value: &str) -> Vec<u16> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn fr1_the_message_window_title_finds_the_same_user_data_folder() {
+        assert!(same_folder(
+            r"C:\Users\a\AppData\Local\Google\Chrome\User Data",
+            r"c:/users/a/appdata/local/google/chrome/user data/"
+        ));
+        assert!(!same_folder(
+            r"C:\Local\Google\Chrome\User Data",
+            r"C:\Local\Microsoft\Edge\User Data"
+        ));
+        assert!(!same_folder("", ""));
+    }
+
+    #[test]
+    fn fr1_running_browser_on_the_same_user_data_is_not_entered() {
+        // A folder nobody holds is free, and a process that carries no Rivet mark is never Rivet's.
+        let folder = rivet_core::paths::TestDir::new("fr1-platform-free");
+        assert_eq!(
+            user_data_use(&folder),
+            rivet_core::browser_profiles::Use::Free
+        );
+        assert!(!carries_rivet_runtime(std::process::id()));
+    }
 
     #[test]
     fn fr1_module_snapshot_is_retried_while_the_browser_loads_modules() {

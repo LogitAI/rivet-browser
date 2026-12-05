@@ -1,4 +1,4 @@
-//! The first setup window.
+//! The setup window, for the first setup and for each new space.
 //!
 //! It is the one Rivet window that exists before a browser window does, so it is a window of its
 //! own: borderless, drawn with Direct2D and DirectWrite in the shell study's fonts and colours.
@@ -7,9 +7,9 @@
 
 use crate::config::{self, Saved, Start};
 use crate::detect::{Browser, Disk, Status};
-use crate::model::{self, Hit, Layout, Model, Rect};
+use crate::model::{self, Hit, Layout, Model, Purpose, Rect};
 use crate::textservices::{Field, TIMER_BASE, TIMER_LAST};
-use crate::{launch, system};
+use crate::{launch, new_space, system};
 use std::collections::HashMap;
 use std::path::PathBuf;
 use windows::core::{Interface, HSTRING, PCWSTR};
@@ -559,6 +559,26 @@ struct App {
     caret_on: bool,
     tracking: bool,
     visible: usize,
+    /// Set while the chosen browser is prepared and started on another thread. The window keeps
+    /// drawing and answering, and takes no other choice until that ends.
+    busy: bool,
+}
+
+/// Posted to the setup window when starting the chosen browser has ended. Its `LPARAM` is a
+/// `Box<Result<(), String>>` with the outcome.
+const STARTED: u32 = WM_APP + 1;
+
+/// Saves the choice and starts it on a thread of its own, then hands the outcome to `done`.
+/// Preparing a build new to Rivet takes up to a minute, and a window whose thread does that stops
+/// answering, so Windows marks it as not responding.
+pub(crate) fn start_in_background<F>(
+    saved: Saved,
+    start: F,
+    done: impl FnOnce(Result<(), String>) + Send + 'static,
+) where
+    F: FnOnce(&Saved) -> Result<(), String> + Send + 'static,
+{
+    std::thread::spawn(move || done(start(&saved)));
 }
 
 impl App {
@@ -587,7 +607,7 @@ impl App {
             .model
             .profiles
             .iter()
-            .map(|name| canvas.measure(CHIP, name) + 28.0)
+            .map(|profile| canvas.measure(CHIP, &profile.name) + 28.0)
             .collect();
         let fit = model::chips_that_fit(&widths);
         widths[..fit].to_vec()
@@ -606,6 +626,14 @@ impl App {
             bottom: self.to_px(text.y) + self.to_px(text.h),
         };
         self.field.place(client, FIELD_TEXT, self.dpi);
+    }
+
+    /// Puts the profile the model offers for the chosen browser into the text field, ready to be
+    /// typed over with the name of a new profile.
+    unsafe fn show_profile(&mut self) {
+        self.field.set_text(&self.model.profile);
+        self.field.select_all();
+        self.sync_text();
     }
 
     /// Takes in what the text engine now holds as the profile name.
@@ -675,7 +703,7 @@ impl App {
                 w: 360.0,
                 h: 30.0,
             },
-            "Set up Rivet",
+            self.model.purpose.title(),
             INK,
             Align::Left,
             false,
@@ -688,7 +716,7 @@ impl App {
                 w: 400.0,
                 h: 18.0,
             },
-            "Choose the browser Rivet works in, and a profile for it.",
+            self.model.purpose.subtitle(),
             MUTED,
             Align::Left,
             false,
@@ -796,7 +824,7 @@ impl App {
         canvas.text(
             LABEL,
             layout.profile_label,
-            "RIVET PROFILE",
+            "PROFILE",
             MUTED,
             Align::Left,
             false,
@@ -808,16 +836,17 @@ impl App {
 
         if layout.chips.is_empty() {
             let hint = if self.model.profiles.is_empty() {
-                "No Rivet profile for this browser yet. It is made when you finish."
+                "No profile in this browser yet. Type a name for a new one."
             } else {
                 ""
             };
             canvas.text(NOTE, layout.chip_hint, hint, MUTED, Align::Left, false);
         } else {
-            let typed = config::clean_profile(&self.model.profile);
+            let chosen = self.model.choice();
             for (index, chip) in layout.chips.iter().enumerate() {
-                let name = &self.model.profiles[index];
-                let current = name.eq_ignore_ascii_case(&typed);
+                let name = &self.model.profiles[index].name;
+                let current = matches!(&chosen, config::Choice::Existing { directory, .. }
+                    if *directory == self.model.profiles[index].directory);
                 let hot = self.hover == Hit::Chip(index);
                 press(render, *chip, self.pressed == Hit::Chip(index) && hot);
                 canvas.fill(
@@ -1085,7 +1114,7 @@ impl App {
                     w: text.w,
                     h: text.h,
                 },
-                config::DEFAULT_PROFILE,
+                config::NEW_PROFILE_NAME,
                 0xb3b0b8,
                 Align::Left,
                 false,
@@ -1136,6 +1165,7 @@ impl App {
             Ok(browser) => {
                 self.model.add_by_hand(browser);
                 self.model.reveal(self.visible);
+                self.show_profile();
             }
             Err(rejection) => self.model.error = Some(format!("{}: {rejection}.", path.display())),
         }
@@ -1152,16 +1182,56 @@ impl App {
                 return;
             }
         };
-        // Preparing a build that is new to Rivet takes up to a minute. The window says so first,
-        // in its message line, and is drawn at once because the work keeps this thread.
+        if self.busy {
+            return;
+        }
+        // A new space is made by the browser window that asked for it, from the choice left here.
+        // That window opens the space's browser itself, so nothing is started from here.
+        if let Purpose::NewSpace(request) = &self.model.purpose {
+            let outcome = config::data_root().and_then(|root| {
+                new_space::finish(&root, request, &saved, |saved| {
+                    launch::check_free(saved, &root)
+                })
+            });
+            match outcome {
+                Ok(_) => {
+                    DestroyWindow(self.window);
+                }
+                Err(error) => {
+                    self.model.error = Some(error);
+                    self.repaint();
+                }
+            }
+            return;
+        }
+        // Preparing a build that is new to Rivet takes up to a minute. The window says so in its
+        // message line and keeps answering while another thread does the work.
         if let Some(note) = launch::wait_note(&saved.browser) {
             self.model.error = Some(note);
-            self.paint();
         }
-        let outcome = config::data_root().and_then(|root| {
-            config::save(&root, &saved)?;
-            launch::start(&saved, &root)
-        });
+        self.busy = true;
+        self.repaint();
+        let window = self.window as isize;
+        start_in_background(
+            saved,
+            |saved| {
+                config::data_root().and_then(|root| {
+                    config::save(&root, saved)?;
+                    launch::start(saved, &root)
+                })
+            },
+            move |outcome| unsafe {
+                let outcome = Box::into_raw(Box::new(outcome));
+                if PostMessageW(window as HWND, STARTED, 0, outcome as LPARAM) == 0 {
+                    // The window is gone: nobody waits for the outcome.
+                    drop(Box::from_raw(outcome));
+                }
+            },
+        );
+    }
+
+    unsafe fn started(&mut self, outcome: Result<(), String>) {
+        self.busy = false;
         match outcome {
             Ok(()) => {
                 DestroyWindow(self.window);
@@ -1174,18 +1244,27 @@ impl App {
     }
 
     unsafe fn activate(&mut self, hit: Hit) {
+        if self.busy {
+            return;
+        }
         match hit {
             Hit::Close => {
                 DestroyWindow(self.window);
             }
             Hit::Row(position) => {
                 self.model.select(self.model.scroll + position);
+                self.show_profile();
                 self.relayout();
                 self.repaint();
             }
             Hit::Manual => self.pick_file(),
             Hit::Chip(index) => {
-                if let Some(name) = self.model.profiles.get(index).cloned() {
+                if let Some(name) = self
+                    .model
+                    .profiles
+                    .get(index)
+                    .map(|profile| profile.name.clone())
+                {
                     self.field.set_text(&name);
                     self.field.select_all();
                     self.sync_text();
@@ -1224,6 +1303,12 @@ unsafe extern "system" fn window_proc(
     };
     match message {
         WM_ERASEBKGND => 1,
+        WM_CLOSE if app.busy => 0,
+        STARTED => {
+            let outcome = *Box::from_raw(lparam as *mut Result<(), String>);
+            app.started(outcome);
+            0
+        }
         WM_PAINT => {
             let mut paint: PAINTSTRUCT = std::mem::zeroed();
             BeginPaint(window, &mut paint);
@@ -1349,12 +1434,13 @@ unsafe extern "system" fn window_proc(
         WM_KEYDOWN => {
             match wparam as u16 {
                 VK_RETURN => app.finish(),
-                VK_ESCAPE => {
+                VK_ESCAPE if !app.busy => {
                     DestroyWindow(window);
                 }
                 VK_UP | VK_DOWN if GetKeyState(VK_CONTROL as i32) >= 0 => {
                     app.model.step(wparam as u16 == VK_DOWN);
                     app.model.reveal(app.visible);
+                    app.show_profile();
                     app.relayout();
                     app.repaint();
                 }
@@ -1460,6 +1546,17 @@ pub fn open(reason: Option<String>) -> Result<(), String> {
     show(model)
 }
 
+/// Shows the setup window for a new space that a browser window asked for under `request`, and
+/// returns when it closes. It starts as the first setup starts.
+pub fn open_new_space(request: &str) -> Result<(), String> {
+    let root = config::data_root()?;
+    new_space::choice_file(&root, request)?;
+    let saved = config::load(&root).ok().flatten();
+    let browsers = system::detect_all();
+    let model = Model::for_new_space(browsers, root, request.to_owned(), saved.as_ref());
+    show(model)
+}
+
 fn show(model: Model) -> Result<(), String> {
     unsafe {
         SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
@@ -1482,7 +1579,7 @@ fn show(model: Model) -> Result<(), String> {
         class.lpszClassName = CLASS;
         RegisterClassW(&class);
 
-        let title = wide("Rivet Setup");
+        let title = wide(model.purpose.caption());
         let window = CreateWindowExW(
             0,
             CLASS,
@@ -1530,6 +1627,7 @@ fn show(model: Model) -> Result<(), String> {
             caret_on: true,
             tracking: false,
             visible,
+            busy: false,
         });
         let pointer = Box::into_raw(boxed);
         SetWindowLongPtrW(window, GWLP_USERDATA, pointer as isize);
@@ -1603,6 +1701,11 @@ pub fn run_launcher_with_link(url: &str) -> Result<(), String> {
 }
 
 fn open_saved(saved: &Saved, root: &std::path::Path) -> Result<(), String> {
+    // The browser already runs outside Rivet on its own profiles. Rivet starts nothing then, and
+    // the setup window says what to do. Finishing it tries again.
+    if let Err(reason) = launch::check_free(saved, root) {
+        return open(Some(reason));
+    }
     let detected = system::detect_all();
     launch::keep_used_builds(root, &detected);
     launch::prepare_used_builds(root, &detected, &saved.browser);
@@ -1621,4 +1724,38 @@ pub fn show_error(text: &str) {
             MB_OK | MB_ICONERROR,
         )
     };
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::mpsc;
+    use std::time::Duration;
+
+    #[test]
+    fn nfr6_setup_window_answers_while_a_row_is_made() {
+        let saved = Saved {
+            browser: PathBuf::from("chrome.exe"),
+            profile: "Default".to_string(),
+            profile_name: "Default".to_string(),
+            credentials: rivet_core::CredentialProvider::ALL[0],
+        };
+        let (release, wait) = mpsc::channel::<()>();
+        let (send, outcome) = mpsc::channel();
+        let caller = std::thread::current().id();
+        start_in_background(
+            saved,
+            move |_| {
+                wait.recv().map_err(|error| error.to_string())?;
+                Err("made".to_string())
+            },
+            move |result| send.send((result, std::thread::current().id())).unwrap(),
+        );
+        // The window's thread is back before the slow start ends.
+        assert!(outcome.recv_timeout(Duration::from_millis(50)).is_err());
+        release.send(()).unwrap();
+        let (result, thread) = outcome.recv_timeout(Duration::from_secs(5)).unwrap();
+        assert_eq!(result, Err("made".to_string()));
+        assert_ne!(thread, caller);
+    }
 }

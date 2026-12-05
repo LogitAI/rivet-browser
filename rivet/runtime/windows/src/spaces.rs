@@ -37,18 +37,27 @@ pub enum BrowserKind {
     Edge,
     Whale,
     Brave,
+    Samsung,
 }
 
 impl BrowserKind {
-    pub const ALL: [Self; 4] = [Self::Chrome, Self::Edge, Self::Whale, Self::Brave];
+    pub const ALL: [Self; 5] = [
+        Self::Chrome,
+        Self::Edge,
+        Self::Whale,
+        Self::Brave,
+        Self::Samsung,
+    ];
 
-    /// The name the file keeps.
+    /// The name the file keeps. It is also the key Rivet's paths know the browser's own user data
+    /// folder by.
     pub fn key(self) -> &'static str {
         match self {
             Self::Chrome => "chrome",
             Self::Edge => "edge",
             Self::Whale => "whale",
             Self::Brave => "brave",
+            Self::Samsung => "samsung",
         }
     }
 
@@ -59,10 +68,11 @@ impl BrowserKind {
             Self::Edge => "Edge",
             Self::Whale => "Whale",
             Self::Brave => "Brave",
+            Self::Samsung => "Samsung",
         }
     }
 
-    /// The App Paths name the browser's installer registers.
+    /// The program name, which is also the App Paths name the browser's installer registers.
     #[cfg_attr(not(windows), allow(dead_code))]
     pub fn executable(self) -> &'static str {
         match self {
@@ -70,6 +80,21 @@ impl BrowserKind {
             Self::Edge => "msedge.exe",
             Self::Whale => "whale.exe",
             Self::Brave => "brave.exe",
+            Self::Samsung => "samsunginternet.exe",
+        }
+    }
+
+    /// The folder the browser's installer puts the program in, below Program Files or the local
+    /// application data folder. Used when the installer registered no App Paths entry, so a
+    /// browser the setup found where it is installed can still be opened.
+    #[cfg_attr(not(windows), allow(dead_code))]
+    pub fn install_folder(self) -> [&'static str; 3] {
+        match self {
+            Self::Chrome => ["Google", "Chrome", "Application"],
+            Self::Edge => ["Microsoft", "Edge", "Application"],
+            Self::Whale => ["Naver", "Naver Whale", "Application"],
+            Self::Brave => ["BraveSoftware", "Brave-Browser", "Application"],
+            Self::Samsung => ["Samsung", "Internet", "Application"],
         }
     }
 
@@ -91,7 +116,8 @@ pub struct SpaceInfo {
     pub name: String,
     pub tint: u32,
     pub browser: BrowserKind,
-    /// The profile's name, such as `Work`.
+    /// The browser's own profile the space opens, by its folder in the browser's user data, such
+    /// as `Default` or `Profile 2`.
     pub profile: String,
 }
 
@@ -99,16 +125,12 @@ impl SpaceInfo {
     #[cfg(test)]
     /// The badge text, such as `Edge · Lab`.
     pub fn badge(&self) -> String {
-        self.badge_in(None)
+        self.badge_named(&self.profile)
     }
 
-    /// The badge in a window of a browser no space can be based on, which shows every space itself.
-    pub fn badge_in(&self, sole_browser: Option<&str>) -> String {
-        format!(
-            "{} \u{b7} {}",
-            sole_browser.unwrap_or(self.browser.label()),
-            self.profile
-        )
+    /// The badge with `profile_name`, the name the browser shows for the space's profile folder.
+    pub fn badge_named(&self, profile_name: &str) -> String {
+        format!("{} \u{b7} {}", self.browser.label(), profile_name)
     }
 
     #[cfg(test)]
@@ -133,52 +155,194 @@ pub fn start_pages_stale(urls: &[&str], start: &str) -> bool {
         && urls.iter().any(|url| query(url) != query(start))
 }
 
-/// A switch to a space that lives in another browser.
+/// A switch to a space that lives in another window: one of another browser, or of another
+/// profile of this window's browser.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct HandOver {
     pub browser: BrowserKind,
+    /// The browser's own user data folder.
     pub user_data_dir: std::path::PathBuf,
+    /// The space's profile folder inside it.
+    pub profile_directory: String,
 }
 
-/// Whether showing `target` needs another browser than `current`, the browser of this window.
-/// A window whose browser is not one a space can be based on (`None`) never hands over. Spaces of
-/// the same browser switch inside the window.
+/// What a window runs in: its browser, the profile folder it shows and the user data folder its
+/// browser was started on.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct WindowProfile {
+    pub browser: BrowserKind,
+    /// The profile folder, such as `Default` or `Profile 2`.
+    pub profile: String,
+    /// The `--user-data-dir` the browser was started with, when it had one.
+    pub user_data_dir: Option<std::path::PathBuf>,
+}
+
+/// Whether two profile folder names name the same folder. Windows folder names ignore case.
+pub fn same_profile(left: &str, right: &str) -> bool {
+    profile_directory(left).eq_ignore_ascii_case(&profile_directory(right))
+}
+
+/// Whether showing `target` needs another window than `window`, the one the switch starts from.
+/// In Chromium a profile belongs to a window, so a space of another browser or of another profile
+/// lives in a window of its own. Only spaces of the same browser and the same profile switch
+/// inside the window. A window whose browser is not one a space can be based on (`None`) never
+/// hands over. For this window's own browser the user data folder is the one its browser runs on,
+/// so the browser hands the new window to its running process. For another browser it is that
+/// browser's own folder below `data_root`, the folder the `paths` module puts every browser's user
+/// data folder below.
 #[cfg_attr(not(windows), allow(dead_code))]
 pub fn hand_over(
     target: &SpaceInfo,
-    current: Option<BrowserKind>,
+    window: Option<&WindowProfile>,
     data_root: &std::path::Path,
 ) -> Option<HandOver> {
-    let current = current?;
-    (target.browser != current).then(|| HandOver {
+    let window = window?;
+    let profile = profile_directory(&target.profile);
+    let same_browser = target.browser == window.browser;
+    if same_browser && same_profile(&profile, &window.profile) {
+        return None;
+    }
+    let user_data_dir = match (&window.user_data_dir, same_browser) {
+        (Some(own), true) => own.clone(),
+        _ => rivet_core::paths::browser_user_data_under(data_root, target.browser.key())?,
+    };
+    Some(HandOver {
         browser: target.browser,
-        user_data_dir: profile_dir(data_root, target.browser, &target.profile),
+        user_data_dir,
+        profile_directory: profile,
     })
 }
 
-/// The profile folder Rivet keeps for a browser's profile: `<root>\Rivet\profiles\<browser>\<name>`.
-#[cfg_attr(not(windows), allow(dead_code))]
-pub fn profile_dir(
-    root: &std::path::Path,
-    browser: BrowserKind,
-    profile: &str,
-) -> std::path::PathBuf {
-    let name: String = profile
-        .chars()
-        .map(|c| {
-            if c.is_alphanumeric() || matches!(c, '-' | '_' | ' ') {
-                c
-            } else {
-                '_'
-            }
+/// Keeps what Chromium keeps of a folder name in a taskbar app id: ASCII letters, digits and dots.
+fn app_id_part(name: &str) -> String {
+    name.chars()
+        .filter(|c| c.is_ascii_alphanumeric() || *c == '.')
+        .collect::<String>()
+        .to_ascii_lowercase()
+}
+
+/// The profile folder a browser window shows, from the taskbar app id Chromium gave the window
+/// before Rivet replaced it with its own. Chromium ends that id with the names of the user data
+/// folder and of the profile folder, joined by a dot and kept to ASCII letters, digits and dots,
+/// such as `UserData.Profile2`. It leaves them out only for the `Default` profile of the browser's
+/// own default folder. `candidates` are the folders the profile may be, such as the ones the
+/// browser lists, because the id drops the spaces of a folder name. A profile the browser made a
+/// moment ago may not be listed yet, and Chromium names every profile it makes `Profile N`, so
+/// such a name is read back as that folder. `None` when the id says nothing about a profile.
+pub fn profile_from_app_id(
+    app_id: &str,
+    user_data_dir: &std::path::Path,
+    candidates: &[String],
+) -> Option<String> {
+    let app_id = app_id.trim().to_ascii_lowercase();
+    if app_id.is_empty() {
+        return None;
+    }
+    let folder = app_id_part(&user_data_dir.file_name()?.to_string_lossy());
+    if folder.is_empty() {
+        return None;
+    }
+    let marker = format!(".{folder}.");
+    let Some(at) = app_id.rfind(&marker) else {
+        return Some(DEFAULT_PROFILE.to_owned());
+    };
+    let id = &app_id[at + marker.len()..];
+    if id.is_empty() {
+        return None;
+    }
+    candidates
+        .iter()
+        .map(|candidate| candidate.trim())
+        .chain(std::iter::once(DEFAULT_PROFILE))
+        .find(|candidate| app_id_part(candidate) == id)
+        .map(str::to_owned)
+        .or_else(|| {
+            id.strip_prefix("profile")
+                .filter(|number| !number.is_empty() && number.bytes().all(|b| b.is_ascii_digit()))
+                .map(|number| format!("Profile {number}"))
         })
-        .collect();
-    let name = name.trim();
-    let name = if name.is_empty() { "Default" } else { name };
-    rivet_core::paths::Layout::under(root)
-        .profiles()
-        .join(browser.key())
-        .join(name)
+        .filter(|folder| rivet_core::browser_profiles::is_profile_directory(folder))
+}
+
+/// The name of the window property by which a Rivet window says which profile folder it shows,
+/// so the runtime in any browser process can find the window of a profile. Windows compares
+/// property names without regard to case.
+pub fn profile_mark(profile: &str) -> String {
+    format!("Rivet.Profile:{}", profile_directory(profile))
+}
+
+/// Spaces waiting for a window this browser process is about to open for another of its
+/// profiles. The browser hands such a window to the process that already runs, so the window
+/// switched from gives its spaces to it in memory, with the target space current and the tabs it
+/// kept, instead of writing the spaces file that the window switched from keeps.
+#[derive(Debug, Default)]
+pub struct Handoffs {
+    waiting: Vec<Handoff>,
+}
+
+#[derive(Debug)]
+struct Handoff {
+    profile: String,
+    spaces: Spaces,
+    tabs: Vec<SavedTab>,
+    at: std::time::Instant,
+}
+
+/// How long spaces wait for their window. A window that does not open in that time was refused.
+const HANDOFF_WAIT: std::time::Duration = std::time::Duration::from_secs(60);
+
+impl Handoffs {
+    /// Keeps `spaces` and `tabs`, the tabs of their current space, for the next window of
+    /// `profile`.
+    pub fn hand(
+        &mut self,
+        profile: &str,
+        spaces: Spaces,
+        tabs: Vec<SavedTab>,
+        now: std::time::Instant,
+    ) {
+        self.waiting
+            .retain(|waiting| !same_profile(&waiting.profile, profile));
+        self.waiting.push(Handoff {
+            profile: profile_directory(profile),
+            spaces,
+            tabs,
+            at: now,
+        });
+    }
+
+    /// The spaces and tabs waiting for a new window that shows `profile`. A window whose profile
+    /// is not known takes the oldest. Spaces that waited too long are dropped.
+    pub fn claim(
+        &mut self,
+        profile: Option<&str>,
+        now: std::time::Instant,
+    ) -> Option<(Spaces, Vec<SavedTab>)> {
+        self.waiting
+            .retain(|waiting| now.saturating_duration_since(waiting.at) < HANDOFF_WAIT);
+        let at = match profile {
+            Some(profile) => self
+                .waiting
+                .iter()
+                .position(|waiting| same_profile(&waiting.profile, profile))?,
+            None if self.waiting.is_empty() => return None,
+            None => 0,
+        };
+        let taken = self.waiting.remove(at);
+        Some((taken.spaces, taken.tabs))
+    }
+}
+
+/// The profile folder a space's profile names, or the first profile for one that is not a plain
+/// folder name, so a profile can never point outside the browser's user data folder.
+#[cfg_attr(not(windows), allow(dead_code))]
+pub fn profile_directory(profile: &str) -> String {
+    let profile = profile.trim();
+    if rivet_core::browser_profiles::is_profile_directory(profile) {
+        profile.to_owned()
+    } else {
+        DEFAULT_PROFILE.to_owned()
+    }
 }
 
 /// The arguments of `rivet session start` for a hand-over.
@@ -192,6 +356,8 @@ pub fn start_arguments(
     arguments.push(browser.to_string_lossy().into_owned());
     arguments.push("--user-data-dir".into());
     arguments.push(hand_over.user_data_dir.to_string_lossy().into_owned());
+    arguments.push("--profile-directory".into());
+    arguments.push(hand_over.profile_directory.clone());
     if let Some(runtime) = runtime {
         arguments.push("--runtime".into());
         arguments.push(runtime.to_string_lossy().into_owned());
@@ -218,18 +384,6 @@ pub fn show_for(running: bool) -> Show {
     }
 }
 
-/// Whether a profile folder name read from a window is the folder asked for. Slash direction,
-/// trailing separators and letter case do not matter on Windows.
-pub fn same_directory(a: &str, b: &str) -> bool {
-    let normal = |text: &str| {
-        text.trim()
-            .trim_end_matches(['\\', '/'])
-            .replace('/', "\\")
-            .to_lowercase()
-    };
-    !normal(a).is_empty() && normal(a) == normal(b)
-}
-
 /// A top-level window of a browser process.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Candidate {
@@ -238,14 +392,17 @@ pub struct Candidate {
     pub shown: bool,
     /// Owned by another window, such as a popup.
     pub owned: bool,
+    /// A Rivet window that shows the profile the switch asks for. A browser process runs the
+    /// windows of all its profiles, so any other window of it is not the space's window.
+    pub profile: bool,
 }
 
-/// The window to bring forward among a process's windows given topmost first: the first browser
-/// window that is shown and not an owned popup.
+/// The window to bring forward among a process's windows given topmost first: the first Rivet
+/// window of the asked profile that is shown and not an owned popup.
 pub fn pick_window(windows: &[Candidate]) -> Option<isize> {
     windows
         .iter()
-        .find(|candidate| candidate.shown && !candidate.owned)
+        .find(|candidate| candidate.shown && !candidate.owned && candidate.profile)
         .map(|candidate| candidate.window)
 }
 
@@ -260,6 +417,65 @@ pub const MAX_SPACES: usize = 6;
 
 pub const TINTS: [u32; MAX_SPACES] = [0xd08a52, 0x5b8bab, 0xc0577f, 0x6a9f58, 0x8a6fc4, 0xc9a227];
 
+/// The profile a space opens in when nothing chose another: the browser's first profile folder.
+pub const DEFAULT_PROFILE: &str = rivet_core::browser_profiles::FIRST_PROFILE;
+
+/// The longest space name, in characters.
+pub const MAX_NAME: usize = 32;
+
+/// What the setup saved: the browser it opens and the folder of the browser's profile it opens.
+/// The setup window opened for a new space leaves its choice in the same format.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SetupChoice {
+    /// `None` for a browser no space can be based on.
+    pub browser: Option<BrowserKind>,
+    pub profile: Option<String>,
+    /// The name the person chose for the profile or the browser showed for it.
+    pub profile_name: Option<String>,
+}
+
+/// Reads the setup file's text. `None` when it is not a setup at all.
+pub fn setup_choice(text: &str) -> Option<SetupChoice> {
+    let root = json::parse(text)?;
+    let browser = root
+        .get("browser")
+        .and_then(|browser| browser.as_str())
+        .and_then(BrowserKind::from_program);
+    let text_of = |key: &str| {
+        root.get(key)
+            .and_then(|value| value.as_str())
+            .map(str::trim)
+            .filter(|value| !value.is_empty() && value.len() <= MAX_TEXT)
+            .map(str::to_owned)
+    };
+    Some(SetupChoice {
+        browser,
+        profile: text_of("profile"),
+        profile_name: text_of("profile_name"),
+    })
+}
+
+/// What a finished setup for a new space comes to in `spaces`: the index of the space it added,
+/// or `None` when the setup window was closed and left nothing (`left` is `None`), or left
+/// something that is not a choice. Only a finished choice ever adds a space.
+pub fn finished_new_space(spaces: &mut Spaces, left: Option<&str>) -> Option<usize> {
+    let choice = setup_choice(left?)?;
+    spaces.add_chosen(&choice)
+}
+
+/// The launcher program and its arguments that open the setup window for a new space. It is the
+/// installed `rivet-launcher.exe` beside the runtime, the program a first run shows that window
+/// from. `request` names the file the launcher leaves the choice in.
+pub fn new_space_launch(
+    runtime_directory: &std::path::Path,
+    request: &str,
+) -> (std::path::PathBuf, Vec<String>) {
+    (
+        runtime_directory.join("rivet-launcher.exe"),
+        vec!["--new-space".to_owned(), request.to_owned()],
+    )
+}
+
 #[derive(Clone, Debug)]
 pub struct Spaces {
     list: Vec<SpaceInfo>,
@@ -269,7 +485,37 @@ pub struct Spaces {
 }
 
 impl Spaces {
-    pub fn new() -> Self {
+    /// The spaces of a window that has none saved: one space, in the first colour, named after
+    /// its profile. There are no sample spaces. The window shows this space, so the window's own
+    /// browser and profile folder come first; the setup's choice fills in what the window cannot
+    /// say, which is the same choice for a window the setup opened.
+    pub fn fresh(
+        window: Option<BrowserKind>,
+        window_profile: Option<String>,
+        setup: Option<SetupChoice>,
+    ) -> Self {
+        let (setup_browser, setup_profile) =
+            setup.map_or((None, None), |setup| (setup.browser, setup.profile));
+        let browser = window.or(setup_browser).unwrap_or(BrowserKind::Chrome);
+        let profile = window_profile
+            .or(setup_profile)
+            .unwrap_or_else(|| DEFAULT_PROFILE.to_owned());
+        let name: String = profile.trim().chars().take(MAX_NAME).collect();
+        Self {
+            list: vec![SpaceInfo {
+                name: name.trim().to_owned(),
+                tint: TINTS[0],
+                browser,
+                profile,
+            }],
+            current: 0,
+            saved: vec![Vec::new()],
+        }
+    }
+
+    /// The three sample spaces earlier builds started every window with. Only a version 1 file
+    /// that still holds them moves to these; a new window starts with `fresh` instead.
+    fn sample() -> Self {
         let space = |name: &str, tint: u32, browser: BrowserKind, profile: &str| SpaceInfo {
             name: name.into(),
             tint,
@@ -320,17 +566,50 @@ impl Spaces {
         self.list.len() < MAX_SPACES
     }
 
-    /// Adds an empty space after the others, and returns its index.
-    pub fn add(&mut self) -> Option<usize> {
+    /// Adds an empty space after the others in the browser and profile that the setup window
+    /// opened for a new space chose, and returns its index. Nothing is taken from the space shown
+    /// now. The space is named after its profile and gets a colour no other space has. A choice
+    /// of a browser no space can be based on, or without a plain profile folder, makes no space,
+    /// and neither does a full footer: nothing is ever recorded as another browser than the one
+    /// chosen. The space does not become current here: showing it is a switch like any other.
+    pub fn add_chosen(&mut self, choice: &SetupChoice) -> Option<usize> {
         if !self.can_add() {
             return None;
         }
+        let browser = choice.browser?;
+        let profile = choice
+            .profile
+            .as_deref()
+            .map(str::trim)
+            .filter(|profile| rivet_core::browser_profiles::is_profile_directory(profile))?
+            .to_owned();
         let index = self.list.len();
+        let taken = |name: &str| {
+            self.list
+                .iter()
+                .any(|space| space.name.eq_ignore_ascii_case(name))
+        };
+        let shown = choice.profile_name.as_deref().unwrap_or(&profile);
+        let base: String = shown.trim().chars().take(MAX_NAME).collect();
+        let base = base.trim().to_owned();
+        let name = std::iter::once(base.clone())
+            .chain((2..).map(|n| {
+                let suffix = format!(" {n}");
+                let room = MAX_NAME.saturating_sub(suffix.chars().count());
+                let stem: String = base.chars().take(room).collect();
+                format!("{}{suffix}", stem.trim_end())
+            }))
+            .find(|name| !name.trim().is_empty() && !taken(name.as_str()))
+            .unwrap_or_default();
+        let tint = TINTS
+            .into_iter()
+            .find(|tint| self.list.iter().all(|space| space.tint != *tint))
+            .unwrap_or(TINTS[index]);
         self.list.push(SpaceInfo {
-            name: format!("Space {}", index + 1),
-            tint: TINTS[index],
-            browser: BrowserKind::Chrome,
-            profile: "Default".into(),
+            name,
+            tint,
+            browser,
+            profile,
         });
         self.saved.push(Vec::new());
         Some(index)
@@ -396,7 +675,7 @@ const MAX_STORED_TABS: usize = 500;
 /// The longest address or title the file keeps.
 const MAX_TEXT: usize = 4096;
 /// The file format version. A file of an unknown version is ignored rather than guessed at.
-/// Version 1 is still read, and its sample spaces are moved to the current defaults.
+/// Version 1 is still read, and its sample spaces get the browsers the samples were given later.
 const FORMAT: u64 = 2;
 
 /// What the file holds besides the spaces.
@@ -574,8 +853,9 @@ impl Spaces {
 
     /// Version 1 files either had no browser at all or were rewritten with every space on Chrome,
     /// so a file holding exactly the old sample spaces Work, Personal and Research on Chrome
-    /// never chose those browsers. It moves to the current defaults and keeps each space's tabs
-    /// by name. Any other set of spaces is the user's own and stays as it was.
+    /// never chose those browsers. It moves to the samples as they were later given, Research in
+    /// Edge and Personal in Whale, and keeps each space's tabs by name. Any other set of spaces is
+    /// the user's own and stays as it was.
     fn migrate_sample(&mut self) {
         let mut names: Vec<&str> = self.list.iter().map(|info| info.name.as_str()).collect();
         names.sort_unstable();
@@ -588,7 +868,7 @@ impl Spaces {
             return;
         }
         let current_name = self.list[self.current].name.clone();
-        let mut migrated = Spaces::new();
+        let mut migrated = Spaces::sample();
         for index in 0..migrated.list.len() {
             let old = self
                 .list
@@ -964,7 +1244,7 @@ mod tests {
 
     #[test]
     fn fr3_a_window_names_its_own_browser_for_the_space_it_shows() {
-        let mut spaces = Spaces::new();
+        let mut spaces = Spaces::sample();
         spaces.adopt_browser(Some(BrowserKind::Whale));
         assert_eq!(spaces.list()[0].badge(), "Whale \u{b7} Work");
         assert_eq!(
@@ -972,17 +1252,17 @@ mod tests {
             "Edge \u{b7} Lab",
             "other spaces keep their browser"
         );
-        let mut unknown = Spaces::new();
+        let mut samsung = Spaces::sample();
+        samsung.adopt_browser(Some(BrowserKind::Samsung));
+        assert_eq!(samsung.list()[0].badge(), "Samsung \u{b7} Work");
+        let mut unknown = Spaces::sample();
         unknown.adopt_browser(None);
-        assert_eq!(
-            unknown.list()[0].badge_in(Some("Samsung")),
-            "Samsung \u{b7} Work"
-        );
+        assert_eq!(unknown.list()[0].badge(), "Chrome \u{b7} Work");
     }
 
     #[test]
     fn fr3_every_space_has_colours_of_its_own() {
-        let spaces = Spaces::new();
+        let spaces = Spaces::sample();
         let research = &spaces.list()[1];
         assert_eq!((research.frame(), research.accent()), (0xe6e9ec, 0x2f5f80));
     }
@@ -1000,17 +1280,221 @@ mod tests {
         assert!(!start_pages_stale(&[], start));
     }
 
+    fn setup(browser: Option<BrowserKind>, profile: Option<&str>) -> Option<SetupChoice> {
+        Some(SetupChoice {
+            browser,
+            profile: profile.map(str::to_owned),
+            profile_name: None,
+        })
+    }
+
+    /// What the setup window opened for a new space leaves, in the setup file's format.
+    fn chosen(program: &str, profile: &str, name: &str) -> SetupChoice {
+        let text = format!(
+            "{{\"version\":2,\"browser\":\"{}\",\"profile\":\"{profile}\",\"profile_name\":\"{name}\",\"credentials\":\"browser\"}}",
+            program.replace('\\', "\\\\")
+        );
+        setup_choice(&text).unwrap()
+    }
+
     #[test]
-    fn fr3_new_window_starts_in_work_with_three_spaces() {
-        let spaces = Spaces::new();
+    fn fr3_first_start_has_one_space_in_the_setups_browser_and_profile() {
+        let text = "{\"version\":1,\"browser\":\"C:\\\\Program Files\\\\Microsoft\\\\Edge\\\\Application\\\\msedge.exe\",\"profile\":\"Lab\",\"credentials\":\"browser\"}";
+        let choice = setup_choice(text);
+        assert_eq!(choice, setup(Some(BrowserKind::Edge), Some("Lab")));
+        let spaces = Spaces::fresh(None, None, choice);
         assert_eq!(spaces.current(), 0);
-        let names: Vec<_> = spaces.list().iter().map(|s| s.name.as_str()).collect();
-        assert_eq!(names, ["Work", "Research", "Personal"]);
+        assert_eq!(
+            spaces.list(),
+            [SpaceInfo {
+                name: "Lab".into(),
+                tint: TINTS[0],
+                browser: BrowserKind::Edge,
+                profile: "Lab".into(),
+            }],
+            "one space and no samples"
+        );
+        assert_eq!(spaces.saved, [Vec::<SavedTab>::new()]);
+    }
+
+    #[test]
+    fn fr3_first_space_follows_the_window_it_is_shown_in() {
+        // A window the setup opened runs the setup's browser in the setup's profile folder.
+        let spaces = Spaces::fresh(
+            Some(BrowserKind::Whale),
+            Some("Work".into()),
+            setup(Some(BrowserKind::Chrome), Some("Default")),
+        );
+        assert_eq!(spaces.list().len(), 1);
+        assert_eq!(spaces.list()[0].badge(), "Whale \u{b7} Work");
+        assert_eq!(spaces.list()[0].name, "Work");
+        // Without a setup and a profile folder the space is Chrome's first profile.
+        let bare = Spaces::fresh(None, None, None);
+        assert_eq!(bare.list()[0].badge(), "Chrome \u{b7} Default");
+        // A long profile name gives a name the settings card takes.
+        let long = Spaces::fresh(None, Some("x".repeat(40)), None);
+        assert_eq!(long.list()[0].name.chars().count(), MAX_NAME);
+        assert_eq!(long.list()[0].profile.len(), 40);
+        // A setup file that is not one, or names an unknown browser, leaves the rest.
+        assert_eq!(setup_choice("not json"), None);
+        assert_eq!(
+            setup_choice("{\"browser\":\"D:\\\\V\\\\vivaldi.exe\",\"profile\":\"  \"}"),
+            setup(None, None)
+        );
+    }
+
+    #[test]
+    fn fr3_a_space_names_its_profile_by_the_browsers_profile_folder() {
+        assert_eq!(profile_directory("Profile 2"), "Profile 2");
+        assert_eq!(profile_directory(" Default "), "Default");
+        assert_eq!(profile_directory("..\\..\\evil:*"), DEFAULT_PROFILE);
+        assert_eq!(profile_directory(""), DEFAULT_PROFILE);
+    }
+
+    #[test]
+    fn fr3_new_space_button_opens_the_first_setup_window() {
+        let (program, arguments) =
+            new_space_launch(std::path::Path::new(r"C:\Program Files\Rivet"), "4242-1");
+        assert_eq!(
+            program,
+            std::path::Path::new(r"C:\Program Files\Rivet").join("rivet-launcher.exe"),
+            "the installed launcher that shows the first setup"
+        );
+        assert_eq!(arguments, ["--new-space", "4242-1"]);
+    }
+
+    #[test]
+    fn fr3_finished_new_space_setup_adds_the_chosen_browser_and_profile() {
+        let mut spaces = Spaces::fresh(Some(BrowserKind::Chrome), Some("Default".into()), None);
+        let edge = r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe";
+        let choice = chosen(edge, "Profile 2", "Lab");
+        assert_eq!(
+            choice,
+            SetupChoice {
+                browser: Some(BrowserKind::Edge),
+                profile: Some("Profile 2".into()),
+                profile_name: Some("Lab".into()),
+            }
+        );
+        let index = spaces.add_chosen(&choice).unwrap();
+        assert_eq!(index, 1);
+        assert_eq!(
+            spaces.list()[1],
+            SpaceInfo {
+                name: "Lab".into(),
+                tint: TINTS[1],
+                browser: BrowserKind::Edge,
+                profile: "Profile 2".into(),
+            }
+        );
+        // The new space then becomes the current one by an ordinary switch.
+        let shown = spaces
+            .switch_to(index, vec![tab("a", true)], "start")
+            .unwrap();
+        assert_eq!((spaces.current(), shown[0].url.as_str()), (1, "start"));
+        // A second space on a profile of the same name gets a name no other space has.
+        let again = spaces
+            .add_chosen(&chosen(edge, "Profile 3", "lab"))
+            .unwrap();
+        assert_eq!(spaces.list()[again].name, "lab 2");
+        assert_eq!(spaces.list()[again].tint, TINTS[2]);
+    }
+
+    #[test]
+    fn fr3_new_space_is_not_made_until_setup_finishes() {
+        // Nothing but a finished choice adds a space: there is no way to add one without it.
+        let spaces = Spaces::fresh(Some(BrowserKind::Edge), Some("Lab".into()), None);
+        assert_eq!(spaces.list().len(), 1);
+        // A choice that names no profile folder, or a browser no space can be based on, makes
+        // nothing, and nothing is guessed for it.
+        let mut refused = spaces.clone();
+        let mut bad = chosen(r"C:\B\chrome.exe", "Default", "Me");
+        bad.profile = Some(r"..\..\Windows".into());
+        assert_eq!(refused.add_chosen(&bad), None);
+        bad.profile = None;
+        assert_eq!(refused.add_chosen(&bad), None);
+        let unknown = chosen(r"D:\V\vivaldi.exe", "Default", "Me");
+        assert_eq!(refused.add_chosen(&unknown), None);
+        assert_eq!(refused.list(), spaces.list());
+    }
+
+    #[test]
+    fn fr3_a_new_space_can_be_based_on_samsung_internet() {
+        let program = r"C:\Program Files\Samsung\Internet\Application\samsunginternet.exe";
+        let choice = chosen(program, "Profile 2", "Home");
+        assert_eq!(
+            choice.browser,
+            Some(BrowserKind::Samsung),
+            "never recorded as Chrome"
+        );
+        let mut spaces = Spaces::fresh(Some(BrowserKind::Chrome), Some("Default".into()), None);
+        let index = spaces.add_chosen(&choice).unwrap();
+        assert_eq!(spaces.list()[index].browser, BrowserKind::Samsung);
+        assert_eq!(spaces.list()[index].badge(), "Samsung \u{b7} Profile 2");
+        // The space keeps its browser through the file.
+        let text = spaces.to_json(&[], 280, false, "");
+        let back = Spaces::from_json(&text).unwrap().spaces;
+        assert_eq!(back.list()[index].browser, BrowserKind::Samsung);
+        assert_eq!(BrowserKind::from_key("samsung"), Some(BrowserKind::Samsung));
+        // Switching to it from a Chrome window opens Samsung Internet's own window.
+        let window = WindowProfile {
+            browser: BrowserKind::Chrome,
+            profile: "Default".into(),
+            user_data_dir: None,
+        };
+        let root = std::path::Path::new(r"D:\Data");
+        let hand = hand_over(&spaces.list()[index], Some(&window), root).unwrap();
+        assert_eq!(hand.browser, BrowserKind::Samsung);
+        assert_eq!(
+            (hand.user_data_dir, hand.profile_directory.as_str()),
+            (
+                rivet_core::paths::browser_user_data_under(root, "samsung").unwrap(),
+                "Profile 2"
+            )
+        );
+        // Every browser a space can be based on is one Rivet's paths and labels know, so the
+        // setup's choice of it is never read as another browser.
+        for kind in BrowserKind::ALL {
+            assert!(rivet_core::paths::browser_user_data_under(root, kind.key()).is_some());
+            assert_eq!(BrowserKind::from_program(kind.executable()), Some(kind));
+            let path = std::path::Path::new(kind.executable());
+            assert_eq!(rivet_core::browser_label(path), Some(kind.label()));
+            assert_eq!(rivet_core::browser_key(path), Some(kind.key()));
+        }
+    }
+
+    #[test]
+    fn fr3_cancelled_new_space_setup_makes_no_space() {
+        // A setup window that was closed leaves no file, and a file that is not a setup is no
+        // choice: either way the spaces stay as they were.
+        let mut spaces = Spaces::fresh(Some(BrowserKind::Chrome), None, None);
+        let before = spaces.list().to_vec();
+        assert_eq!(finished_new_space(&mut spaces, None), None);
+        assert_eq!(finished_new_space(&mut spaces, Some("")), None);
+        assert_eq!(finished_new_space(&mut spaces, Some("not json")), None);
+        assert_eq!(spaces.list(), before.as_slice());
+        assert_eq!(spaces.current(), 0);
+        // A finished one, in the setup file's format, is the only thing that adds a space.
+        let left = r#"{"version":2,"browser":"C:\\B\\chrome.exe","profile":"Profile 1","profile_name":"Work"}"#;
+        assert_eq!(finished_new_space(&mut spaces, Some(left)), Some(1));
+        assert_eq!(spaces.list()[1].profile, "Profile 1");
+    }
+
+    #[test]
+    fn fr3_a_new_space_takes_nothing_from_the_space_shown_now() {
+        let mut sample = Spaces::sample();
+        sample.switch_to(2, vec![tab("a", true)], "start");
+        let index = sample
+            .add_chosen(&chosen(r"C:\B\chrome.exe", "Profile 1", "Work"))
+            .unwrap();
+        assert_eq!(sample.list()[index].badge(), "Chrome \u{b7} Profile 1");
+        assert_eq!(sample.list()[index].name, "Work 2", "Work is taken");
+        assert_eq!(sample.current(), 2, "adding does not switch");
     }
 
     #[test]
     fn fr3_switching_stores_the_open_tabs_and_shows_a_start_page_for_an_empty_space() {
-        let mut spaces = Spaces::new();
+        let mut spaces = Spaces::sample();
         let open = vec![tab("https://a.test/", true), tab("https://b.test/", false)];
         let shown = spaces.switch_to(1, open, "file:///start.html?space=Personal");
         assert_eq!(spaces.current(), 1);
@@ -1027,7 +1511,7 @@ mod tests {
 
     #[test]
     fn fr3_coming_back_restores_urls_titles_order_and_the_active_tab() {
-        let mut spaces = Spaces::new();
+        let mut spaces = Spaces::sample();
         let work = vec![
             tab("https://a.test/", false),
             tab("https://b.test/", true),
@@ -1043,7 +1527,7 @@ mod tests {
 
     #[test]
     fn fr3_switching_to_the_current_or_a_missing_space_does_nothing() {
-        let mut spaces = Spaces::new();
+        let mut spaces = Spaces::sample();
         assert_eq!(spaces.switch_to(0, vec![tab("x", true)], "start"), None);
         assert_eq!(spaces.switch_to(9, vec![tab("x", true)], "start"), None);
         assert_eq!(spaces.current(), 0);
@@ -1051,7 +1535,7 @@ mod tests {
 
     #[test]
     fn fr3_a_restored_space_always_has_an_active_tab() {
-        let mut spaces = Spaces::new();
+        let mut spaces = Spaces::sample();
         spaces.switch_to(1, vec![tab("a", false), tab("b", false)], "start");
         let shown = spaces
             .switch_to(0, vec![tab("start", true)], "start")
@@ -1062,13 +1546,14 @@ mod tests {
 
     #[test]
     fn fr3_new_spaces_stop_at_the_footer_limit_and_start_empty() {
-        let mut spaces = Spaces::new();
-        assert_eq!(spaces.add(), Some(3));
-        assert_eq!(spaces.list()[3].name, "Space 4");
-        assert_eq!(spaces.add(), Some(4));
-        assert_eq!(spaces.add(), Some(5));
+        let mut spaces = Spaces::sample();
+        let choice = chosen(r"C:\B\chrome.exe", "Default", "Me");
+        assert_eq!(spaces.add_chosen(&choice), Some(3));
+        assert_eq!(spaces.list()[3].name, "Me");
+        assert_eq!(spaces.add_chosen(&choice), Some(4));
+        assert_eq!(spaces.add_chosen(&choice), Some(5));
         assert!(!spaces.can_add());
-        assert_eq!(spaces.add(), None);
+        assert_eq!(spaces.add_chosen(&choice), None);
         let tints: std::collections::HashSet<_> = spaces.list().iter().map(|s| s.tint).collect();
         assert_eq!(tints.len(), MAX_SPACES);
         let shown = spaces.switch_to(3, vec![tab("a", true)], "start").unwrap();
@@ -1076,7 +1561,7 @@ mod tests {
     }
 
     fn sample() -> Spaces {
-        let mut spaces = Spaces::new();
+        let mut spaces = Spaces::sample();
         spaces.list[1].name = "Caf\u{e9} \"two\"\\".into();
         spaces.switch_to(
             1,
@@ -1133,7 +1618,7 @@ mod tests {
 
     #[test]
     fn fr3_corrupt_or_foreign_files_fall_back_to_defaults() {
-        let good = Spaces::new().to_json(&[], 268, false, "d");
+        let good = Spaces::sample().to_json(&[], 268, false, "d");
         assert!(Spaces::from_json(&good).is_some());
         let cut = &good[..good.len() / 2];
         let empty =
@@ -1173,7 +1658,7 @@ mod tests {
         let mut c = tab("https://c.test/", false);
         c.group = group("ff", true);
         let open = vec![a, b, c, tab("https://d.test/", false)];
-        let text = Spaces::new().to_json(&open, 268, false, "d");
+        let text = Spaces::sample().to_json(&open, 268, false, "d");
         let mut loaded = Spaces::from_json(&text).unwrap().spaces;
         assert_eq!(loaded.take_current_tabs(), open);
         // A tab line without a group, as the first file version wrote it, still loads.
@@ -1184,8 +1669,8 @@ mod tests {
     }
 
     #[test]
-    fn fr3_default_spaces_match_the_mockup_in_names_tints_browsers_and_badges() {
-        let spaces = Spaces::new();
+    fn fr3_older_sample_spaces_keep_their_names_tints_browsers_and_badges() {
+        let spaces = Spaces::sample();
         let rows: Vec<_> = spaces
             .list()
             .iter()
@@ -1211,7 +1696,7 @@ mod tests {
 
     #[test]
     fn fr3_browsers_round_trip_through_the_file_and_older_files_default_to_chrome() {
-        let spaces = Spaces::new();
+        let spaces = Spaces::sample();
         let text = spaces.to_json(&[], 268, false, "d");
         assert!(text.contains("\"browser\": \"edge\""));
         assert_eq!(
@@ -1258,7 +1743,7 @@ mod tests {
     }
 
     #[test]
-    fn fr3_version_1_sample_file_without_browsers_migrates_to_the_defaults_and_keeps_tabs() {
+    fn fr3_version_1_sample_file_without_browsers_migrates_to_the_samples_and_keeps_tabs() {
         let text = v1_file(
             &[
                 v1_space(
@@ -1286,7 +1771,7 @@ mod tests {
             1,
         );
         let mut loaded = Spaces::from_json(&text).unwrap().spaces;
-        assert_eq!(rows(&loaded), rows(&Spaces::new()));
+        assert_eq!(rows(&loaded), rows(&Spaces::sample()));
         // The current space was Personal, which now sits third.
         assert_eq!(loaded.current(), 2);
         assert_eq!(loaded.take_current_tabs()[0].url, "https://p.test/");
@@ -1320,7 +1805,7 @@ mod tests {
             0,
         );
         let loaded = Spaces::from_json(&text).unwrap().spaces;
-        assert_eq!(rows(&loaded), rows(&Spaces::new()));
+        assert_eq!(rows(&loaded), rows(&Spaces::sample()));
         assert_eq!(loaded.current(), 0);
         assert_eq!(loaded.list()[1].browser, BrowserKind::Edge);
         assert_eq!(loaded.list()[2].browser, BrowserKind::Whale);
@@ -1362,7 +1847,7 @@ mod tests {
     #[test]
     fn fr3_version_2_round_trips_and_is_not_migrated() {
         // A version 2 file with the sample names on Chrome is the user's choice.
-        let mut spaces = Spaces::new();
+        let mut spaces = Spaces::sample();
         for info in &mut spaces.list {
             info.browser = BrowserKind::Chrome;
         }
@@ -1384,71 +1869,236 @@ mod tests {
         assert_eq!(kind("C:/Edge/MSEdge.exe"), Some(BrowserKind::Edge));
         assert_eq!(kind("whale.exe"), Some(BrowserKind::Whale));
         assert_eq!(kind("C:\\Brave\\brave.exe"), Some(BrowserKind::Brave));
+        assert_eq!(
+            kind("C:\\Program Files\\Samsung\\Internet\\Application\\SamsungInternet.exe"),
+            Some(BrowserKind::Samsung)
+        );
         assert_eq!(kind("C:\\Vivaldi\\vivaldi.exe"), None);
+    }
+
+    /// A window of `browser` that shows `profile`, started on the browser's own folder.
+    fn window(browser: BrowserKind, profile: &str) -> WindowProfile {
+        WindowProfile {
+            browser,
+            profile: profile.into(),
+            user_data_dir: None,
+        }
     }
 
     #[cfg(windows)]
     #[test]
     fn fr3_a_space_of_another_browser_hands_over_with_its_own_profile_folder() {
-        let spaces = Spaces::new();
+        let spaces = Spaces::sample();
         let root = std::path::Path::new("D:\\Data");
-        let current = Some(BrowserKind::Chrome);
+        let own = |key: &str| rivet_core::paths::browser_user_data_under(root, key).unwrap();
+        let chrome = window(BrowserKind::Chrome, "Work");
+        let current = Some(&chrome);
         assert_eq!(hand_over(&spaces.list()[0], current, root), None);
         let edge = hand_over(&spaces.list()[1], current, root).unwrap();
         assert_eq!(edge.browser, BrowserKind::Edge);
         assert_eq!(
-            edge.user_data_dir,
-            std::path::Path::new("D:\\Data\\Rivet\\profiles\\edge\\Lab")
+            (edge.user_data_dir.clone(), edge.profile_directory.as_str()),
+            (own("edge"), "Lab"),
+            "the browser's own user data folder and the space's profile folder in it"
         );
         let whale = hand_over(&spaces.list()[2], current, root).unwrap();
-        assert_eq!(
-            whale.user_data_dir,
-            std::path::Path::new("D:\\Data\\Rivet\\profiles\\whale\\Personal")
-        );
+        assert_eq!(whale.user_data_dir, own("whale"));
         let brave = SpaceInfo {
             name: "Lab".into(),
             tint: 0,
             browser: BrowserKind::Brave,
-            profile: "Test".into(),
+            profile: "Profile 3".into(),
         };
         let brave = hand_over(&brave, current, root).unwrap();
         assert_eq!(
             (brave.browser, BrowserKind::from_key("brave")),
             (BrowserKind::Brave, Some(BrowserKind::Brave))
         );
-        assert!(brave
-            .user_data_dir
-            .ends_with(std::path::Path::new("brave").join("Test")));
-        // From an Edge window the Research space stays, and the Chrome one hands back.
         assert_eq!(
-            hand_over(&spaces.list()[1], Some(BrowserKind::Edge), root),
-            None
+            (
+                brave.user_data_dir.clone(),
+                brave.profile_directory.as_str()
+            ),
+            (own("brave"), "Profile 3")
         );
-        assert!(hand_over(&spaces.list()[0], Some(BrowserKind::Edge), root).is_some());
+        // From an Edge window of the Lab profile the Research space stays, and the Chrome one
+        // hands back.
+        let edge_window = window(BrowserKind::Edge, "Lab");
+        assert_eq!(hand_over(&spaces.list()[1], Some(&edge_window), root), None);
+        assert!(hand_over(&spaces.list()[0], Some(&edge_window), root).is_some());
         // A window of a browser no space is based on never hands over.
         assert_eq!(hand_over(&spaces.list()[1], None, root), None);
     }
 
     #[cfg(windows)]
     #[test]
+    fn fr3_a_space_of_another_profile_opens_that_profiles_window() {
+        let root = std::path::Path::new(r"D:\Data");
+        let own = std::path::PathBuf::from(r"D:\Run\Chrome\Profiles");
+        let here = WindowProfile {
+            browser: BrowserKind::Chrome,
+            profile: "Default".into(),
+            user_data_dir: Some(own.clone()),
+        };
+        let work = SpaceInfo {
+            name: "Work".into(),
+            tint: TINTS[1],
+            browser: BrowserKind::Chrome,
+            profile: "Profile 2".into(),
+        };
+        // Same browser, another profile: the profile's own window, on the folder this window's
+        // browser runs on, so the browser hands it to the process that already runs.
+        let hand = hand_over(&work, Some(&here), root).unwrap();
+        assert_eq!(
+            hand,
+            HandOver {
+                browser: BrowserKind::Chrome,
+                user_data_dir: own.clone(),
+                profile_directory: "Profile 2".into(),
+            }
+        );
+        let args = start_arguments(
+            &hand,
+            std::path::Path::new(r"C:\Chrome\chrome.exe"),
+            None,
+            "file:///start.html?space=Work",
+        );
+        let after = |switch: &str| {
+            let at = args.iter().position(|arg| arg == switch).unwrap();
+            args[at + 1].clone()
+        };
+        assert_eq!(after("--user-data-dir"), own.to_string_lossy());
+        assert_eq!(after("--profile-directory"), "Profile 2");
+        // A new profile the setup chose is a folder the browser makes itself when it opens it.
+        let new = SpaceInfo {
+            profile: "Profile 7".into(),
+            ..work.clone()
+        };
+        assert_eq!(
+            hand_over(&new, Some(&here), root)
+                .unwrap()
+                .profile_directory,
+            "Profile 7"
+        );
+        // Bringing forward finds the Rivet window of that profile, not any window of the process.
+        let one = |window, profile| Candidate {
+            window,
+            shown: true,
+            owned: false,
+            profile,
+        };
+        assert_eq!(pick_window(&[one(1, false), one(2, true)]), Some(2));
+        assert_eq!(pick_window(&[one(1, false), one(3, false)]), None);
+        // Windows compares window property names without regard to case.
+        assert!(profile_mark("Profile 2").eq_ignore_ascii_case(&profile_mark(" profile 2 ")));
+        assert!(!profile_mark("Profile 2").eq_ignore_ascii_case(&profile_mark("Default")));
+        // The window's profile is read from the taskbar app id Chromium gave it: the user data
+        // folder and profile folder names, kept to ASCII letters, digits and dots.
+        let listed = ["Default".to_owned(), "Profile 2".to_owned()];
+        let read = |id: &str| profile_from_app_id(id, &own, &listed);
+        assert_eq!(
+            read("Chrome.Profiles.Profile2").as_deref(),
+            Some("Profile 2")
+        );
+        assert_eq!(read("Chrome.Profiles.Default").as_deref(), Some("Default"));
+        // An app window's id carries the app name before the profile.
+        assert_eq!(
+            read("Chrome._crx__start.html.Profiles.Profile2").as_deref(),
+            Some("Profile 2")
+        );
+        // A profile the browser made a moment ago is not listed yet.
+        assert_eq!(
+            read("Chrome.Profiles.Profile7").as_deref(),
+            Some("Profile 7")
+        );
+        // Chromium leaves the profile out only for Default in its own default folder.
+        assert_eq!(
+            profile_from_app_id(
+                "Chrome.UUJGVSVHZSGNQ",
+                std::path::Path::new(r"C:\B\Data"),
+                &[]
+            )
+            .as_deref(),
+            Some("Default")
+        );
+        assert_eq!(read(""), None);
+        assert_eq!(read("Chrome.Profiles.Guest..evil"), None);
+        // A window the browser hands to this process takes the spaces the window switched from
+        // gave it, with the target space current and its kept tabs.
+        let mut spaces = Spaces::fresh(Some(BrowserKind::Chrome), Some("Default".into()), None);
+        spaces.list.push(work.clone());
+        spaces.saved.push(vec![tab("https://w.test/", true)]);
+        let mut next = spaces.clone();
+        let tabs = next
+            .switch_to(1, vec![tab("https://home.test/", true)], "start")
+            .unwrap();
+        let mut handoffs = Handoffs::default();
+        let now = std::time::Instant::now();
+        handoffs.hand("Profile 2", next, tabs.clone(), now);
+        assert!(handoffs.claim(Some("Profile 3"), now).is_none());
+        let (given, given_tabs) = handoffs.claim(Some("profile 2"), now).unwrap();
+        assert_eq!(given.current(), 1);
+        assert_eq!(given.list()[1], work);
+        assert_eq!(given_tabs, vec![tab("https://w.test/", true)]);
+        assert!(handoffs.claim(None, now).is_none(), "taken once");
+        // Spaces nobody took in time are dropped.
+        handoffs.hand("Profile 2", spaces.clone(), Vec::new(), now);
+        assert!(handoffs
+            .claim(None, now + std::time::Duration::from_secs(120))
+            .is_none());
+        // The window switched from keeps its own space and tabs.
+        assert_eq!(spaces.current(), 0);
+    }
+
+    #[test]
+    fn fr3_a_space_of_the_same_browser_and_profile_switches_inside_the_window() {
+        let root = std::path::Path::new(r"D:\Data");
+        let here = window(BrowserKind::Chrome, "Profile 2");
+        let space = |browser, profile: &str| SpaceInfo {
+            name: "S".into(),
+            tint: TINTS[0],
+            browser,
+            profile: profile.into(),
+        };
+        assert_eq!(
+            hand_over(&space(BrowserKind::Chrome, "Profile 2"), Some(&here), root),
+            None
+        );
+        assert_eq!(
+            hand_over(
+                &space(BrowserKind::Chrome, " profile 2 "),
+                Some(&here),
+                root
+            ),
+            None,
+            "folder names ignore case"
+        );
+        assert!(hand_over(&space(BrowserKind::Chrome, "Default"), Some(&here), root).is_some());
+        assert!(hand_over(&space(BrowserKind::Edge, "Profile 2"), Some(&here), root).is_some());
+        assert!(same_profile("Default", "default"));
+        assert!(!same_profile("Default", "Profile 1"));
+    }
+
+    #[cfg(windows)]
+    #[test]
     fn fr3_profile_names_cannot_leave_the_profile_folder() {
         let root = std::path::Path::new("D:\\Data");
-        let dir = profile_dir(root, BrowserKind::Edge, "..\\..\\evil:*");
-        assert!(dir.starts_with("D:\\Data\\Rivet\\profiles\\edge"));
-        assert_eq!(
-            dir.components().count(),
-            std::path::Path::new("D:\\Data\\Rivet\\profiles\\edge\\x")
-                .components()
-                .count()
-        );
-        assert!(profile_dir(root, BrowserKind::Edge, "  ").ends_with("Default"));
+        let space = SpaceInfo {
+            name: "Evil".into(),
+            tint: 0,
+            browser: BrowserKind::Edge,
+            profile: "..\\..\\evil:*".into(),
+        };
+        let edge = hand_over(&space, Some(&window(BrowserKind::Chrome, "Default")), root).unwrap();
+        assert_eq!(edge.profile_directory, DEFAULT_PROFILE);
     }
 
     #[test]
     fn fr3_hand_over_starts_the_session_through_the_launcher_with_profile_and_runtime() {
         let hand = HandOver {
             browser: BrowserKind::Edge,
-            user_data_dir: "D:\\P\\edge\\Lab".into(),
+            user_data_dir: "D:\\P\\edge".into(),
+            profile_directory: "Profile 2".into(),
         };
         let args = start_arguments(
             &hand,
@@ -1464,7 +2114,9 @@ mod tests {
                 "--browser",
                 "C:\\Edge\\msedge.exe",
                 "--user-data-dir",
-                "D:\\P\\edge\\Lab",
+                "D:\\P\\edge",
+                "--profile-directory",
+                "Profile 2",
                 "--runtime",
                 "D:\\R\\rivet_runtime_windows.dll",
                 "--url",
@@ -1484,24 +2136,12 @@ mod tests {
     }
 
     #[test]
-    fn fr3_a_running_profile_is_found_by_its_folder_whatever_the_spelling() {
-        assert!(same_directory(
-            r"D:/Data/Rivet/profiles/edge/Lab/",
-            r"d:\data\rivet\profiles\edge\lab"
-        ));
-        assert!(!same_directory(
-            r"D:\Data\Rivet\edge\Lab",
-            r"D:\Data\Rivet\edge\Other"
-        ));
-        assert!(!same_directory("", ""));
-    }
-
-    #[test]
     fn fr3_the_window_brought_forward_is_a_shown_browser_window_not_a_popup() {
         let one = |window, shown, owned| Candidate {
             window,
             shown,
             owned,
+            profile: true,
         };
         let windows = [
             one(1, true, true),
@@ -1639,7 +2279,7 @@ mod tests {
     fn fr3_a_written_spaces_file_reads_back_through_recovery() {
         let dir = rivet_core::paths::TestDir::new("rivet-spaces-roundtrip");
         let path = dir.join("p.json");
-        let spaces = Spaces::new();
+        let spaces = Spaces::sample();
         let open = vec![tab("https://a.test/", true), tab("https://b.test/", false)];
         write_atomic(&path, &spaces.to_json(&open, 300, true, "d")).unwrap();
         std::fs::write(&path, "").unwrap();

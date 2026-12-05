@@ -766,17 +766,14 @@ pub fn assemble(identity: &Identity, found: &Found, code: &dyn Code) -> Result<M
     let found_row = found.as_row();
     let left_out = |path: &str| row_features::left_out_why(&found_row, path).is_some();
     let unused = |path: &str| row_features::unused(&found_row, path).is_some();
-    // A feature the build answers another way is left off, and its values stop nothing.
-    let not_needed = row_features::not_needed(&found_row);
-    let needed = |path: &str| {
-        row_features::feature_of(path).is_none_or(|feature| !not_needed.contains(&feature.name))
-    };
     let mut off: BTreeMap<&'static str, Vec<String>> = BTreeMap::new();
     let mut missing: Vec<String> = FRAME
         .iter()
         .filter(|path| !found.values.contains_key(**path))
         .map(|path| format!("{path}: not found"))
         .collect();
+    // Each field the runtime reads on this build that cannot be filled, with why.
+    let mut unfilled: Vec<(&Field, String)> = Vec::new();
     for field in FIELDS {
         if let Kind::Unread(_, feature) = field.kind {
             off.entry(feature)
@@ -787,10 +784,22 @@ pub fn assemble(identity: &Identity, found: &Found, code: &dyn Code) -> Result<M
         let Some(why) = unreadable(field, found, code) else {
             continue;
         };
-        if left_out(field.path) || unused(field.path) || !needed(field.path) {
+        if left_out(field.path) || unused(field.path) {
             continue;
         }
+        unfilled.push((field, why));
+    }
+    // A feature the build answers another way is left off, and its values stop nothing. One that
+    // stands in for a feature this row cannot keep on is needed, whatever was found.
+    let not_needed = row_features::not_needed_while(&found_row, &|name| {
+        off.contains_key(name)
+            || unfilled.iter().any(|(field, _)| {
+                row_features::feature_of(field.path).is_some_and(|feature| feature.name == name)
+            })
+    });
+    for (field, why) in unfilled {
         match row_features::feature_of(field.path) {
+            Some(feature) if not_needed.contains(&feature.name) => {}
             Some(feature) => off
                 .entry(feature.name)
                 .or_default()
@@ -1107,6 +1116,10 @@ mod tests {
         assert!(build["layout"]["provider_verified"] == false);
         assert_eq!(build["layout"]["on_paint"], ABSENT);
         assert_eq!(build["layout"]["on_paint_prologue"], "");
+        // The corner wedges' class table serves only their paint, so a build that gave none, as
+        // one without the class, still has its row.
+        assert!(!found.values.contains_key("layout.corner_vtable"));
+        assert_eq!(build["layout"]["corner_vtable"], ABSENT);
         assert!(build["tabs"]["groups"] == false);
         assert_eq!(build["tabs"]["get_group"], ABSENT);
         assert!(build["omnibox"].is_null());
@@ -1339,6 +1352,88 @@ mod tests {
         let part = &made.row["build"]["app_window"];
         assert_eq!(part["feature_impl"], "0x4000000");
         assert!(part["feature_outer"].is_null());
+    }
+
+    #[test]
+    fn nfr6_an_impl_a_detour_cannot_copy_leaves_the_answer_to_supports_window_feature() {
+        // The Impl is a function of its own and gives the browser type, but it starts with a
+        // branch. SupportsWindowFeature, which calls it, starts with code a detour can copy.
+        let mut found = window_values();
+        found
+            .values
+            .insert("app_window.feature_impl".into(), 0x0400_0000);
+        found.values.insert("app_window.browser_type".into(), 0x18);
+        found
+            .values
+            .insert("app_window.feature_outer.function".into(), 0x0400_0400);
+        found
+            .values
+            .insert("app_window.feature_outer.browser_type".into(), 0x18);
+        let made = assemble(
+            &edge(),
+            &found,
+            &Fake {
+                no_hook: vec![0x0400_0000],
+            },
+        )
+        .unwrap();
+        assert!(made.off["window feature"][0].contains("a detour cannot copy"));
+        assert!(!made.off.contains_key("window feature outer"));
+        let part = &made.row["build"]["app_window"];
+        assert!(part["feature_impl"].is_null());
+        assert_eq!(part["feature_impl_prologue"], "");
+        assert_eq!(part["browser_type"], "0x0");
+        let outer = &part["feature_outer"];
+        assert_eq!(outer["function"], "0x4000400");
+        assert_eq!(outer["browser_type"], "0x18");
+        let mut expected = vec![0x56, 0x57];
+        expected.extend(0x0400_0400u32.to_le_bytes());
+        assert_eq!(outer["prologue"], hex_bytes(&expected));
+        // Neither start can be copied: both are off and named.
+        let made = assemble(
+            &edge(),
+            &found,
+            &Fake {
+                no_hook: vec![0x0400_0000, 0x0400_0400],
+            },
+        )
+        .unwrap();
+        assert!(made.off.contains_key("window feature"));
+        assert!(made.off["window feature outer"][0].contains("a detour cannot copy"));
+        let part = &made.row["build"]["app_window"];
+        assert!(part["feature_impl"].is_null());
+        assert!(part["feature_outer"].is_null());
+        // The Impl's start can be copied: the Impl answers and the outer answer is off unnamed.
+        let made = assemble(&edge(), &found, &Fake { no_hook: vec![] }).unwrap();
+        assert!(!made.off.contains_key("window feature"));
+        assert!(!made.off.contains_key("window feature outer"));
+        let part = &made.row["build"]["app_window"];
+        assert_eq!(part["feature_impl"], "0x4000000");
+        assert_eq!(part["browser_type"], "0x18");
+        assert!(part["feature_outer"].is_null());
+    }
+
+    #[test]
+    fn nfr6_a_start_that_ends_in_a_conditional_jump_is_not_one_a_detour_copies() {
+        // `sub rsp, 28h; mov eax, [rcx+18h]; cmp rax, 5; ja +0xc4`: the jump starts 11 bytes in,
+        // inside the 12 a detour writes, and the copy could not reach its target.
+        let impl_start = [
+            0x48, 0x83, 0xEC, 0x28, 0x8B, 0x41, 0x18, 0x48, 0x83, 0xF8, 0x05, 0x0F, 0x87, 0xC4,
+            0x00, 0x00, 0x00, 0x4C, 0x8D, 0x0D, 0xD0, 0x68, 0x1F, 0x12,
+        ];
+        assert!(hook_bytes(Some(&impl_start), 0x1000)
+            .unwrap_err()
+            .contains("branches"));
+        // `push rsi; push rdi; push rbx; sub rsp, 50h; mov esi, edx; mov rdi, rcx`, then the
+        // stack cookie load: the first 12 bytes are whole instructions and are copied alone.
+        let outer_start = [
+            0x56, 0x57, 0x53, 0x48, 0x83, 0xEC, 0x50, 0x89, 0xD6, 0x48, 0x89, 0xCF, 0x48, 0x8B,
+            0x05, 0x0D, 0xED, 0x65, 0x13, 0x48, 0x31, 0xE0, 0x48, 0x89, 0x44, 0x24, 0x48,
+        ];
+        assert_eq!(
+            hook_bytes(Some(&outer_start), 0x1000).unwrap(),
+            outer_start[..12].to_vec()
+        );
     }
 
     #[test]

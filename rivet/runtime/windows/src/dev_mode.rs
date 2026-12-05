@@ -144,26 +144,6 @@ impl Action {
     }
 }
 
-/// The address as the developer row shows it: whole, and cut at the end with an ellipsis when
-/// more characters than fit in `room` DIPs at `advance` DIPs each.
-pub fn fit_address(url: &str, room: f32, advance: f32) -> String {
-    let fit = if advance > 0.0 {
-        (room / advance).floor().max(0.0) as usize
-    } else {
-        usize::MAX
-    };
-    let count = url.chars().count();
-    if count <= fit {
-        return url.to_owned();
-    }
-    if fit == 0 {
-        return String::new();
-    }
-    let mut shown: String = url.chars().take(fit - 1).collect();
-    shown.push('\u{2026}');
-    shown
-}
-
 /// The bar's buttons in `Action::ORDER`: Rivet's own buttons always, which carry no command, and
 /// the browser's buttons whose command the build knows.
 pub fn bar_buttons(known: &[(Action, u32)]) -> Vec<(Action, u32)> {
@@ -337,19 +317,6 @@ mod tests {
                 "Performance"
             ]
         );
-    }
-
-    #[test]
-    fn fr11_developer_row_shows_the_whole_address_cut_only_when_it_does_not_fit() {
-        assert_eq!(
-            fit_address("http://localhost:3000/a", 1000.0, 6.6),
-            "http://localhost:3000/a"
-        );
-        assert_eq!(
-            fit_address("http://localhost:3000/a", 67.0, 6.6),
-            "http://lo\u{2026}"
-        );
-        assert_eq!(fit_address("http://localhost", 0.0, 6.6), "");
     }
 
     #[test]

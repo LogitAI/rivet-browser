@@ -324,10 +324,13 @@ pub fn refused_rows(table: &serde_json::Value) -> Vec<String> {
 #[no_mangle]
 pub extern "system" fn rivet_runtime_start_for_window(window: isize) -> u32 {
     // The last line of defence, whatever loaded this file: nothing in a person's own browser is
-    // touched. Loading has changed nothing yet, because all the patching starts from here.
-    if !rivet_core::process_allows_rivet(std::env::args_os()) {
+    // touched. Loading has changed nothing yet, because all the patching starts from here. Rivet
+    // opens the browser's own profiles, so what marks Rivet's browser is that Rivet started it.
+    let launched = std::env::var_os(rivet_core::LAUNCH_VARIABLE);
+    if !rivet_core::launched_by_rivet(launched.as_deref()) {
         return 0;
     }
+    mark_process();
     if window == 0 {
         // A launch that loads the runtime before any window exists: the app window spike installs
         // its answers now, so the browser builds its first window with them.
@@ -337,12 +340,32 @@ pub extern "system" fn rivet_runtime_start_for_window(window: isize) -> u32 {
     unsafe { u32::from(frame::attach(window as _)) }
 }
 
+/// Leaves the mark by which a later launch knows this browser process as Rivet's: a named kernel
+/// object kept for the life of the process. A launch on the same user data folder is handed to
+/// this process by the browser, and the launcher lets that happen only when it finds this mark.
+#[cfg(windows)]
+fn mark_process() {
+    static MARKED: std::sync::Once = std::sync::Once::new();
+    MARKED.call_once(|| {
+        let name: Vec<u16> = rivet_core::browser_profiles::runtime_mark(std::process::id())
+            .encode_utf16()
+            .chain(std::iter::once(0))
+            .collect();
+        // The handle stays open on purpose: the object lives as long as this process does.
+        let _handle = unsafe {
+            windows_sys::Win32::System::Threading::CreateMutexW(std::ptr::null(), 0, name.as_ptr())
+        };
+    });
+}
+
 #[cfg(windows)]
 mod address_display;
 #[cfg(windows)]
 mod appbar;
 #[cfg(windows)]
 mod browser;
+#[cfg(windows)]
+mod browser_menu_window;
 #[cfg(windows)]
 mod browsers;
 #[cfg(windows)]
@@ -364,6 +387,8 @@ mod ground;
 #[cfg(windows)]
 mod installed_browsers;
 #[cfg(windows)]
+mod new_space;
+#[cfg(windows)]
 mod offscreen;
 #[cfg(windows)]
 mod os;
@@ -377,6 +402,7 @@ mod side_rail;
 mod spaces;
 #[cfg(windows)]
 mod targets;
+mod timer_ids;
 #[cfg(windows)]
 mod taskbar;
 #[cfg(windows)]

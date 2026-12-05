@@ -11,10 +11,12 @@ use std::path::PathBuf;
 use std::process::Command;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use rivet_core::browser_profiles::Use;
+use rivet_core::paths::is_browser_user_data;
 use rivet_core::session::{SessionRecord, SessionRegistry};
 use rivet_core::{
-    build_controlled_launch_plan, build_launch_plan, profile_allows_rivet,
-    without_window_placement, DisplayMode, LaunchRequest,
+    build_controlled_launch_plan, build_launch_plan, without_window_placement, DisplayMode,
+    LaunchRequest,
 };
 use rivet_platform_windows::hold::{self, Launch};
 use rivet_platform_windows::signed_table;
@@ -27,9 +29,15 @@ use rivet_platform_windows::{
 const USAGE: &str = "\
 Usage:
   rivet setup [--browser <path> [--profile <name>] [--credentials browser|system]] [--list] [--json]
+      [--new-space <request>]
+      --profile names one of the browser's own profiles to use as it is, or a new profile that
+      the browser makes in its own profile folder. --new-space chooses the browser and profile of
+      a new space for the Rivet window that asked under <request>, and leaves the first setup.
   rivet session start --browser <path> [--url <url>] [--user-data-dir <path>] \\
-      [--display visible|hidden|auto] [--runtime <path>] [--state <path>] [--hold <path>]
-      [--credentials browser|system] [--json]
+      [--profile-directory <folder>] [--display visible|hidden|auto] [--runtime <path>] \\
+      [--state <path>] [--hold <path>] [--credentials browser|system] [--json]
+      Without --user-data-dir the browser's own profile folder is used. Rivet does not start or
+      enter a browser that already runs on that folder outside Rivet.
   rivet session list [--state <path>] [--json]
   rivet session close --id <id> [--state <path>] [--json]
   rivet session mini-window --id <id> [--state <path>] \\
@@ -52,6 +60,8 @@ struct StartOptions {
     browser: PathBuf,
     url: String,
     user_data_dir: Option<PathBuf>,
+    /// The profile folder inside the user data folder, such as `Default` or `Profile 2`.
+    profile_directory: Option<String>,
     display: DisplayMode,
     runtime: Option<PathBuf>,
     state: Option<PathBuf>,
@@ -140,13 +150,22 @@ fn run(arguments: impl IntoIterator<Item = String>) -> Result<(), String> {
 enum SetupRequest {
     /// Open the setup window.
     Window,
+    /// Open the setup window for a new space a Rivet window asked for under `request`.
+    NewSpaceWindow {
+        request: String,
+    },
     List {
         json: bool,
     },
     Choose {
         browser: PathBuf,
-        profile: String,
+        /// The name or folder of one of the browser's profiles, or the name of a new one. Without
+        /// it the setup takes the profile the browser opened last.
+        profile: Option<String>,
         credentials: rivet_core::CredentialProvider,
+        /// The request of the Rivet window a new space is chosen for. Without it the choice is
+        /// the first setup's.
+        new_space: Option<String>,
         json: bool,
     },
 }
@@ -157,6 +176,7 @@ fn parse_setup(arguments: &[String]) -> Result<SetupRequest, String> {
     let mut credentials = None;
     let mut list = false;
     let mut json = false;
+    let mut new_space = None;
     let mut index = 0;
     while index < arguments.len() {
         match arguments[index].as_str() {
@@ -177,21 +197,32 @@ fn parse_setup(arguments: &[String]) -> Result<SetupRequest, String> {
             }
             "--list" => list = true,
             "--json" => json = true,
+            "--new-space" => {
+                let request = next_value(arguments, &mut index, "--new-space")?;
+                rivet_cli::new_space::choice_file(std::path::Path::new(""), &request)?;
+                new_space = Some(request);
+            }
             option => return Err(format!("unknown option {option:?}")),
         }
         index += 1;
     }
     match (list, browser, profile) {
-        (true, None, None) => Ok(SetupRequest::List { json }),
-        (true, _, _) => Err("--list cannot be combined with --browser or --profile".into()),
+        (true, None, None) if new_space.is_none() => Ok(SetupRequest::List { json }),
+        (true, _, _) => {
+            Err("--list cannot be combined with --browser, --profile or --new-space".into())
+        }
         (false, Some(browser), profile) => Ok(SetupRequest::Choose {
             browser,
-            profile: profile.unwrap_or_else(|| rivet_cli::config::DEFAULT_PROFILE.to_owned()),
+            profile,
             credentials: credentials.unwrap_or_default(),
+            new_space,
             json,
         }),
         (false, None, Some(_)) => Err("--profile needs --browser".into()),
-        (false, None, None) => Ok(SetupRequest::Window),
+        (false, None, None) => Ok(match new_space {
+            Some(request) => SetupRequest::NewSpaceWindow { request },
+            None => SetupRequest::Window,
+        }),
     }
 }
 
@@ -206,12 +237,37 @@ fn run_setup(arguments: &[String]) -> Result<(), String> {
             #[cfg(not(windows))]
             Err("the setup window is only available on Windows".into())
         }
+        SetupRequest::NewSpaceWindow { request } => {
+            #[cfg(windows)]
+            return rivet_cli::window::open_new_space(&request);
+            #[cfg(not(windows))]
+            {
+                let _ = request;
+                Err("the setup window is only available on Windows".into())
+            }
+        }
         SetupRequest::List { json } => {
             let browsers = system::detect_all();
+            // Only the browsers' profile lists are read, never anything inside a profile.
+            let root = config::data_root().ok();
+            let profiles_of = |browser: &std::path::Path| {
+                root.as_deref()
+                    .map(|root| config::browser_profiles(root, browser))
+                    .unwrap_or_default()
+            };
             if json {
                 let rows: Vec<_> = browsers
                     .iter()
                     .map(|browser| {
+                        let profiles: Vec<_> = profiles_of(&browser.path)
+                            .into_iter()
+                            .map(|profile| {
+                                serde_json::json!({
+                                    "directory": profile.directory,
+                                    "name": profile.name,
+                                })
+                            })
+                            .collect();
                         serde_json::json!({
                             "name": browser.name,
                             "version": browser.version,
@@ -219,6 +275,7 @@ fn run_setup(arguments: &[String]) -> Result<(), String> {
                             "proof": browser.proof.to_string_lossy(),
                             "can_open": browser.status.can_open(),
                             "status": browser.status.sentence(&browser.name),
+                            "profiles": profiles,
                         })
                     })
                     .collect();
@@ -234,6 +291,9 @@ fn run_setup(arguments: &[String]) -> Result<(), String> {
                         browser.path.display()
                     );
                     println!("    {}", browser.status.sentence(&browser.name));
+                    for profile in profiles_of(&browser.path) {
+                        println!("    profile {}  ({})", profile.name, profile.directory);
+                    }
                 }
             }
             Ok(())
@@ -242,20 +302,30 @@ fn run_setup(arguments: &[String]) -> Result<(), String> {
             browser,
             profile,
             credentials,
+            new_space,
             json,
         } => {
             let found = system::inspect(&browser)
                 .map_err(|rejection| format!("{}: {rejection}", browser.display()))?;
             let root = config::data_root()?;
-            let mut saved = model::choose(found, &profile, &root)?;
+            let mut saved = model::choose(found, profile.as_deref(), &root)?;
             saved.credentials = credentials;
-            config::save(&root, &saved)?;
+            match &new_space {
+                // A new space is made by the Rivet window that asked; the first setup stays.
+                Some(request) => {
+                    rivet_cli::new_space::finish(&root, request, &saved, |saved| {
+                        rivet_cli::launch::check_free(saved, &root)
+                    })?;
+                }
+                None => config::save(&root, &saved)?,
+            }
             if json {
                 println!("{}", config::to_json(&saved));
             } else {
                 println!(
-                    "saved {} with Rivet profile {}",
+                    "saved {} with its profile {} ({})",
                     saved.browser.display(),
+                    saved.profile_name,
                     saved.profile
                 );
             }
@@ -343,12 +413,30 @@ fn run_builds_make(arguments: &[String]) -> Result<(), String> {
 
 fn run_start(options: StartOptions) -> Result<(), String> {
     signed_table::refresh_before_start();
+    // Without a folder of the caller's the browser opens its own profiles, from the folder only
+    // the paths module locates.
+    let user_data_dir = options.user_data_dir.clone().or_else(|| {
+        rivet_core::browser_key(&options.browser).and_then(rivet_core::paths::browser_user_data)
+    });
     let request = LaunchRequest {
         browser: options.browser.clone(),
         url: options.url.clone(),
-        user_data_dir: options.user_data_dir.clone(),
+        user_data_dir,
+        profile_directory: options.profile_directory.clone(),
         display: options.display,
         credentials: options.credentials.unwrap_or_else(saved_credentials),
+    };
+    // Who holds the folder now, asked before anything else takes time. The browser hands a launch
+    // on a folder in use to the process that holds it, so a folder held outside Rivet is refused
+    // before anything starts, and a folder a Rivet browser holds gives that process the window.
+    let found = request
+        .user_data_dir
+        .as_deref()
+        .map_or(Use::Free, rivet_platform_windows::user_data_use);
+    rivet_cli::launch::refuse_outside(&options.browser, found)?;
+    let holder = match found {
+        Use::Rivet(process) => Some(process),
+        Use::Free | Use::Other => None,
     };
     // Only a window with Rivet's surface may open. A hidden session has no window to protect.
     let held_root = options.hold.clone().or_else(hold::default_root);
@@ -374,18 +462,20 @@ fn run_start(options: StartOptions) -> Result<(), String> {
     let mut request = request;
     let mut held_version = None;
     if let Launch::Held { program, version } = &launch {
+        // An older copy on the browser's own profiles would meet data a newer build wrote.
+        if !held_may_open(request.user_data_dir.as_deref()) {
+            return Err(rivet_cli::launch::held_refusal(*version));
+        }
         request.browser.clone_from(program);
         held_version = Some(hold::format_version(*version));
-        // Without one the copy would open the browser's own profile, which is not Rivet's to touch.
-        if request.user_data_dir.is_none() {
-            request.user_data_dir = rivet_core::paths::Layout::current()
-                .and_then(|layout| default_held_profile(&layout.profiles(), program));
-        }
-        if request.user_data_dir.is_none() {
-            return Err("a held browser build needs a Rivet profile".to_owned());
-        }
     }
     let runtime = resolve_runtime(options.runtime.as_deref());
+    if runtime.is_some() && request.user_data_dir.is_none() {
+        return Err(
+            "Rivet does not know where this browser keeps its profiles; pass --user-data-dir with its user data folder"
+                .into(),
+        );
+    }
     // With the runtime a hidden session is a cloaked app window it can control and later show.
     let mut plan = if runtime.is_some() {
         build_controlled_launch_plan(&request)
@@ -407,17 +497,13 @@ fn run_start(options: StartOptions) -> Result<(), String> {
     if let (Launch::Installed { keep: true }, Some(root)) = (&launch, &held_root) {
         keep_build_in_background(&options.browser, root);
     }
-    if runtime.is_some() && !profile_allows_rivet(request.user_data_dir.as_deref()) {
-        return Err(
-            "Rivet runs only on a profile of its own, so that it never enters your own browser; pass --user-data-dir with a folder outside the browser's User Data"
-                .into(),
-        );
-    }
-    // The provider's preferences are written into a Rivet profile only, before the browser reads them.
+    // The provider's preferences are written only into a separate profile folder a caller named,
+    // before the browser reads them. A browser's own profiles are the person's, and Rivet writes
+    // nothing into them.
     if let Some(dir) = request
         .user_data_dir
         .as_deref()
-        .filter(|dir| profile_allows_rivet(Some(dir)))
+        .filter(|dir| !is_browser_user_data(dir))
     {
         if let Err(error) = rivet_core::credentials::prepare_profile(dir, request.credentials) {
             eprintln!("rivet: {error}");
@@ -429,7 +515,9 @@ fn run_start(options: StartOptions) -> Result<(), String> {
     } else {
         Vec::new()
     };
-    let mut environment = Vec::new();
+    // Every browser this launch starts carries the mark of a Rivet launch, which the runtime
+    // checks before it changes anything. A person's own browser never has it.
+    let mut environment = vec![(rivet_core::LAUNCH_VARIABLE, rivet_core::LAUNCH_VALUE)];
     if app_window && plan.display == DisplayMode::Hidden {
         // The runtime reads this as it attaches and cloaks the window before it is ever shown.
         environment.push((rivet_protocol::window::HIDDEN_START_VARIABLE, "1"));
@@ -451,9 +539,18 @@ fn run_start(options: StartOptions) -> Result<(), String> {
     }
 
     let window = if app_window {
-        // Rivet enters only what this launch started. Anything else may be the person's own browser.
+        // Rivet enters only what this launch started, or the Rivet browser this launch was handed
+        // to. Anything else may be the person's own browser.
         let ours = |process: u32| {
-            runtime.is_none() || process_was_launched(process, task_id, launch_started)
+            runtime.is_none()
+                || process_was_launched(process, task_id, launch_started)
+                || holder == Some(process)
+        };
+        // A launch handed to a running Rivet browser exits at once, so the wait ends only when
+        // the process that takes the window is gone.
+        let mut gone = move || match holder {
+            Some(process) => !process_tree_is_alive(process),
+            None => !process_tree_is_alive(task_id),
         };
         Some(
             wait_for_new_browser_window(
@@ -461,7 +558,7 @@ fn run_start(options: StartOptions) -> Result<(), String> {
                 &existing_windows,
                 Duration::from_secs(30),
                 &ours,
-                &mut || !process_tree_is_alive(task_id),
+                &mut gone,
             )
             .map_err(|error| {
                 format!("could not identify the launched Rivet browser window: {error}")
@@ -568,6 +665,7 @@ fn parse_start(arguments: Vec<String>) -> Result<StartOptions, String> {
     let mut browser = None;
     let mut url = None;
     let mut user_data_dir = None;
+    let mut profile_directory = None;
     let mut display = DisplayMode::Auto;
     let mut runtime = None;
     let mut state = None;
@@ -599,6 +697,9 @@ fn parse_start(arguments: Vec<String>) -> Result<StartOptions, String> {
                     &mut index,
                     "--user-data-dir",
                 )?))
+            }
+            "--profile-directory" => {
+                profile_directory = Some(next_value(&arguments, &mut index, "--profile-directory")?)
             }
             "--display" => {
                 display = DisplayMode::parse(&next_value(&arguments, &mut index, "--display")?)
@@ -643,6 +744,7 @@ fn parse_start(arguments: Vec<String>) -> Result<StartOptions, String> {
         },
         browser,
         user_data_dir,
+        profile_directory,
         display,
         runtime,
         state,
@@ -949,10 +1051,12 @@ fn unix_now() -> u64 {
         .map_or(0, |elapsed| elapsed.as_secs())
 }
 
-/// `<profiles>\<browser>\Default`, the Rivet profile a held build opens.
-fn default_held_profile(profiles: &std::path::Path, program: &std::path::Path) -> Option<PathBuf> {
-    let key = hold::browser_key(program.file_name()?.to_str()?);
-    Some(profiles.join(key).join("Default"))
+/// Whether a held copy of a browser may open this user data folder: only a separate folder a
+/// caller named, such as a test profile. A held copy is older than the installed build, so on the
+/// browser's own profiles it would meet data a newer build wrote, which Chromium treats as a
+/// downgrade.
+fn held_may_open(user_data: Option<&std::path::Path>) -> bool {
+    user_data.is_some_and(|folder| !is_browser_user_data(folder))
 }
 
 /// Copies the build that just proved itself, without delaying the window that opens from it.
@@ -1070,8 +1174,9 @@ mod tests {
             ])),
             Ok(SetupRequest::Choose {
                 browser: PathBuf::from(r"C:\B\chrome.exe"),
-                profile: "Work".into(),
+                profile: Some("Work".into()),
                 credentials: Default::default(),
+                new_space: None,
                 json: true
             })
         );
@@ -1079,17 +1184,20 @@ mod tests {
             parse_setup(&words(&["--browser", r"C:\B\chrome.exe"])),
             Ok(SetupRequest::Choose {
                 browser: PathBuf::from(r"C:\B\chrome.exe"),
-                profile: "Default".into(),
+                profile: None,
                 credentials: Default::default(),
+                new_space: None,
                 json: false
-            })
+            }),
+            "without a profile the setup takes the one the browser opened last"
         );
         assert_eq!(
             parse_setup(&words(&["--browser", "b.exe", "--credentials", "system"])),
             Ok(SetupRequest::Choose {
                 browser: PathBuf::from("b.exe"),
-                profile: "Default".into(),
+                profile: None,
                 credentials: rivet_core::CredentialProvider::System,
+                new_space: None,
                 json: false
             })
         );
@@ -1101,6 +1209,42 @@ mod tests {
         assert!(parse_setup(&words(&["--profile", "Work"])).is_err());
         assert!(parse_setup(&words(&["--list", "--browser", "x"])).is_err());
         assert!(parse_setup(&words(&["--nope"])).is_err());
+    }
+
+    #[test]
+    fn fr3_setup_for_a_new_space_opens_the_same_window_or_makes_the_same_choice() {
+        let words = |words: &[&str]| {
+            words
+                .iter()
+                .map(|word| (*word).to_owned())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            parse_setup(&words(&["--new-space", "12-3"])),
+            Ok(SetupRequest::NewSpaceWindow {
+                request: "12-3".into()
+            })
+        );
+        assert_eq!(
+            parse_setup(&words(&[
+                "--new-space",
+                "12-3",
+                "--browser",
+                r"C:\B\chrome.exe",
+                "--profile",
+                "Lab"
+            ])),
+            Ok(SetupRequest::Choose {
+                browser: PathBuf::from(r"C:\B\chrome.exe"),
+                profile: Some("Lab".into()),
+                credentials: Default::default(),
+                new_space: Some("12-3".into()),
+                json: false
+            })
+        );
+        assert!(parse_setup(&words(&["--new-space"])).is_err());
+        assert!(parse_setup(&words(&["--new-space", r"..\setup"])).is_err());
+        assert!(parse_setup(&words(&["--list", "--new-space", "1"])).is_err());
     }
 
     #[test]
@@ -1169,6 +1313,7 @@ mod tests {
             browser: options.browser,
             url: options.url,
             user_data_dir: None,
+            profile_directory: None,
             display: DisplayMode::Visible,
             credentials: Default::default(),
         })
@@ -1244,13 +1389,37 @@ mod tests {
 
     #[test]
     fn nfr6_a_held_build_never_gets_the_browsers_own_profile() {
-        let profile = default_held_profile(
-            std::path::Path::new("C:/Data/Rivet/profiles"),
-            std::path::Path::new("C:/Data/Rivet/browsers/chrome/156.0.8078.74/chrome.exe"),
+        let own =
+            rivet_core::paths::browser_user_data_under(std::path::Path::new("C:/Data"), "chrome");
+        assert!(!held_may_open(own.as_deref()));
+        assert!(!held_may_open(None));
+        assert!(
+            held_may_open(Some(std::path::Path::new("D:/Runs/profiles/chrome-tabs"))),
+            "a test's own profile folder"
         );
+    }
+
+    #[test]
+    fn fr1_session_start_takes_the_profile_folder_of_the_browsers_own_profiles() {
+        let options = parse_start(
+            [
+                "session",
+                "start",
+                "--browser",
+                "C:/Chrome/chrome.exe",
+                "--profile-directory",
+                "Profile 2",
+                "--url",
+                "https://example.test/",
+            ]
+            .map(str::to_owned)
+            .to_vec(),
+        )
+        .unwrap();
+        assert_eq!(options.profile_directory.as_deref(), Some("Profile 2"));
         assert_eq!(
-            profile,
-            Some(PathBuf::from("C:/Data/Rivet/profiles/chrome/Default"))
+            options.user_data_dir, None,
+            "the browser's own folder is resolved later"
         );
     }
 

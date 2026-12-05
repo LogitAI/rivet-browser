@@ -105,6 +105,11 @@ pub enum How {
     TableSlot { table: String, slot: u32 },
     /// The slot of a function in a class table, both found by other values.
     SlotOf { table: String, function: String },
+    /// The slot in which every class table that holds a function another value found holds it. A
+    /// virtual function a base class declares sits in the same slot of the table of every class
+    /// that inherits it, so the tables agree, and no one class has to be told from its subclasses.
+    /// See `Finder::slot_held`.
+    SlotHeld { function: String },
     /// The function at a slot another value found, in a class table another value found. Two
     /// classes whose first base is the same class keep that base's virtuals in the same slots.
     SlotIn { table: String, slot: String },
@@ -182,12 +187,19 @@ pub enum How {
     /// a direct call, then straight code to a conditional jump that goes to, or falls through to,
     /// straight code that uses the text. A source `if (!result) return Error("text");` reads so.
     TestedBeforeText { texts: Vec<String> },
-    /// The one function that a function using one of the texts calls directly and that another
-    /// caller of `function`, which another value found, calls next after its call to `function`.
+    /// The one function that a function using one of the texts calls directly and that other
+    /// callers of `function`, which another value found, call next after their call to `function`,
+    /// at least `callers_least` of them. Where public source shows more than one such caller, a
+    /// function that only one caller happens to call next is left out.
     CalledNextAfter {
         function: String,
         called_by_texts: Vec<String>,
+        #[serde(default = "one_caller")]
+        callers_least: u32,
     },
+    /// The value that other descriptions of the same fact give, each read from the build another
+    /// way. Every one that is found must give the same value, and at least one must be found.
+    Agreed { values: Vec<String> },
     /// The first class table the one function that uses one of the texts, and every text of
     /// `also`, loads after its first use of the texts: the table of the object the text names, as
     /// a views metadata macro builds a property object from its name and type.
@@ -235,6 +247,23 @@ pub enum How {
     /// What the copy assignment of `AutocompleteMatch`, which another value found, assigns. See
     /// `match_assign_reads`.
     MatchAssignRead { function: String, read: MatchPart },
+    /// Of the functions called from at least `call_sites_least` places that only fill the object
+    /// they are given, in at most `at_most_bytes` bytes as `Finder::fills_this` reads it, the one
+    /// that has more than half of its call sites in functions that also call `beside`, which
+    /// another value found. A constructor that takes nothing is written all over the source, and
+    /// most code that makes an object so destroys it in the same function, so most of its call
+    /// sites lie beside a call to the destructor. No one function that calls it has to keep the
+    /// call: an optimiser may inline the constructor into any of them.
+    FillerBeside {
+        beside: String,
+        call_sites_least: u32,
+        at_most_bytes: u32,
+    },
+}
+
+/// A function is called next by one caller unless its description asks for more.
+fn one_caller() -> u32 {
+    1
 }
 
 /// What a `classify_read` description reads.
@@ -330,13 +359,28 @@ pub enum Step {
     /// times as many call sites as the next one. A small getter an optimiser inlined into one
     /// large caller still has its own copy, which only the function above it calls.
     MostCallersLeadAbove { lead: u32, sole: u32 },
+    /// A check that moves nowhere: this function is called or jumped to directly from at least
+    /// this many places. A function all of Chromium uses is not one that a single file calls.
+    CallSitesLeast(u32),
+    /// A check that moves nowhere: this function is no larger than this many bytes. A function
+    /// the exception table does not list is measured as `Finder::extent` reads it.
+    AtMostBytes(u32),
+    /// A check that moves nowhere: this function calls itself directly, as the destructor of a
+    /// class that owns another object of its own class does. Must be `true`.
+    CallsItself(bool),
+    /// A check that moves nowhere: this function calls or jumps directly to the one another
+    /// value found, as the destructor of a class reaches the destructor of a member.
+    Calls(String),
+    /// A check that moves nowhere: this function only fills the object it is given and returns
+    /// it, in at most this many bytes. See `Finder::fills_this`.
+    FillsThisAtMostBytes(u32),
 }
 
 impl Step {
     /// The values this step is found from.
     fn needs(&self) -> Vec<&str> {
         match self {
-            Step::CalleeBefore { function, .. } => vec![function],
+            Step::CalleeBefore { function, .. } | Step::Calls(function) => vec![function],
             Step::MostCalledCallee { except, .. } => except.iter().map(String::as_str).collect(),
             _ => vec![],
         }
@@ -357,7 +401,8 @@ impl How {
             How::ClassCalling { calls, .. } => vec![calls],
             How::ThisMember { function, .. }
             | How::CalledNextAfter { function, .. }
-            | How::VirtualSlot { function } => vec![function],
+            | How::VirtualSlot { function }
+            | How::SlotHeld { function } => vec![function],
             How::Trace { steps, .. } => steps.iter().flat_map(Step::needs).collect(),
             How::TableOf { function, .. } => vec![function],
             How::TableSlot { table, .. } => vec![table],
@@ -379,6 +424,8 @@ impl How {
                 function, start, ..
             } => vec![function, start],
             How::MatchAssignRead { function, .. } => vec![function],
+            How::FillerBeside { beside, .. } => vec![beside],
+            How::Agreed { values } => values.iter().map(String::as_str).collect(),
         }
     }
 }
@@ -421,8 +468,16 @@ pub fn parse(text: &str) -> Result<Vec<Description>, String> {
                 ..
             } => (texts.is_empty() && function.is_none()) || *lead == 0,
             How::CalledNextAfter {
-                called_by_texts, ..
-            } => called_by_texts.is_empty(),
+                called_by_texts,
+                callers_least,
+                ..
+            } => called_by_texts.is_empty() || *callers_least == 0,
+            How::Agreed { values } => values.is_empty(),
+            How::FillerBeside {
+                call_sites_least,
+                at_most_bytes,
+                ..
+            } => *call_sites_least == 0 || *at_most_bytes == 0,
             How::ThisMember { width, .. } => !matches!(*width, 1 | 2 | 4 | 8),
             How::Linked {
                 calls,
@@ -457,10 +512,24 @@ pub fn parse(text: &str) -> Result<Vec<Description>, String> {
         if steps.iter().any(|step| {
             matches!(
                 step,
-                Step::FirstCallee(false) | Step::LastCallee(false) | Step::FirstBranch(false)
+                Step::FirstCallee(false)
+                    | Step::LastCallee(false)
+                    | Step::FirstBranch(false)
+                    | Step::CallsItself(false)
             )
         }) {
             return Err(format!("{} has a step set to false", description.path));
+        }
+        if steps.iter().any(|step| {
+            matches!(
+                step,
+                Step::CallSitesLeast(0) | Step::AtMostBytes(0) | Step::FillsThisAtMostBytes(0)
+            )
+        }) {
+            return Err(format!(
+                "{} has a check that asks nothing",
+                description.path
+            ));
         }
     }
     // A value may need one that has no description yet. It is then reported as not found, with
@@ -1817,6 +1886,10 @@ impl Finder<'_, '_, '_> {
                     false => Err(format!("the recipe reads slot {recipe}, not {slot}")),
                 })
             }
+            How::SlotHeld { function } => {
+                let function = self.need(function)?;
+                self.slot_held(function).map(u64::from)
+            }
             How::SlotIn { table, slot } => {
                 let (table_at, slot) = (self.need(table)?, self.need(slot)?);
                 if slot >= TABLE_SLOTS {
@@ -1844,9 +1917,20 @@ impl Finder<'_, '_, '_> {
             How::CalledNextAfter {
                 function,
                 called_by_texts,
+                callers_least,
             } => self
-                .called_next_after(function, called_by_texts)
+                .called_next_after(function, called_by_texts, *callers_least)
                 .map(u64::from),
+            How::Agreed { values } => {
+                // A way that finds nothing says nothing. The ways that find a value must agree.
+                let mut given = BTreeSet::new();
+                for path in values {
+                    if let Ok(value) = self.value(path) {
+                        given.insert(value);
+                    }
+                }
+                one(&given, "values the descriptions of it give")
+            }
             How::TableAfterText { texts, also } => {
                 self.table_after_text(texts, also).map(u64::from)
             }
@@ -1905,7 +1989,46 @@ impl Finder<'_, '_, '_> {
                 };
                 u64::try_from(value).map_err(|_| format!("{value:#x} is no member offset"))
             }
+            How::FillerBeside {
+                beside,
+                call_sites_least,
+                at_most_bytes,
+            } => {
+                let beside = self.need(beside)?;
+                self.filler_beside(beside, *call_sites_least, *at_most_bytes)
+                    .map(u64::from)
+            }
         }
+    }
+
+    /// See `How::FillerBeside`.
+    fn filler_beside(&self, beside: u32, least: u32, most: u32) -> Result<u32, String> {
+        let beside_callers: BTreeSet<u32> = self
+            .call_sites(beside)
+            .into_iter()
+            .filter_map(|site| self.function_at(site))
+            .collect();
+        let mut found = BTreeSet::new();
+        for function in row_class::branched_to_least(self.pe, least as usize) {
+            if self.fills_this(function, most).is_err() {
+                continue;
+            }
+            let sites = self.call_sites(function);
+            let near = sites
+                .iter()
+                .filter(|site| {
+                    self.function_at(**site)
+                        .is_some_and(|caller| beside_callers.contains(&caller))
+                })
+                .count();
+            if near * 2 > sites.len() {
+                found.insert(function);
+            }
+        }
+        one(
+            &found,
+            "functions that only fill their object and are mostly called beside it",
+        )
     }
 
     /// The instructions of a function, as `walk` reads a listed one, each with its address.
@@ -2014,6 +2137,34 @@ impl Finder<'_, '_, '_> {
         }
         pe.pointer_rva(table + slot * 8)
             .ok_or_else(|| format!("slot {slot} of the table at {table:#x} cannot be read"))
+    }
+
+    /// The one slot in which the class tables that hold `function` hold it. A table starts at the
+    /// nearest address at or before the word that code loads, as a constructor loads the table it
+    /// writes into an object, with nothing but code in the slots between. A word with no such
+    /// start is in no table whose start is known, and is left out. Tables that give different
+    /// slots give none.
+    fn slot_held(&self, function: u32) -> Result<u32, String> {
+        let pe = self.pe;
+        let mut slots = BTreeSet::new();
+        for word in self.words_holding(function) {
+            for slot in 0..TABLE_SLOTS {
+                let Some(at) = word.checked_sub(slot * 8) else {
+                    break;
+                };
+                if !pe.pointer_rva(at).is_some_and(|entry| pe.is_code(entry)) {
+                    break;
+                }
+                let loaded = row_class::rip_uses(pe, &BTreeSet::from([at]))
+                    .iter()
+                    .any(|each| !each.word);
+                if loaded {
+                    slots.insert(slot);
+                    break;
+                }
+            }
+        }
+        one(&slots, "slots the class tables hold it in")
     }
 
     /// The class tables of a views class by its class names, every one of them.
@@ -2427,6 +2578,122 @@ impl Finder<'_, '_, '_> {
                 .into_iter()
                 .find(|callee| !self.is_cookie_check(*callee))
                 .ok_or_else(|| format!("{function:#x} calls or jumps to no function directly")),
+            Step::CallSitesLeast(least) => {
+                let sites = self.call_sites(function).len();
+                match sites >= least as usize {
+                    true => Ok(function),
+                    false => Err(format!(
+                        "{function:#x} is called from {sites} places, not {least} or more"
+                    )),
+                }
+            }
+            Step::AtMostBytes(most) => match self.extent(function, most) {
+                Some(_) => Ok(function),
+                None => Err(format!(
+                    "{function:#x} is not a function of at most {most:#x} bytes"
+                )),
+            },
+            Step::CallsItself(_) => match self.calls_in(function)?.contains(&function) {
+                true => Ok(function),
+                false => Err(format!("{function:#x} does not call itself")),
+            },
+            Step::Calls(ref target) => {
+                let target = self.need(target)?;
+                match self.branches_in(function)?.contains(&target) {
+                    true => Ok(function),
+                    false => Err(format!("{function:#x} does not call {target:#x}")),
+                }
+            }
+            Step::FillsThisAtMostBytes(most) => self.fills_this(function, most).map(|()| function),
+        }
+    }
+
+    /// The bytes of `function`, when they are at most `most`. A listed function is every part of
+    /// it. One the exception table does not list ends after its first return or jump that none
+    /// of its own jumps passes over, or at padding no jump passes over: a layout that packs such
+    /// functions leaves no padding between them. It has no size when that end is not within
+    /// `most` bytes, or an instruction before it cannot be read.
+    fn extent(&self, function: u32, most: u32) -> Option<u32> {
+        if self.ranges.contains_key(&function) {
+            return Some(self.size(function)).filter(|size| (1..=most).contains(size));
+        }
+        if !self.pe.is_code(function) {
+            return None;
+        }
+        let last = function.checked_add(most)?;
+        // The furthest place a jump of the function goes to inside the bound.
+        let mut ahead = function;
+        let mut at = function;
+        loop {
+            let bytes = (1..=16usize)
+                .rev()
+                .find_map(|length| self.pe.read(at, length))?;
+            if bytes[0] == 0xCC && ahead < at {
+                return Some(at - function).filter(|size| *size > 0);
+            }
+            let instruction = x64::decode_body(bytes)
+                .filter(|instruction| (1..=bytes.len()).contains(&instruction.length))?;
+            let op = Op {
+                at,
+                bytes: &bytes[..instruction.length],
+                instruction,
+            };
+            let end = at.checked_add(op.bytes.len() as u32)?;
+            if end > last {
+                return None;
+            }
+            if let Some(target) = op.jump().filter(|target| (end..=last).contains(target)) {
+                ahead = ahead.max(target);
+            }
+            let leaves = match op.one_byte() {
+                Some((_, 0xC2 | 0xC3 | 0xE9 | 0xEB, _)) => true,
+                Some((_, 0xFF, opcode_at)) => op
+                    .bytes
+                    .get(opcode_at + 1)
+                    .is_some_and(|modrm| matches!((modrm >> 3) & 7, 4 | 5)),
+                _ => false,
+            };
+            at = end;
+            if leaves && ahead < at {
+                return Some(at - function);
+            }
+        }
+    }
+
+    /// Whether `function` only fills the object it is given: straight code from its first
+    /// instruction to its first `ret`, at most `most` bytes, with `mov rax, rcx` in it and no
+    /// call, no jump and no conditional jump. A constructor that only gives its members their
+    /// first values is compiled so: the object comes in `rcx` and goes back in `rax`. A function
+    /// the exception table does not list is read too, as such a function needs no unwind data.
+    fn fills_this(&self, function: u32, most: u32) -> Result<(), String> {
+        let (mut returns_this, mut ended) = (false, false);
+        let mut refused: Option<String> = None;
+        self.walk(function, WALK_MOST, true, |op| {
+            let end = (op.at + op.bytes.len() as u32).saturating_sub(function);
+            if op.at < function || end > most {
+                refused = Some(format!("is larger than {most:#x} bytes"));
+                return false;
+            }
+            if matches!(*op.bytes, [0x48, 0x89, 0xC8] | [0x48, 0x8B, 0xC1]) {
+                returns_this = true;
+            }
+            match op.flow() {
+                Flow::Straight => true,
+                Flow::Leaves if *op.bytes == [0xC3] => {
+                    ended = true;
+                    false
+                }
+                _ => {
+                    refused = Some(format!("calls or jumps at {:#x}", op.at));
+                    false
+                }
+            }
+        })?;
+        match (refused, ended, returns_this) {
+            (Some(reason), ..) => Err(format!("{function:#x} {reason}")),
+            (None, false, _) => Err(format!("{function:#x} does not end in a return")),
+            (None, true, false) => Err(format!("{function:#x} does not return its object")),
+            (None, true, true) => Ok(()),
         }
     }
 
@@ -2907,14 +3174,20 @@ impl Finder<'_, '_, '_> {
     }
 
     /// See `How::CalledNextAfter`.
-    fn called_next_after(&mut self, function: &str, texts: &[String]) -> Result<u32, String> {
+    fn called_next_after(
+        &mut self,
+        function: &str,
+        texts: &[String],
+        callers_least: u32,
+    ) -> Result<u32, String> {
         let function = self.need(function)?;
         let holders = self.users_of(texts, None)?;
         let mut pool = BTreeSet::new();
         for holder in &holders {
             pool.extend(self.branches_in(*holder)?);
         }
-        let mut next = BTreeSet::new();
+        // Each function called next, with the callers that call it so.
+        let mut next: BTreeMap<u32, BTreeSet<u32>> = BTreeMap::new();
         for site in self.call_sites(function) {
             let Some(caller) = self.function_at(site) else {
                 continue;
@@ -2923,14 +3196,26 @@ impl Finder<'_, '_, '_> {
                 continue;
             }
             if let Some(callee) = self.next_call_after(caller, site)? {
-                next.insert(callee);
+                next.entry(callee).or_default().insert(caller);
             }
         }
-        let both: BTreeSet<u32> = next.intersection(&pool).copied().collect();
-        one(
-            &both,
-            "functions called next after it that the code using the texts calls",
-        )
+        let both: BTreeSet<u32> = next
+            .iter()
+            .filter(|(callee, callers)| {
+                pool.contains(*callee) && callers.len() >= callers_least as usize
+            })
+            .map(|(callee, _)| *callee)
+            .collect();
+        let what = match callers_least {
+            0 | 1 => {
+                "functions called next after it that the code using the texts calls".to_owned()
+            }
+            least => format!(
+                "functions called next after it by {least} callers or more that the code using \
+                 the texts calls"
+            ),
+        };
+        one(&both, &what)
     }
 
     /// See `How::TableAfterText`.
@@ -4032,6 +4317,84 @@ mod tests {
         assert_eq!(
             found.not_found["x"],
             "needs layout.missing_slot, which has no description"
+        );
+    }
+
+    #[test]
+    fn nfr6_a_slot_is_the_one_every_table_that_holds_the_function_holds_it_in() {
+        // View::OnPaint at 0x101020 is slot 2 of the class tables at 0x203000 and 0x203100, which
+        // the constructors at 0x101100 and 0x101110 load. A stray word at 0x204008 holds it too,
+        // with no table above it.
+        let build = |more: Vec<(u32, Vec<u8>)>| {
+            let mut parts = vec![
+                (0x101020, user(0x101020, 0x201000)),
+                (0x101100, user(0x101100, 0x203000)),
+                (0x101110, user(0x101110, 0x203100)),
+                (0x201000, text("View::OnPaint")),
+                (0x203000, table(&[0x101000, 0x101010, 0x101020])),
+                (0x203100, table(&[0x101040, 0x101010, 0x101020, 0x101030])),
+                (0x204008, table(&[0x101020])),
+            ];
+            parts.extend(more);
+            let mut ranges = vec![(0x101020, 0x101028)];
+            for constructor in [0x101100, 0x101110, 0x101120] {
+                ranges.push((constructor, constructor + 8));
+            }
+            for function in [0x101000, 0x101010, 0x101030, 0x101040, 0x101050] {
+                parts.push((function, vec![0xC3]));
+                ranges.push((function, function + 1));
+            }
+            module(&parts, &ranges)
+        };
+        let file = json!({"schema": 1, "values": [
+            {"path": "_view_on_paint", "source": ["view.cc"], "tag": "1.2.3.4", "kind": "trace",
+             "texts": ["View::OnPaint"]},
+            {"path": "layout.on_paint_slot", "source": ["view.h"], "tag": "1.2.3.4",
+             "kind": "slot_held", "function": "_view_on_paint"}
+        ]})
+        .to_string();
+        let descriptions = parse(&file).unwrap();
+        assert_eq!(
+            descriptions[1].how,
+            How::SlotHeld {
+                function: "_view_on_paint".into()
+            }
+        );
+        assert_eq!(descriptions[1].how.needs(), ["_view_on_paint"]);
+        let bytes = build(vec![]);
+        let found = find(&PeFile::parse(&bytes).unwrap(), &descriptions);
+        assert_eq!(found.values["layout.on_paint_slot"], 2);
+        // A subclass's table that keeps the function where its base does changes nothing, but a
+        // table that holds it in another slot leaves no one slot.
+        let bytes = build(vec![
+            (0x101120, user(0x101120, 0x203200)),
+            (0x203200, table(&[0x101050, 0x101020])),
+        ]);
+        let found = find(&PeFile::parse(&bytes).unwrap(), &descriptions);
+        assert_eq!(
+            found.not_found["layout.on_paint_slot"],
+            "2 slots the class tables hold it in: 0x1, 0x2"
+        );
+        // A table no code loads that follows another one is counted from that one's start, so
+        // its slot does not agree and nothing is taken.
+        let bytes = build(vec![(0x203018, table(&[0x101050, 0x101010, 0x101020]))]);
+        let found = find(&PeFile::parse(&bytes).unwrap(), &descriptions);
+        assert_eq!(
+            found.not_found["layout.on_paint_slot"],
+            "2 slots the class tables hold it in: 0x2, 0x5"
+        );
+        // A function no table holds has no slot.
+        let bytes = module(
+            &[
+                (0x101020, user(0x101020, 0x201000)),
+                (0x201000, text("View::OnPaint")),
+            ],
+            &[(0x101020, 0x101028)],
+        );
+        let found = find(&PeFile::parse(&bytes).unwrap(), &descriptions);
+        assert_eq!(
+            found.not_found["layout.on_paint_slot"],
+            "no slots the class tables hold it in"
         );
     }
 
@@ -5224,6 +5587,416 @@ mod tests {
     }
 
     #[test]
+    fn nfr6_the_checks_of_a_step_and_the_filler_kind_are_read_from_json() {
+        let text = json!({"schema": 1, "values": [
+            {"path": "a", "source": ["x.cc"], "tag": "1.2.3.4", "kind": "from", "function": "b",
+             "steps": [{"callee_nth": 0}, {"call_sites_least": 500}, {"at_most_bytes": 256},
+                       {"calls_itself": true}, {"calls": "c"},
+                       {"fills_this_at_most_bytes": 128}]},
+            {"path": "d", "source": ["x.h"], "tag": "1.2.3.4", "kind": "filler_beside",
+             "beside": "c", "call_sites_least": 500, "at_most_bytes": 128}
+        ]})
+        .to_string();
+        let read = parse(&text).unwrap();
+        assert_eq!(
+            read[0].how,
+            from(
+                "b",
+                vec![
+                    Step::CalleeNth(0),
+                    Step::CallSitesLeast(500),
+                    Step::AtMostBytes(256),
+                    Step::CallsItself(true),
+                    Step::Calls("c".into()),
+                    Step::FillsThisAtMostBytes(128),
+                ]
+            )
+        );
+        assert_eq!(read[0].how.needs(), ["b", "c"]);
+        assert_eq!(
+            read[1].how,
+            How::FillerBeside {
+                beside: "c".into(),
+                call_sites_least: 500,
+                at_most_bytes: 128,
+            }
+        );
+        assert_eq!(read[1].how.needs(), ["c"]);
+        let refused = |how: Value| {
+            let mut entry = json!({"path": "p", "source": ["x.cc"], "tag": "1.2.3.4"});
+            entry
+                .as_object_mut()
+                .unwrap()
+                .extend(how.as_object().unwrap().clone());
+            parse(&json!({"schema": 1, "values": [entry]}).to_string()).unwrap_err()
+        };
+        assert!(refused(
+            json!({"kind": "from", "function": "b", "steps": [{"calls_itself": false}]})
+        )
+        .contains("set to false"));
+        for check in [
+            "call_sites_least",
+            "at_most_bytes",
+            "fills_this_at_most_bytes",
+        ] {
+            assert!(
+                refused(json!({"kind": "from", "function": "b", "steps": [{check: 0}]}))
+                    .contains("asks nothing"),
+                "{check}"
+            );
+        }
+        assert!(refused(json!({"kind": "filler_beside", "beside": "c",
+                               "call_sites_least": 0, "at_most_bytes": 128}))
+        .contains("nothing"));
+        assert!(refused(json!({"kind": "filler_beside", "beside": "c",
+                               "call_sites_least": 500, "at_most_bytes": 0}))
+        .contains("nothing"));
+    }
+
+    /// `mov rax, rcx; xorps xmm0, xmm0; movups [rcx], xmm0; ret`: a constructor that only gives
+    /// its members their first values. 10 bytes.
+    const FILLER: &[u8] = &[0x48, 0x89, 0xC8, 0x0F, 0x57, 0xC0, 0x0F, 0x11, 0x01, 0xC3];
+
+    /// A module of listed functions, code the exception table does not list, and data.
+    fn listed_with_leaves(
+        functions: Vec<(u32, Vec<u8>)>,
+        leaves: Vec<(u32, Vec<u8>)>,
+        data: Vec<(u32, Vec<u8>)>,
+    ) -> Vec<u8> {
+        let ranges: Vec<(u32, u32)> = functions
+            .iter()
+            .map(|(at, code)| (*at, at + code.len() as u32))
+            .collect();
+        let mut parts = functions;
+        parts.extend(leaves);
+        parts.extend(data);
+        module(&parts, &ranges)
+    }
+
+    #[test]
+    fn nfr6_a_check_passes_the_function_on_or_gives_no_value() {
+        // The function at 0x101000 calls, in this order: a filling constructor, a function that
+        // returns its object but calls, one that branches, one that returns something else, a
+        // destructor that calls itself, the destructor of a class that owns one of those, a
+        // function without unwind data that the next function follows with no padding, and one
+        // without unwind data whose jump passes over its first return.
+        let (start, filler, calling, branching, not_this): (u32, u32, u32, u32, u32) =
+            (0x101000, 0x101100, 0x101200, 0x101300, 0x101400);
+        let (drop, owner, packed, cold, passing): (u32, u32, u32, u32, u32) =
+            (0x101500, 0x101600, 0x101700, 0x101800, 0x101900);
+        let mut functions = vec![
+            (
+                start,
+                code(
+                    start,
+                    &[
+                        Piece::Lea(0x201000),
+                        Piece::Call(filler),
+                        Piece::Call(calling),
+                        Piece::Call(branching),
+                        Piece::Call(not_this),
+                        Piece::Call(drop),
+                        Piece::Call(owner),
+                        Piece::Call(packed),
+                        Piece::Call(passing),
+                        RET,
+                    ],
+                ),
+            ),
+            (
+                calling,
+                code(
+                    calling,
+                    &[Piece::Raw(&[0x48, 0x89, 0xC8]), Piece::Call(filler), RET],
+                ),
+            ),
+            (drop, caller(drop, drop)),
+            (owner, caller(owner, drop)),
+            (cold, vec![0xC3]),
+        ];
+        for index in 0..5u32 {
+            let at = 0x102000 + index * 0x20;
+            functions.push((at, caller(at, filler)));
+        }
+        // `mov rax, [rcx + 8]; test rax, rax; je cold; jmp cold`, 18 bytes, then the next
+        // function's `push rsi; ret` with no padding between.
+        let mut packed_code = vec![0x48, 0x8B, 0x41, 0x08, 0x48, 0x85, 0xC0, 0x0F, 0x84];
+        packed_code.extend((cold as i32 - (packed as i32 + 13)).to_le_bytes());
+        packed_code.push(0xE9);
+        packed_code.extend((cold as i32 - (packed as i32 + 18)).to_le_bytes());
+        assert_eq!(packed_code.len(), 18);
+        packed_code.extend([0x56, 0xC3]);
+        let leaves = vec![
+            (filler, FILLER.to_vec()),
+            // `mov rax, rcx; test rcx, rcx; je +0; ret`.
+            (
+                branching,
+                vec![0x48, 0x89, 0xC8, 0x48, 0x85, 0xC9, 0x74, 0x00, 0xC3],
+            ),
+            // `xor eax, eax; ret`.
+            (not_this, vec![0x31, 0xC0, 0xC3]),
+            (packed, packed_code),
+            // `test rcx, rcx; je +1; ret; mov rax, rcx; ret`: 10 bytes.
+            (
+                passing,
+                vec![0x48, 0x85, 0xC9, 0x74, 0x01, 0xC3, 0x48, 0x89, 0xC8, 0xC3],
+            ),
+        ];
+        let bytes = listed_with_leaves(functions, leaves, vec![(0x201000, text("Start"))]);
+        let nth = |index, check: Step| from("start", vec![Step::CalleeNth(index), check]);
+        let descriptions = [
+            describe("start", trace(&["Start"], &[])),
+            describe("filler", nth(0, Step::FillsThisAtMostBytes(10))),
+            describe("filler_tight", nth(0, Step::FillsThisAtMostBytes(9))),
+            describe("calling", nth(1, Step::FillsThisAtMostBytes(64))),
+            describe("branching", nth(2, Step::FillsThisAtMostBytes(64))),
+            describe("not_this", nth(3, Step::FillsThisAtMostBytes(64))),
+            describe("drop", nth(4, Step::CallsItself(true))),
+            describe("owner_itself", nth(5, Step::CallsItself(true))),
+            describe("owner", nth(5, Step::Calls("drop".into()))),
+            describe("drop_owner", nth(4, Step::Calls("owner".into()))),
+            describe("sites", nth(0, Step::CallSitesLeast(7))),
+            describe("sites_more", nth(0, Step::CallSitesLeast(8))),
+            describe("listed_size", nth(5, Step::AtMostBytes(14))),
+            describe("listed_tight", nth(5, Step::AtMostBytes(13))),
+            describe("packed", nth(6, Step::AtMostBytes(18))),
+            describe("packed_tight", nth(6, Step::AtMostBytes(17))),
+            describe("passing", nth(7, Step::AtMostBytes(10))),
+            describe("passing_tight", nth(7, Step::AtMostBytes(9))),
+        ];
+        let pe = PeFile::parse(&bytes).unwrap();
+        let found = find(&pe, &descriptions);
+        for (path, function) in [
+            ("filler", filler),
+            ("drop", drop),
+            ("owner", owner),
+            ("sites", filler),
+            ("listed_size", owner),
+            ("packed", packed),
+            ("passing", passing),
+        ] {
+            assert_eq!(
+                found.values.get(path),
+                Some(&u64::from(function)),
+                "{path}: {:?}",
+                found.not_found.get(path)
+            );
+        }
+        for (path, reason) in [
+            ("filler_tight", "is larger than 0x9 bytes"),
+            ("calling", "calls or jumps at 0x101203"),
+            ("branching", "calls or jumps at 0x101306"),
+            ("not_this", "does not return its object"),
+            ("owner_itself", "does not call itself"),
+            ("drop_owner", "does not call 0x101600"),
+            ("sites_more", "is called from 7 places, not 8 or more"),
+            ("listed_tight", "is not a function of at most 0xd bytes"),
+            ("packed_tight", "is not a function of at most 0x11 bytes"),
+            ("passing_tight", "is not a function of at most 0x9 bytes"),
+        ] {
+            assert!(
+                found
+                    .not_found
+                    .get(path)
+                    .is_some_and(|why| why.contains(reason)),
+                "{path}: {:?} {:?}",
+                found.not_found.get(path),
+                found.values.get(path)
+            );
+        }
+    }
+
+    #[test]
+    fn nfr6_the_constructor_that_takes_nothing_is_the_filler_called_beside_the_destructor() {
+        // Three filling constructors without unwind data. `empty` is called from 6 places, 4 of
+        // them in a function that also calls the destructor. `other` is called from 6 places, 1
+        // of them beside the destructor. `rare` is called from 3 places, all beside it.
+        let (drop, empty, other, rare): (u32, u32, u32, u32) =
+            (0x101000, 0x101100, 0x101200, 0x101300);
+        let (displayer, add, new_tab_a, new_tab_b): (u32, u32, u32, u32) =
+            (0x101400, 0x101500, 0x101600, 0x101700);
+        // A function that calls `first` and then the destructor.
+        let both = |at: u32, first: u32| {
+            code(
+                at,
+                &[
+                    Piece::Raw(&[0x48, 0x83, 0xEC, 0x28]),
+                    Piece::Call(first),
+                    Piece::Call(drop),
+                    Piece::Raw(&[0x48, 0x83, 0xC4, 0x28, 0xC3]),
+                ],
+            )
+        };
+        // chrome::NewTab as a build that makes its GURL() in place compiles it: the call two
+        // before the first ~GURL is another function. And as a build that calls the constructor.
+        let new_tab = |at: u32, text_at: u32, before: u32| {
+            code(
+                at,
+                &[
+                    Piece::Lea(text_at),
+                    Piece::Call(before),
+                    Piece::Call(add),
+                    Piece::Call(drop),
+                    RET,
+                ],
+            )
+        };
+        let mut functions = vec![
+            (drop, user(drop, 0x201000)),
+            (displayer, caller(displayer, add)),
+            (add, vec![0xC3]),
+            (new_tab_a, new_tab(new_tab_a, 0x201010, displayer)),
+            (new_tab_b, new_tab(new_tab_b, 0x201020, empty)),
+        ];
+        let mut at = 0x102000;
+        let mut place = |code: &dyn Fn(u32) -> Vec<u8>| {
+            functions.push((at, code(at)));
+            at += 0x40;
+        };
+        for _ in 0..3 {
+            place(&|at: u32| both(at, empty));
+            place(&|at: u32| both(at, rare));
+        }
+        for _ in 0..2 {
+            place(&|at: u32| caller(at, empty));
+        }
+        place(&|at: u32| both(at, other));
+        for _ in 0..5 {
+            place(&|at: u32| caller(at, other));
+        }
+        let leaves = vec![
+            (empty, FILLER.to_vec()),
+            (other, FILLER.to_vec()),
+            (rare, FILLER.to_vec()),
+        ];
+        let data = vec![
+            (0x201000, text("Drop")),
+            (0x201010, text("NewTabA")),
+            (0x201020, text("NewTabB")),
+        ];
+        let bytes = listed_with_leaves(functions, leaves, data);
+        let beside = |call_sites_least, at_most_bytes| How::FillerBeside {
+            beside: "navigation.gurl_drop".into(),
+            call_sites_least,
+            at_most_bytes,
+        };
+        let in_new_tab = |new_tab: &str| {
+            from(
+                new_tab,
+                vec![
+                    Step::CalleeBefore {
+                        function: "navigation.gurl_drop".into(),
+                        back: 2,
+                    },
+                    Step::FillsThisAtMostBytes(16),
+                    Step::CallSitesLeast(4),
+                ],
+            )
+        };
+        let agreed = |values: &[&str]| How::Agreed {
+            values: values.iter().map(|path| (*path).to_owned()).collect(),
+        };
+        let descriptions = [
+            describe("navigation.gurl_drop", trace(&["Drop"], &[])),
+            describe("beside", beside(4, 16)),
+            describe("beside_three", beside(3, 16)),
+            describe("beside_tight", beside(4, 9)),
+            describe("a.new_tab", trace(&["NewTabA"], &[])),
+            describe("b.new_tab", trace(&["NewTabB"], &[])),
+            describe("a.in_new_tab", in_new_tab("a.new_tab")),
+            describe("b.in_new_tab", in_new_tab("b.new_tab")),
+            describe("a.gurl_empty", agreed(&["a.in_new_tab", "beside"])),
+            describe("b.gurl_empty", agreed(&["b.in_new_tab", "beside"])),
+        ];
+        let pe = PeFile::parse(&bytes).unwrap();
+        let found = find(&pe, &descriptions);
+        assert_eq!(
+            found.values.get("beside"),
+            Some(&u64::from(empty)),
+            "{:?}",
+            found.not_found.get("beside")
+        );
+        // With `rare` let in, two functions are mostly called beside the destructor.
+        assert!(
+            found.not_found["beside_three"].starts_with("2 functions"),
+            "{}",
+            found.not_found["beside_three"]
+        );
+        assert!(
+            found.not_found["beside_tight"].starts_with("no functions"),
+            "{}",
+            found.not_found["beside_tight"]
+        );
+        // The call before AddAndReturnTabAt is not the constructor where it was made in place.
+        // That way gives nothing there, never the function that happens to be called.
+        assert!(
+            found.not_found["a.in_new_tab"].contains("calls or jumps"),
+            "{}",
+            found.not_found["a.in_new_tab"]
+        );
+        assert_eq!(found.values["b.in_new_tab"], u64::from(empty));
+        assert_eq!(found.values["a.gurl_empty"], u64::from(empty));
+        assert_eq!(found.values["b.gurl_empty"], u64::from(empty));
+    }
+
+    /// The last step of a checked-in description.
+    fn checked_in_last_step(path: &str) -> Step {
+        match checked_in_how(path) {
+            How::From { steps, .. } | How::Trace { steps, .. } => {
+                steps.last().cloned().expect("a step")
+            }
+            other => panic!("{path} is {other:?}"),
+        }
+    }
+
+    #[test]
+    fn nfr6_the_constructor_that_takes_nothing_is_described_two_ways_that_must_agree() {
+        // Neither way is a bare place in chrome::NewTab: a build that makes its GURL() in place
+        // has another call there.
+        assert_eq!(
+            checked_in_how("navigation.gurl_empty"),
+            How::Agreed {
+                values: vec![
+                    "_gurl_empty_in_new_tab".into(),
+                    "_gurl_empty_beside_drop".into()
+                ],
+            }
+        );
+        assert_eq!(
+            checked_in_last_step("_gurl_empty_in_new_tab"),
+            Step::CallSitesLeast(500)
+        );
+        assert!(matches!(
+            checked_in_how("_gurl_empty_beside_drop"),
+            How::FillerBeside { .. }
+        ));
+    }
+
+    #[test]
+    fn nfr6_the_checked_in_steps_by_place_in_tab_and_address_code_end_in_a_check() {
+        assert_eq!(
+            checked_in_last_step("_tab_at_index"),
+            Step::CallSitesLeast(32)
+        );
+        assert_eq!(
+            checked_in_last_step("tabs.allocate"),
+            Step::CallSitesLeast(50000)
+        );
+        assert_eq!(
+            checked_in_last_step("navigation.gurl_drop"),
+            Step::CallsItself(true)
+        );
+        assert_eq!(
+            checked_in_last_step("tabs.has_group"),
+            Step::CallSitesLeast(16)
+        );
+        assert_eq!(
+            checked_in_last_step("navigation.open_url_params_drop"),
+            Step::Calls("navigation.gurl_drop".into())
+        );
+    }
+
+    #[test]
     fn nfr6_the_window_feature_answer_and_the_browser_type_are_read_from_the_new_tab_command() {
         // chrome::NewTab at 0x101000 calls 0x101300 with edx 3, the wrapper 0x101100 with edx 2,
         // and 0x101400 with edx 2 overwritten by `mov edx, eax`. The wrapper, which the exception
@@ -5374,6 +6147,7 @@ mod tests {
         let after = |texts: &[&str]| How::CalledNextAfter {
             function: "app_window.detach".into(),
             called_by_texts: texts.iter().map(|text| (*text).to_owned()).collect(),
+            callers_least: 1,
         };
         let descriptions = [
             describe(
@@ -5403,6 +6177,170 @@ mod tests {
             .tested_before_text(&["Other".to_owned()])
             .unwrap_err()
             .starts_with("no functions"));
+    }
+
+    #[test]
+    fn nfr6_a_function_one_caller_alone_calls_next_is_left_out_where_two_callers_are_asked() {
+        // MigrateTabs at 0x101000 calls detach, insert and a helper. 0x101200 and 0x101300 call
+        // detach then insert, as two callers do in public source. 0x101400, code a browser added,
+        // calls detach then the helper.
+        let (detach, insert, helper, z) = (0x101100, 0x101110, 0x101120, 0x101140);
+        let migrate = 0x101000u32;
+        let mut migrate_code = code(
+            migrate,
+            &[
+                Piece::Call(detach),
+                Piece::Raw(&[0x48, 0x85, 0xC0, 0x0F, 0x84, 0x0B, 0x00, 0x00, 0x00]),
+                Piece::Call(insert),
+                Piece::Call(helper),
+                RET,
+            ],
+        );
+        assert_eq!(migrate_code.len(), 0x19);
+        migrate_code.extend(code(
+            migrate + 0x19,
+            &[Piece::Lea(0x201000), Piece::Call(z), RET],
+        ));
+        let mut functions = vec![(migrate, migrate_code)];
+        for (caller, next) in [(0x101200, insert), (0x101300, insert), (0x101400, helper)] {
+            functions.push((
+                caller,
+                code(caller, &[Piece::Call(detach), Piece::Call(next), RET]),
+            ));
+        }
+        for function in [detach, insert, helper, z] {
+            functions.push((function, vec![0xC3]));
+        }
+        let bytes = listed(functions, vec![(0x201000, text("Failed to detach tab"))]);
+        let pe = PeFile::parse(&bytes).unwrap();
+        let after = |callers_least| How::CalledNextAfter {
+            function: "app_window.detach".into(),
+            called_by_texts: vec!["Failed to detach tab".into()],
+            callers_least,
+        };
+        let descriptions = [
+            describe(
+                "app_window.detach",
+                How::TestedBeforeText {
+                    texts: vec!["Failed to detach tab".into()],
+                },
+            ),
+            describe("any", after(1)),
+            describe("app_window.insert", after(2)),
+            describe("three", after(3)),
+        ];
+        let found = find(&pe, &descriptions);
+        assert_eq!(found.values["app_window.detach"], u64::from(detach));
+        // Either function is called next by some caller, so one caller is not enough to choose.
+        assert!(found.not_found["any"].starts_with("2 functions"));
+        assert_eq!(found.values["app_window.insert"], u64::from(insert));
+        // No function is called next by three callers.
+        assert!(found.not_found["three"].starts_with("no functions"));
+        // The checked-in description asks for the two callers public source shows.
+        assert!(matches!(
+            checked_in_how("app_window.insert"),
+            How::CalledNextAfter {
+                callers_least: 2,
+                ..
+            }
+        ));
+        // Unsaid, one caller is asked for, and none is refused.
+        let entry = |more: Value| {
+            let mut entry = json!({"path": "p", "source": ["x.cc"], "tag": "1.2.3.4",
+                "kind": "called_next_after", "function": "d", "called_by_texts": ["Failed"]});
+            entry
+                .as_object_mut()
+                .unwrap()
+                .extend(more.as_object().unwrap().clone());
+            parse(&json!({"schema": 1, "values": [entry]}).to_string())
+        };
+        assert!(matches!(
+            entry(json!({})).unwrap()[0].how,
+            How::CalledNextAfter {
+                callers_least: 1,
+                ..
+            }
+        ));
+        assert!(entry(json!({"callers_least": 0}))
+            .unwrap_err()
+            .contains("nothing"));
+    }
+
+    #[test]
+    fn nfr6_a_value_two_descriptions_read_is_the_one_they_agree_on() {
+        // 0x101000 uses "Reads" and reads the dword at +0x10 of `this`: `mov eax, [rcx+10h]`.
+        // 0x101100 uses "Other" and reads the one at +0x18. 0x101200 uses "None" and reads none.
+        let bytes = listed(
+            vec![
+                (
+                    0x101000,
+                    code(
+                        0x101000,
+                        &[Piece::Raw(&[0x8B, 0x41, 0x10]), Piece::Lea(0x201000), RET],
+                    ),
+                ),
+                (
+                    0x101100,
+                    code(
+                        0x101100,
+                        &[Piece::Raw(&[0x8B, 0x41, 0x18]), Piece::Lea(0x201100), RET],
+                    ),
+                ),
+                (0x101200, code(0x101200, &[Piece::Lea(0x201200), RET])),
+            ],
+            vec![
+                (0x201000, text("Reads")),
+                (0x201100, text("Other")),
+                (0x201200, text("None")),
+            ],
+        );
+        let pe = PeFile::parse(&bytes).unwrap();
+        let member = |function: &str| How::ThisMember {
+            function: function.into(),
+            width: 4,
+        };
+        let agreed = |values: &[&str]| How::Agreed {
+            values: values.iter().map(|value| (*value).to_owned()).collect(),
+        };
+        let descriptions = [
+            describe("_reads", trace(&["Reads"], &[])),
+            describe("_other", trace(&["Other"], &[])),
+            describe("_none", trace(&["None"], &[])),
+            describe("_inside", member("_reads")),
+            describe("_apart", member("_other")),
+            describe("_nothing", member("_none")),
+            // One way finds the member and the other finds nothing: the value is the one found.
+            describe("one", agreed(&["_nothing", "_inside"])),
+            // The two ways differ, so neither is taken.
+            describe("differ", agreed(&["_inside", "_apart"])),
+            // No way finds a value, and a way without a description counts as none.
+            describe("none", agreed(&["_nothing", "_undescribed"])),
+        ];
+        let found = find(&pe, &descriptions);
+        assert_eq!(found.values["_inside"], 0x10);
+        assert_eq!(found.values["_apart"], 0x18);
+        assert_eq!(found.values["one"], 0x10);
+        assert!(found.not_found["differ"].starts_with("2 values"));
+        assert!(found.not_found["none"].starts_with("no values"));
+        assert_eq!(descriptions[6].how.needs(), ["_nothing", "_inside"]);
+        // The checked-in browser type of SupportsWindowFeature is read both ways.
+        assert_eq!(
+            checked_in_how("app_window.feature_outer.browser_type"),
+            agreed(&["_feature_outer_own_type", "app_window.browser_type"])
+        );
+        let empty = json!({"schema": 1, "values": [{"path": "p", "source": ["x.cc"],
+            "tag": "1.2.3.4", "kind": "agreed", "values": []}]});
+        assert!(parse(&empty.to_string()).unwrap_err().contains("nothing"));
+    }
+
+    /// How the checked-in descriptions find a value.
+    fn checked_in_how(path: &str) -> How {
+        descriptions()
+            .unwrap()
+            .into_iter()
+            .find(|each| each.path == path)
+            .unwrap_or_else(|| panic!("{path} is described"))
+            .how
     }
 
     #[test]

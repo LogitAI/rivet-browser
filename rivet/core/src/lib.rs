@@ -6,6 +6,7 @@
 use std::fmt;
 use std::path::PathBuf;
 
+pub mod browser_profiles;
 pub mod control;
 pub mod credentials;
 pub mod link_rules;
@@ -58,6 +59,19 @@ pub fn browser_label(program: &std::path::Path) -> Option<&'static str> {
     })
 }
 
+/// The short key of the browser a program path is, the one Rivet's files and the browser's user
+/// data folder are kept under, or `None` for a program Rivet does not know.
+pub fn browser_key(program: &std::path::Path) -> Option<&'static str> {
+    Some(match browser_label(program)? {
+        "Chrome" => "chrome",
+        "Edge" => "edge",
+        "Whale" => "whale",
+        "Brave" => "brave",
+        "Samsung" => "samsung",
+        _ => return None,
+    })
+}
+
 /// URL of the local start page shipped alongside Rivet binaries. The page is a file, so its
 /// space's colours travel in the address.
 pub fn start_page_url(
@@ -100,33 +114,19 @@ pub fn start_page_url(
     )
 }
 
-/// Whether Rivet may enter a browser using this profile folder.
-///
-/// A person's own browser never qualifies. It runs on the browser's default folder, which every
-/// Chromium browser keeps under a folder named `User Data`, or names no folder at all.
-pub fn profile_allows_rivet(user_data_dir: Option<&std::path::Path>) -> bool {
-    user_data_dir.is_some_and(|folder| {
-        !folder.as_os_str().is_empty()
-            && !folder
-                .components()
-                .any(|part| part.as_os_str().eq_ignore_ascii_case("User Data"))
-    })
-}
+/// The environment variable `rivet session start` sets on every browser process it starts. A
+/// person's own browser never has it, because Rivet did not start it.
+pub const LAUNCH_VARIABLE: &str = "RIVET_LAUNCHED";
+/// The value of `LAUNCH_VARIABLE` in a browser Rivet started.
+pub const LAUNCH_VALUE: &str = "1";
 
-/// Whether Rivet may enter a process started with these arguments.
-pub fn process_allows_rivet<I, S>(arguments: I) -> bool
-where
-    I: IntoIterator<Item = S>,
-    S: AsRef<std::ffi::OsStr>,
-{
-    let mut folder = None;
-    for argument in arguments {
-        let argument = argument.as_ref().to_string_lossy().into_owned();
-        if let Some(value) = argument.strip_prefix("--user-data-dir=") {
-            folder = Some(PathBuf::from(value));
-        }
-    }
-    profile_allows_rivet(folder.as_deref())
+/// Whether Rivet may enter a process whose environment holds `launched` as `LAUNCH_VARIABLE`.
+///
+/// Rivet opens the browser's own profiles, so the profile folder no longer tells a person's own
+/// browser from Rivet's. What tells them apart is who started the process: Rivet enters only a
+/// browser process it started itself, and every such process carries the variable from its start.
+pub fn launched_by_rivet(launched: Option<&std::ffi::OsStr>) -> bool {
+    launched.is_some_and(|value| value == LAUNCH_VALUE)
 }
 
 /// Whether a browser task creates a visible Rivet surface.
@@ -167,6 +167,9 @@ pub struct LaunchRequest {
     pub browser: PathBuf,
     pub url: String,
     pub user_data_dir: Option<PathBuf>,
+    /// The profile folder inside the user data folder, such as `Default` or `Profile 2`. The
+    /// browser makes it when it does not exist yet.
+    pub profile_directory: Option<String>,
     pub display: DisplayMode,
     /// Who keeps the profile's passwords and passkeys.
     pub credentials: CredentialProvider,
@@ -187,6 +190,7 @@ pub enum LaunchError {
     MissingBrowser,
     InvalidUrl(String),
     UnsafeArgument(String),
+    InvalidProfileDirectory(String),
 }
 
 impl fmt::Display for LaunchError {
@@ -206,6 +210,12 @@ impl fmt::Display for LaunchError {
             }
             Self::UnsafeArgument(value) => {
                 write!(f, "value contains a control character: {value:?}")
+            }
+            Self::InvalidProfileDirectory(value) => {
+                write!(
+                    f,
+                    "a profile directory is one folder name such as Default or \"Profile 2\", not {value:?}"
+                )
             }
         }
     }
@@ -272,6 +282,12 @@ fn plan_launch(request: &LaunchRequest, controlled: bool) -> Result<LaunchPlan, 
         reject_control_characters(&value)?;
         arguments.push(format!("--user-data-dir={value}"));
     }
+    if let Some(directory) = &request.profile_directory {
+        if !browser_profiles::is_profile_directory(directory) {
+            return Err(LaunchError::InvalidProfileDirectory(directory.clone()));
+        }
+        arguments.push(format!("--profile-directory={directory}"));
+    }
     arguments.extend(request.credentials.launch_arguments());
     match display {
         // A controlled hidden launch is an off-screen app window, so Rivet can still drive it.
@@ -323,6 +339,7 @@ mod tests {
             browser: PathBuf::from("C:/Browser/chrome.exe"),
             url: "https://example.test/".into(),
             user_data_dir: Some(PathBuf::from("C:/Profiles/rivet")),
+            profile_directory: None,
             display,
             credentials: CredentialProvider::Browser,
         }
@@ -359,37 +376,52 @@ mod tests {
             .any(|argument| argument.starts_with("--disable-features")));
     }
 
-    #[cfg(windows)]
     #[test]
-    fn fr1_rivet_never_enters_the_persons_own_profile() {
-        let allowed = |path: &str| profile_allows_rivet(Some(std::path::Path::new(path)));
-        assert!(!profile_allows_rivet(None));
-        assert!(!allowed(""));
-        assert!(!allowed(
-            r"C:\Users\me\AppData\Local\Naver\Naver Whale\User Data"
-        ));
-        assert!(!allowed(
-            r"C:\Users\me\AppData\Local\Google\Chrome\user data\Default"
-        ));
-        assert!(allowed(
-            r"C:\Users\me\AppData\Local\Rivet\profiles\whale\Personal"
+    fn fr1_rivet_enters_only_a_process_it_started() {
+        use std::ffi::OsStr;
+        assert!(!launched_by_rivet(None), "a person's own browser");
+        assert!(!launched_by_rivet(Some(OsStr::new(""))));
+        assert!(!launched_by_rivet(Some(OsStr::new("0"))));
+        assert!(launched_by_rivet(Some(OsStr::new(LAUNCH_VALUE))));
+    }
+
+    #[test]
+    fn fr1_setup_can_use_an_existing_browser_profile() {
+        let plan = build_launch_plan(&LaunchRequest {
+            user_data_dir: Some(PathBuf::from("C:/Local/Google/Chrome/User Data")),
+            profile_directory: Some("Profile 3".into()),
+            ..request(DisplayMode::Visible)
+        })
+        .unwrap();
+        assert!(plan
+            .arguments
+            .contains(&"--user-data-dir=C:/Local/Google/Chrome/User Data".into()));
+        assert!(plan
+            .arguments
+            .contains(&"--profile-directory=Profile 3".into()));
+        let refused = build_launch_plan(&LaunchRequest {
+            profile_directory: Some(r"..\..\Other".into()),
+            ..request(DisplayMode::Visible)
+        });
+        assert!(matches!(
+            refused,
+            Err(LaunchError::InvalidProfileDirectory(_))
         ));
     }
 
     #[cfg(windows)]
     #[test]
-    fn fr1_rivet_reads_the_profile_from_the_process_arguments() {
-        assert!(!process_allows_rivet(["whale.exe"]));
-        assert!(!process_allows_rivet(["whale.exe", "--type=renderer"]));
-        assert!(!process_allows_rivet([
-            "whale.exe",
-            r"--user-data-dir=C:\Local\Naver\Naver Whale\User Data",
-        ]));
-        assert!(process_allows_rivet([
-            "whale.exe",
-            r"--user-data-dir=C:\Local\Rivet\profiles\whale\My Space",
-            "about:blank",
-        ]));
+    fn fr1_browser_keys_name_the_folders_rivet_keeps_per_browser() {
+        for (program, key) in [
+            (r"C:\G\chrome.exe", Some("chrome")),
+            (r"C:\E\msedge.exe", Some("edge")),
+            (r"C:\N\whale.exe", Some("whale")),
+            (r"C:\B\brave.exe", Some("brave")),
+            (r"C:\S\SamsungInternet.exe", Some("samsung")),
+            (r"C:\O\other.exe", None),
+        ] {
+            assert_eq!(browser_key(std::path::Path::new(program)), key);
+        }
     }
 
     #[test]

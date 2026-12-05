@@ -7,8 +7,8 @@
 use std::sync::OnceLock;
 
 use super::{
-    Availability, BrowserCommands, Capabilities, CapabilityReport, Feature, NavCommand, PageId,
-    PageState, Pages, TabEntry, TabMoves,
+    Availability, BrowserCommands, Capabilities, CapabilityReport, Feature, MenuCommand,
+    MenuCommands, NavCommand, PageId, PageState, Pages, TabEntry, TabMoves,
 };
 use crate::os::WindowId;
 
@@ -134,6 +134,33 @@ impl BrowserCommands for Chromium {
             NavCommand::Reload => 33002,
             NavCommand::Stop => 33006,
         })
+    }
+}
+
+impl MenuCommands for Chromium {
+    /// Chromium's command ids for the build's milestone, read from its public
+    /// `chrome/app/chrome_command_ids.h`. The window's `WM_COMMAND` routes them to the browser
+    /// command controller like its own menu does. A milestone whose header was not read has none.
+    fn menu_command_id(&self, command: MenuCommand) -> Option<usize> {
+        let build = crate::builds::current()?;
+        let ids = crate::browsers::chromium::commands::browser_menu(build.browser, build.version)?;
+        Some(menu_id(&ids, command))
+    }
+}
+
+/// The id of `command` among a milestone's menu ids.
+fn menu_id(ids: &rivet_platform_windows::command_ids::MenuIds, command: MenuCommand) -> usize {
+    match command {
+        MenuCommand::History => ids.history,
+        MenuCommand::Downloads => ids.downloads,
+        MenuCommand::Bookmarks => ids.bookmarks,
+        MenuCommand::Extensions => ids.extensions,
+        MenuCommand::Print => ids.print,
+        MenuCommand::Find => ids.find,
+        MenuCommand::ZoomOut => ids.zoom_minus,
+        MenuCommand::ZoomIn => ids.zoom_plus,
+        MenuCommand::DevTools => ids.dev_tools,
+        MenuCommand::Settings => ids.settings,
     }
 }
 

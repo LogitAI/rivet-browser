@@ -51,6 +51,9 @@ impl WindowId {
 pub(crate) trait WindowCommands {
     /// Sends command `id` to `window` and returns once the window has handled it.
     fn send_command(&self, window: WindowId, id: usize);
+    /// Posts command `id` to `window`, which runs it after the message being handled now, as its
+    /// own keys and menu do.
+    fn post_command(&self, window: WindowId, id: usize);
 }
 
 /// A screen rectangle in pixels: x, y, width and height.

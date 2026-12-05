@@ -12,7 +12,7 @@ use windows_sys::Win32::Graphics::Dwm::{DwmSetWindowAttribute, DWMWA_CLOAK};
 use windows_sys::Win32::UI::WindowsAndMessaging::{KillTimer, SetTimer};
 
 /// The timer that shows a window once Rivet's look is in place. It spells "RIF1".
-const FIRST_LOOK_TIMER: usize = 0x5249_4631;
+use crate::timer_ids::FIRST_LOOK_TIMER;
 
 /// How long after Rivet's surfaces are created the window stays cloaked. The browser lays out
 /// again for Rivet's frame within a few frames of the attach; this leaves it a handful more.

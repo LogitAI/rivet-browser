@@ -190,6 +190,17 @@ pub(crate) fn branches_into(pe: &PeFile, targets: &BTreeSet<u32>) -> Vec<(u32, b
     found
 }
 
+/// Every address that at least `least` direct `call`s and `jmp`s of the code go to, in order.
+pub(crate) fn branched_to_least(pe: &PeFile, least: usize) -> Vec<u32> {
+    let index = CodeIndex::of(pe);
+    index
+        .branches
+        .chunk_by(|a, b| a.0 == b.0)
+        .filter(|sites| sites.len() >= least)
+        .map(|sites| sites[0].0)
+        .collect()
+}
+
 /// The function part the exception table lists around an address.
 pub(crate) fn enclosing(ranges: &BTreeMap<u32, u32>, rva: u32) -> Option<u32> {
     let (start, end) = ranges.range(..=rva).next_back()?;
